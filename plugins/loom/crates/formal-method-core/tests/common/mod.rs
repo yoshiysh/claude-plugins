@@ -11,6 +11,7 @@ pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;
 pub mod temp;
+#[cfg(unix)]
 pub mod tlc;
 
 pub use temp::temp_path;
@@ -159,13 +160,6 @@ pub fn state_with_empty_plan() -> std::path::PathBuf {
     dir
 }
 
-/// 検査の記録の payload に、コンテナで起動しなかった検査の値を足す。
-pub fn without_container(mut payload: Value) -> Value {
-    payload["container"] = Value::Null;
-    payload["rerun"] = Value::Null;
-    payload
-}
-
 fn write_contract(dir: &std::path::Path, rel: &str, kind: &str, payload: Value) {
     let doc = serde_json::json!({
         "meta": { "schema_version": "1", "contract_kind": kind, "run_id": "r",
@@ -239,7 +233,7 @@ pub fn put_successful_checks(dir: &std::path::Path, properties: &[&str]) {
     write_contract(dir, "out/plan.json", "plan", plan);
     put_models_of_plan(dir, "smt-lib");
     for p in properties {
-        let record = without_container(serde_json::json!({ "check_id": format!("c-{p}"),
+        let record = container::with_container(serde_json::json!({ "check_id": format!("c-{p}"),
             "adapter": "z3", "verdict": "成功", "end": {}, "evidence_paths": [], "performance": {} }));
         write_contract(dir, &format!("out/checks/c-{p}.json"), "checks", record);
     }

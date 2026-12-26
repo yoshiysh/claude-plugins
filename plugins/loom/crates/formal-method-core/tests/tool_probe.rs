@@ -1,26 +1,20 @@
 //! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
-//! 環境（PATH・HOME・TLA2TOOLS・JAVA・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
-//! Lean と Isabelle は image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
+//! 環境（PATH・HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行環境で全経路を確かめる。
+//! どの検証器も image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
+#![cfg(unix)]
 mod common;
 
-#[cfg(unix)]
 use common::container::Runtime;
-#[cfg(unix)]
 use common::executable::write_executable;
-#[cfg(unix)]
-use common::lean::{OLDER, VERSION, images, install_local_lean, pin};
+use common::lean::{OLDER, VERSION, images, install_local_lean, install_trap, pin};
 use common::{assert_conforms, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 fn script(path: &Path, body: &str) {
     write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
-
-const Z3_OK: &str = "echo 'Z3 version 4.13.3 - 64 bit'";
-const JAVA_OK: &str = "echo 'openjdk version \"17.0.9\" 2023-10-17' >&2";
 
 struct Env {
     bin: PathBuf,
@@ -52,9 +46,7 @@ impl Env {
         let mut envs: Vec<(&str, &str)> = vec![
             ("PATH", &path),
             ("HOME", &home),
-            // 開発機の環境変数が結果を変えないよう、探索に効く変数は明示的に空にする
-            ("TLA2TOOLS", ""),
-            ("JAVA", ""),
+            // 開発機の環境変数が結果を変えないよう、明示的に空にする
             ("LOOM_CONTAINER_RUNTIME", ""),
         ];
         for (k, v) in &self.vars {
@@ -82,7 +74,6 @@ fn code(t: &Value) -> &str {
     t["unavailable_reason"]["code"].as_str().unwrap_or("")
 }
 
-#[cfg(unix)]
 #[test]
 fn nothing_installed_is_reported_as_unavailable_with_reasons() {
     // 検証器が 1 つも無い環境: 4 つとも available:false。何も導入せず、理由コードで返す
@@ -103,26 +94,55 @@ fn nothing_installed_is_reported_as_unavailable_with_reasons() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn z3_is_found_on_path_and_broken_z3_is_version_unreadable() {
-    let env = Env::empty("z3");
-    script(&env.bin.join("z3"), Z3_OK);
-    let t = tool(&env.probe(&json!({ "adapters": ["z3"] })), "z3").clone();
-    assert_eq!(t["available"], json!(true));
-    assert_eq!(t["version"], json!("4.13.3"));
-    assert!(t["executable"].as_str().unwrap().ends_with("/bin/z3"));
-    assert_eq!(t["unavailable_reason"], Value::Null);
-
-    // 動かない実行体は「ある」とは言わない
-    let env = Env::empty("z3-broken");
-    script(&env.bin.join("z3"), "exit 1");
-    let t = tool(&env.probe(&json!({ "adapters": ["z3"] })), "z3").clone();
-    assert_eq!(t["available"], json!(false));
-    assert_eq!(code(&t), "version_unreadable");
+/// ローカルの z3 と java の罠を置いて、`adapter` を探す。
+fn probe_with_traps(adapter: &str, named: &str) -> Value {
+    let e = Env::empty("trapped");
+    let trap = e.home.join("called");
+    for name in ["z3", "java"] {
+        install_trap(&e.bin.join(name), &trap);
+    }
+    let out = e
+        .set("LOOM_CONTAINER_RUNTIME", named)
+        .probe(&json!({ "adapters": [adapter] }));
+    assert!(!trap.exists(), "{adapter}: ローカルの道具を起こした");
+    tool(&out, adapter).clone()
 }
 
-#[cfg(unix)]
+/// 実行体は実行環境のもの、版は image の label。TLC の版は jar の版で、java の版ではない。
+#[test]
+fn z3_and_tlc_are_read_from_their_images() {
+    for (adapter, version) in [("z3", "5.3.3"), ("tlc", "1.7.4")] {
+        let rt = Runtime::of(&temp_path(adapter), &[(adapter, "exit 1")]);
+        let t = probe_with_traps(adapter, rt.exe.to_str().unwrap());
+        assert_eq!(t["available"], json!(true), "{t}");
+        assert_eq!(t["version"], json!(version));
+        assert_eq!(t["executable"], json!(rt.exe));
+        assert_eq!(t["unavailable_reason"], Value::Null);
+        assert_eq!(rt.violations(), "", "{adapter}");
+        assert!(rt.starts().is_empty(), "版を読むためにコンテナを起動した");
+    }
+}
+
+#[test]
+fn a_z3_or_tlc_that_cannot_run_is_reported_with_the_way_to_fix_it() {
+    for adapter in ["z3", "tlc"] {
+        for mode in ["missing", "down"] {
+            let rt = Runtime::of(&temp_path(mode), &[(adapter, "exit 1")]).set("image", mode);
+            let t = probe_with_traps(adapter, rt.exe.to_str().unwrap());
+            assert_eq!(t["available"], json!(false), "{adapter} {mode}");
+            assert_eq!(t["version"], Value::Null, "{adapter} {mode}");
+            assert_eq!(code(&t), "dependency_missing", "{adapter} {mode}");
+            let detail = t["unavailable_reason"]["detail"].as_str().unwrap();
+            for want in ["prepare-image", &format!(r#"{{"adapter":"{adapter}"}}"#)] {
+                assert!(detail.contains(want), "{adapter} {mode}: {detail}");
+            }
+        }
+        // ローカルに道具があっても、実行環境の代わりにしない
+        let t = probe_with_traps(adapter, "");
+        assert_eq!(code(&t), "executable_not_found", "{adapter}");
+    }
+}
+
 #[test]
 fn adapters_filter_limits_the_probe() {
     let env = Env::empty("filter");
@@ -131,83 +151,8 @@ fn adapters_filter_limits_the_probe() {
     assert_eq!(out["tools"][0]["adapter"], json!("lean"));
 }
 
-#[cfg(unix)]
-#[test]
-fn tlc_needs_both_the_jar_and_java() {
-    // jar だけ・java だけ・両方・読めない java の 4 経路
-    let jar_env = |name: &str| {
-        let e = Env::empty(name);
-        let jar = e.home.join("tla2tools.jar");
-        fs::write(&jar, b"PK").unwrap();
-        let j = jar.to_string_lossy().to_string();
-        (e.set("TLA2TOOLS", &j), jar)
-    };
-    // jar だけ（java が無い）
-    let (e, _) = jar_env("tlc-nojava");
-    let t = tool(&e.probe(&json!({ "adapters": ["tlc"] })), "tlc").clone();
-    assert_eq!(code(&t), "dependency_missing");
-    assert!(
-        t["unavailable_reason"]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("java")
-    );
-    // java だけ（jar が無い）
-    let e = Env::empty("tlc-nojar");
-    script(&e.bin.join("java"), JAVA_OK);
-    let t = tool(&e.probe(&json!({ "adapters": ["tlc"] })), "tlc").clone();
-    assert_eq!(code(&t), "executable_not_found");
-    assert!(
-        t["unavailable_reason"]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("tla2tools.jar")
-    );
-    // 両方（TLA2TOOLS で指す）
-    let (e, _) = jar_env("tlc-ok");
-    script(&e.bin.join("java"), JAVA_OK);
-    let t = tool(&e.probe(&json!({ "adapters": ["tlc"] })), "tlc").clone();
-    assert_eq!(t["available"], json!(true), "{t}");
-    assert!(t["version"].as_str().unwrap().contains("17.0.9"));
-    assert!(t["executable"].as_str().unwrap().ends_with("/bin/java"));
-    // 読めない java
-    let (e, _) = jar_env("tlc-badjava");
-    script(&e.bin.join("java"), "exit 3");
-    let t = tool(&e.probe(&json!({ "adapters": ["tlc"] })), "tlc").clone();
-    assert_eq!(code(&t), "version_unreadable");
-}
-
-#[cfg(unix)]
-#[test]
-fn tlc_jar_is_found_in_the_default_location_under_home() {
-    // TLA2TOOLS が無ければ ~/.local/share/tla/tla2tools.jar
-    let e = Env::empty("tlc-home");
-    let dir = e.home.join(".local/share/tla");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("tla2tools.jar"), b"PK").unwrap();
-    script(&e.bin.join("java"), JAVA_OK);
-    let t = tool(&e.probe(&json!({ "adapters": ["tlc"] })), "tlc").clone();
-    assert_eq!(t["available"], json!(true), "{t}");
-    // TLA2TOOLS が指す先が無いときは、既定の場所へ黙って切り替えない
-    let e2 = Env::empty("tlc-home2");
-    let dir = e2.home.join(".local/share/tla");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("tla2tools.jar"), b"PK").unwrap();
-    script(&e2.bin.join("java"), JAVA_OK);
-    let missing = e2.home.join("nowhere.jar").to_string_lossy().to_string();
-    let t = tool(
-        &e2.set("TLA2TOOLS", &missing)
-            .probe(&json!({ "adapters": ["tlc"] })),
-        "tlc",
-    )
-    .clone();
-    assert_eq!(t["available"], json!(false));
-    assert_eq!(code(&t), "executable_not_found");
-}
-
 /// ローカルの lean と elan の罠を置いて lean を探す。`toolchain` は `lean_dir` に置く `lean-toolchain` の本文
 /// （`None` なら `lean_dir` を渡さず、空なら file の無い `lean_dir` を渡す）。
-#[cfg(unix)]
 fn probe_lean(rt: Option<&Runtime>, toolchain: Option<&str>) -> Value {
     let e = Env::empty("lean");
     let trap = e.home.join("lean-called");
@@ -235,7 +180,6 @@ fn probe_lean(rt: Option<&Runtime>, toolchain: Option<&str>) -> Value {
 }
 
 /// image の label の版を返す。`lean_dir` に版が無ければ、image がある版のうち最新（対応する版は 1 つ）。
-#[cfg(unix)]
 #[test]
 fn lean_is_read_from_the_image_of_the_pinned_version() {
     let pinned = pin(VERSION);
@@ -251,7 +195,6 @@ fn lean_is_read_from_the_image_of_the_pinned_version() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_lean_that_cannot_run_is_reported_with_the_way_to_fix_it() {
     let (pinned, older) = (pin(VERSION), pin(OLDER));
@@ -284,7 +227,6 @@ fn a_lean_that_cannot_run_is_reported_with_the_way_to_fix_it() {
 }
 
 /// `kinds` の実行環境を PATH に置いた環境で isabelle を探す。`named` は `LOOM_CONTAINER_RUNTIME`。
-#[cfg(unix)]
 fn probe_isabelle(env: &Env, kinds: &[&str], named: &str) -> Value {
     let rts: Vec<Runtime> = kinds
         .iter()
@@ -318,7 +260,6 @@ fn probe_isabelle(env: &Env, kinds: &[&str], named: &str) -> Value {
     t
 }
 
-#[cfg(unix)]
 #[test]
 fn isabelle_is_read_from_the_image_of_the_first_container_runtime() {
     // 環境変数で指したもの、Docker、container の順。版は image の label から読む
@@ -343,7 +284,6 @@ fn isabelle_is_read_from_the_image_of_the_first_container_runtime() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_named_container_runtime_that_is_absent_is_not_replaced_by_another() {
     let env = Env::empty("rt-named-absent");
@@ -353,17 +293,20 @@ fn a_named_container_runtime_that_is_absent_is_not_replaced_by_another() {
     assert_eq!(code(&t), "executable_not_found");
 }
 
-#[cfg(unix)]
+/// 作業ツリーの相対パスの実行体を、実行環境として拾わない。
 #[test]
 fn relative_path_entries_are_ignored() {
-    // 作業ツリーの相対パスの実行体を拾わない（z3 の既存の探し方と同じ）
     let e = Env::empty("relpath");
-    script(&e.bin.join("z3"), Z3_OK);
-    let out = run_env(
-        &["probe-tools"],
-        "{\"adapters\":[\"z3\"]}",
-        &[("PATH", "bin"), ("HOME", e.home.to_str().unwrap())],
-    );
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_eq!(tool(&v, "z3")["available"], json!(false));
+    let trap = e.home.join("called");
+    install_trap(&e.bin.join("docker"), &trap);
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let up = "../".repeat(cwd.components().count() - 1);
+    let bin = e.bin.canonicalize().unwrap();
+    let relative = format!("{up}{}", bin.strip_prefix("/").unwrap().display());
+    assert!(Path::new(&relative).join("docker").is_file(), "{relative}");
+    let out = e
+        .set("PATH", &relative)
+        .probe(&json!({ "adapters": ["z3"] }));
+    assert_eq!(code(tool(&out, "z3")), "executable_not_found");
+    assert!(!trap.exists());
 }

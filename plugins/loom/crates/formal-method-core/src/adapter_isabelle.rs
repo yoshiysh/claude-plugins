@@ -10,8 +10,7 @@
 use crate::checks_isabelle::{HOL_THEORIES, ROOT, Subject, check_references};
 use crate::isabelle_source::{rewrite_target, theory_name};
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
-    WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
 };
 use crate::storage::sha256_bytes;
 use crate::types::IsabelleTarget;
@@ -75,7 +74,7 @@ const FIX_PLAN: ReturnTo = ReturnTo {
 };
 const RERUN_CHECKS: ReturnTo = ReturnTo {
     stage: "checks",
-    rerun: "検証器（Isabelle・Lean は image と実行環境、z3 は導入）と作業場所を確かめ、run-checks を force: true で流し直す",
+    rerun: "コンテナの実行環境・image・作業場所を確かめ、run-checks を force: true で流し直す",
 };
 
 impl ProofResult {
@@ -474,8 +473,17 @@ fn failed_build(outcome: &ExecutionOutcome) -> (ProofResult, String) {
     )
 }
 
-/// 終わる前に止まった実行の結果。
-pub(crate) fn unfinished(end: &End) -> Option<(ProofResult, String)> {
+/// 終わる前に止まったか、道具の結果が無い実行の結果。
+pub(crate) fn unfinished(outcome: &ExecutionOutcome) -> Option<(ProofResult, String)> {
+    let end = &outcome.end;
+    if end.abnormal_exit {
+        let why = outcome
+            .container
+            .as_ref()
+            .and_then(|c| c.failure.as_deref());
+        let detail = why.unwrap_or_default().chars().take(DETAIL_MAX_CHARS);
+        return Some((ProofResult::NoEvidence, detail.collect()));
+    }
     if end.time_limit_hit.is_some() {
         return Some((ProofResult::Timeout, "時間の上限に達した".to_string()));
     }
@@ -492,18 +500,8 @@ fn judge(
     receipt: Option<&str>,
     job: &IsabelleJob,
 ) -> (ProofResult, String) {
-    if let Some(r) = unfinished(&outcome.end) {
+    if let Some(r) = unfinished(outcome) {
         return r;
-    }
-    if outcome.end.abnormal_exit {
-        let lost = outcome.container.as_ref().and_then(|c| c.lost.as_deref());
-        return (
-            ProofResult::NoEvidence,
-            lost.unwrap_or_default()
-                .chars()
-                .take(DETAIL_MAX_CHARS)
-                .collect(),
-        );
     }
     if outcome.exit_code != Some(0) {
         return failed_build(outcome);
@@ -544,10 +542,6 @@ pub struct IsabelleAdapter;
 impl SolverAdapter for IsabelleAdapter {
     fn id(&self) -> &'static str {
         ISABELLE_ID
-    }
-
-    fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        crate::tools::prepare(ISABELLE_ID)
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {

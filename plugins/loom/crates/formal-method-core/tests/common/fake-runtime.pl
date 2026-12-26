@@ -7,8 +7,10 @@
 # - 道具が始まる前の `kill` は失敗する。止まったコンテナは「終わった」記録を書かない
 # - 道具に渡る環境は image のものと `--env` だけで、標準エラーは置き場のファイルに出る
 #
-# 置き場所: <root>/bin/<自分>・<root>/image/tool（道具）・<root>/conf/<鍵>（挙動）・<root>/state（跡）。
+# 置き場所: <root>/bin/<自分>・<root>/image/<道具>（無ければ image/tool）・<root>/conf/<鍵>（挙動）・<root>/state（跡）。
+# conf/<n>/<鍵> は、n 回目の `run` だけの挙動。conf/<鍵> より先に見る。
 # conf/images は、ある image の表（1 行に「道具 指紋 版」）。表が無ければ、どの指紋の image もある。
+# conf/entry_limit があれば、本物の入口と同じに、上限秒を過ぎた道具を止めて timed_out=1 を書く。
 # conf/crash で実行環境ごと落ちる（`start` は道具が始まる前、`run` は後）。その後は全ての命令が失敗し、コンテナの行方は分からない。
 # 取り決めと違う呼び方は state/violations に残して 125 で終わる。
 use strict;
@@ -19,12 +21,20 @@ use Time::HiRes qw(time sleep);
 my ($root, $kind) = $0 =~ m{^(/.*)/bin/([^/]+)$} or die "絶対パスで呼ぶ: $0";
 my $apple = $kind eq 'container';
 my @call = @ARGV;
+# 今の命令が何回目の `run` のものか。
+my $nth;
 
 sub conf {
     my ($key, $default) = @_;
-    open(my $f, '<', "$root/conf/$key") or return $default;
-    local $/;
-    return scalar <$f>;
+    return (defined $nth ? slurp("$root/conf/$nth/$key") : undef) // slurp("$root/conf/$key") // $default;
+}
+
+# 名前 $name のコンテナは何回目の `run` か。
+sub nth_run {
+    my ($name) = @_;
+    my @runs = split /\n/, slurp("$root/state/runs") // '';
+    my ($i) = grep { $runs[$_] =~ /^\Q$name\E\t/ } 0 .. $#runs;
+    return defined $i ? $i + 1 : undef;
 }
 
 sub put {
@@ -107,9 +117,10 @@ sub build {
 # image の（道具, 指紋, 版）。無ければ空。
 sub image_of {
     my ($name) = @_;
-    my ($tool, $tag) = $name =~ /^loom-(isabelle|lean|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
+    my ($tool, $tag) = $name =~ /^loom-(z3|tlc|isabelle|lean|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
     my $table = conf('images');
-    return ($tool, $tag . '0' x 48, $tool eq 'isabelle' ? 'Isabelle2026' : '4.36.0') unless defined $table;
+    my %version = (z3 => '5.3.3', tlc => '1.7.4', isabelle => 'Isabelle2026');
+    return ($tool, $tag . '0' x 48, $version{$tool} // '4.36.0') unless defined $table;
     for (split /\n/, $table) {
         my @row = split ' ';
         return @row if $row[0] eq $tool && substr($row[1], 0, 16) eq $tag;
@@ -184,8 +195,8 @@ sub run {
     my ($tool) = image_of($image // '') or bad("無い image");
     bad("上限秒が正の整数でない") unless ($limit // '') =~ /^[1-9]\d*$/;
     my @work = grep { $_ ne ($box // '') } @mounts;
-    # check-evidence は標準入力だけを読むので、作業ディレクトリを持たない
-    my $works = $tool eq 'check-evidence' ? 0 : 1;
+    # check-evidence と z3 は標準入力だけを読むので、作業ディレクトリを持たない
+    my $works = $tool =~ /^(check-evidence|z3)$/ ? 0 : 1;
     bad("mount が置き場と、作業ディレクトリ $works つでない") unless @mounts == 1 + $works && @work == $works;
     bad("置き場が作業ディレクトリの中にある") if $works && index("$box/", "$work[0]/") == 0;
     bad("置き場が空でない") if glob("'$box'/*");
@@ -196,6 +207,7 @@ sub run {
     my $c = "$root/state/containers/$name";
     mkdir $c or bad("コンテナの名前が重なる");
     add("$root/state/runs", join("\t", $name, $box, $limit, $memory, $ENV{DOCKER_HOST} // '', $image));
+    $nth = nth_run($name);
     if (defined(my $message = conf('fail_start'))) {
         put("$c/done", "1");
         fail(125, $message);
@@ -206,7 +218,7 @@ sub run {
     if (!$supervisor) {
         # $out は閉じない。client が切れても、道具を SIGPIPE で死なせない
         setsid();
-        supervise($c, $box, $in, \%env, @args);
+        supervise($c, $box, $in, \%env, $tool, $limit, @args);
     }
     close $in;
     put("$c/pid", $supervisor);
@@ -234,7 +246,7 @@ sub run {
 
 # コンテナの中（入口と道具）。
 sub supervise {
-    my ($c, $box, $in, $env, @args) = @_;
+    my ($c, $box, $in, $env, $image, $limit, @args) = @_;
     open(STDOUT, '>&', $in);
     open(STDERR, '>', '/dev/null');
     my $finish = sub { put("$c/done", "1"); POSIX::_exit($_[0]) };
@@ -249,11 +261,19 @@ sub supervise {
     if (!$tool) {
         open(STDERR, '>', "$box/stderr");
         %ENV = (PATH => '/usr/bin:/bin', %$env);
-        exec "$root/image/tool", @args or POSIX::_exit(127);
+        my $own = "$root/image/$image";
+        exec { -e $own ? $own : "$root/image/tool" } $own, @args or POSIX::_exit(127);
     }
-    waitpid($tool, 0);
+    my $timed_out = 0;
+    if (conf('entry_limit')) {
+        my $until = time() + $limit;
+        while (waitpid($tool, WNOHANG) == 0) {
+            if (!$timed_out && time() >= $until) { $timed_out = 1; kill 'KILL', tree($tool) }
+            sleep 0.05;
+        }
+    } else { waitpid($tool, 0) }
     my $exit = $? & 127 ? 128 + ($? & 127) : $? >> 8;
-    my $text = conf('finished', "at_ms={now}\nexit_code={exit}\noom_kill=0\ntimed_out=0\npeak_bytes=1048576\ncpu_ms=12\n");
+    my $text = conf('finished', "at_ms={now}\nexit_code={exit}\noom_kill=0\ntimed_out=$timed_out\npeak_bytes=1048576\ncpu_ms=12\n");
     if ($text ne 'none') { put("$box/finished", fill($text, $now->(), $exit)) }
     $finish->($exit);
 }
@@ -269,6 +289,7 @@ sub stop {
     bad("kill <名前> でない") unless @ARGV == 1;
     my $c = "$root/state/containers/$ARGV[0]";
     bad("起動していない名前を止めた") unless -d $c;
+    $nth = nth_run($ARGV[0]);
     add("$c/kills", "x");
     my $mode = conf('kill', 'ok');
     if ($mode eq 'hang') { sleep 600; exit 1 }

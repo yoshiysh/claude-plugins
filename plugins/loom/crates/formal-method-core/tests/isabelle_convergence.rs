@@ -3,8 +3,9 @@
 #![cfg(unix)]
 mod common;
 
+use common::container::real_image;
 use common::container::run_with;
-use common::isabelle::{Case, real_isabelle};
+use common::isabelle::Case;
 use common::{MANIFEST_DIR, assert_conforms};
 use serde_json::{Value, json};
 use std::fs;
@@ -81,7 +82,7 @@ fn theory_states_the_fixed_statement() {
 
 #[test]
 fn real_convergence_theory_is_proved_through_run_checks() {
-    let Some(real) = real_isabelle() else {
+    let Some(real) = real_image("isabelle") else {
         return;
     };
     let case = Case {

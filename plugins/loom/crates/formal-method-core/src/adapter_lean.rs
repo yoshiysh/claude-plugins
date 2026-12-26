@@ -8,8 +8,7 @@ use crate::adapter_isabelle::{
 use crate::checks_lean::Target;
 use crate::methods::ADAPTER_LEAN;
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
-    WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
 };
 use crate::storage::sha256_bytes;
 use crate::verdict::End;
@@ -166,7 +165,7 @@ fn judge(
     messages: Option<&[Message]>,
     job: &LeanJob,
 ) -> (ProofResult, String) {
-    if let Some(r) = unfinished(&outcome.end) {
+    if let Some(r) = unfinished(outcome) {
         return r;
     }
     let no_evidence = |detail: &str| (ProofResult::NoEvidence, detail.to_string());
@@ -220,10 +219,6 @@ pub struct LeanAdapter;
 impl SolverAdapter for LeanAdapter {
     fn id(&self) -> &'static str {
         ADAPTER_LEAN
-    }
-
-    fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        crate::tools::prepare(ADAPTER_LEAN)
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {

@@ -1,11 +1,13 @@
-//! #383: TLC の実行 adapter を `run-checks` に通す。偽の java（実物の TLC の出力を返す）で、実行体の見つけ方・
-//! 作業ディレクトリ・分類・反例・時間の上限を決定的に確かめ、実物の TLC があれば同じ経路を実物でも流す。
+//! #383: TLC の実行 adapter を `run-checks` に通す。偽のコンテナで動く偽の java（実物の TLC の出力を返す）で、
+//! 作業ディレクトリ・分類・反例・時間の上限を決定的に確かめ、`LOOM_REQUIRE_CONTAINER=1` なら同じ経路を実物の image でも流す（`real_`）。
+#![cfg(unix)]
 mod common;
 
-#[cfg(unix)]
-use common::executable::write_executable;
-use common::tlc::{fake_tlc_env, real_tlc_or_skip, select_java};
-use common::{MANIFEST_DIR, Output, assert_conforms, call, run_env};
+use common::container::{
+    BROKEN, Envs, Runtime, STALE, absent, call_with, failure_of, real_image, run_with as run_core,
+};
+use common::tlc::fake_tlc;
+use common::{MANIFEST_DIR, Output, assert_conforms, call};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
@@ -95,29 +97,19 @@ fn write_plan(dir: &Path, refs: &[&str], limit: u64) {
     .unwrap();
 }
 
-/// 偽の java。`-version` には版を返し、TLC の起動には、作業ディレクトリの `mode.txt` の指す出力と終了コードを返す。
-/// TLC の起動のたびに `java-runs` へ跡を残す（`-version` の探索では残さない）。
+/// 偽の TLC。作業ディレクトリの `mode.txt` の指す出力と終了コードを返し、起動のたびに `java-runs` へ跡を残す。
 /// `mode.txt` の 1 行目が出力の fixture 名、2 行目が終了コード、3 行目（任意）が待つ秒数。
-#[cfg(unix)]
-fn fake_java(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let java = bin.join("java");
-    let script = format!(
-        "#!/bin/sh\n\
-         for a in \"$@\"; do [ \"$a\" = -version ] && {{ echo 'openjdk version \"17.0.9\" 2023-10-17' >&2; exit 0; }}; done\n\
-         echo run >> '{}'\n\
-         while [ $# -gt 0 ]; do [ \"$1\" = -config ] && cfg=\"$2\"; shift; done\n\
-         d=$(dirname \"$cfg\")\n\
-         {{ read out; read code; read wait; }} < \"$d/mode.txt\"\n\
+fn tlc(dir: &Path) -> Runtime {
+    let body = format!(
+        "echo run >> '{}'\n\
+         {{ read out; read code; read wait; }} < \"$work/mode.txt\"\n\
          [ -n \"$wait\" ] && sleep \"$wait\"\n\
          cat \"{}/$out\"\n\
-         exit \"$code\"\n",
+         exit \"$code\"",
         dir.join("java-runs").display(),
         fixture("").display()
     );
-    write_executable(&java, &script);
-    java
+    fake_tlc(dir, &body)
 }
 
 fn stage_inputs(dir: &Path, mode: &str) {
@@ -134,20 +126,16 @@ fn stage_inputs(dir: &Path, mode: &str) {
     fs::write(dir.join("q/mode.txt"), mode).unwrap();
 }
 
-fn run_raw(dir: &Path, java: &Path, jar: &Path, extra: Value) -> Output {
-    let mut req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" });
+fn input(dir: &Path, extra: &Value) -> Value {
+    let mut req = json!({ "state_dir": dir, "now": "2026-12-11T00:00:01Z" });
     for (k, v) in extra.as_object().unwrap() {
         req[k] = v.clone();
     }
-    run_env(&["run-checks"], &req.to_string(), &fake_tlc_env(java, jar))
+    req
 }
 
-fn run_with(dir: &Path, java: &Path, jar: &Path, extra: Value) -> Value {
-    let out = run_raw(dir, java, jar, extra);
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "RunChecksOutput");
-    v
+fn run_with(dir: &Path, envs: &Envs, extra: Value) -> Value {
+    call_with("run-checks", &input(dir, &extra), envs, "RunChecksOutput")
 }
 
 fn record(dir: &Path) -> Value {
@@ -157,21 +145,18 @@ fn record(dir: &Path) -> Value {
     v
 }
 
-fn fake_run(prefix: &str, mode: &str, limit: u64) -> (PathBuf, Value) {
+fn fake_run(prefix: &str, mode: &str, limit: u64) -> (PathBuf, Value, Runtime) {
     let dir = temp_dir(prefix);
     stage_inputs(&dir, mode);
     write_plan(&dir, &["q/Spec.cfg", "q/Spec.tla", "q/mode.txt"], limit);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let out = run_with(&dir, &java, &jar, json!({}));
-    (dir, out)
+    let rt = tlc(&dir);
+    let out = run_with(&dir, &rt.envs(), json!({}));
+    (dir, out, rt)
 }
 
-#[cfg(unix)]
 #[test]
 fn a_clean_tlc_run_is_a_success_without_the_clause_cutting_checks() {
-    let (dir, out) = fake_run("ok", "ok.out\n0\n", 30);
+    let (dir, out, rt) = fake_run("ok", "ok.out\n0\n", 30);
     assert_eq!(out["ok"], json!(true));
     assert_eq!(out["adapter"], json!("tlc"));
     let r = record(&dir);
@@ -197,12 +182,12 @@ fn a_clean_tlc_run_is_a_success_without_the_clause_cutting_checks() {
             .read_dir()
             .is_ok_and(|mut d| d.next().is_some())
     );
+    rt.assert_settled("ok");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_violation_is_a_counterexample_with_the_trace_and_no_replay() {
-    let (dir, out) = fake_run("viol", "inv.out\n12\n", 30);
+    let (dir, out, _rt) = fake_run("viol", "inv.out\n12\n", 30);
     let r = record(&dir);
     assert_eq!(r["payload"]["verdict"], json!("反例"));
     let cx = &r["payload"]["counterexample"];
@@ -212,12 +197,11 @@ fn a_violation_is_a_counterexample_with_the_trace_and_no_replay() {
     assert_eq!(out["executed"][0]["verdict"], json!("反例"));
 }
 
-#[cfg(unix)]
 #[test]
 fn an_unclassifiable_tlc_output_never_becomes_a_success() {
     // 終了コード 0 でも成功の message が無い出力と、違反の終了コードで違反の message が無い出力
     for (mode, tag) in [("inv.out\n0\n", "zero"), ("ok.out\n12\n", "twelve")] {
-        let (dir, _) = fake_run(tag, mode, 30);
+        let (dir, _, _rt) = fake_run(tag, mode, 30);
         let r = record(&dir);
         assert_eq!(r["payload"]["verdict"], json!("実行失敗"), "{tag}");
         assert!(
@@ -231,19 +215,19 @@ fn an_unclassifiable_tlc_output_never_becomes_a_success() {
         ("syn.out\n150\n", "syn"),
         ("undef.out\n151\n", "undef"),
     ] {
-        let (dir, _) = fake_run(tag, mode, 30);
+        let (dir, _, _rt) = fake_run(tag, mode, 30);
         let r = record(&dir);
         assert_eq!(r["payload"]["verdict"], json!("実行失敗"), "{tag}");
         assert!(r["payload"]["counterexample"].is_null(), "{tag}");
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn the_per_check_tool_time_limit_stops_tlc_and_is_recorded_as_a_timeout() {
     let started = std::time::Instant::now();
-    let (dir, out) = fake_run("limit", "ok.out\n0\n20\n", 1);
+    let (dir, out, rt) = fake_run("limit", "ok.out\n0\n20\n", 1);
     assert!(started.elapsed().as_secs() < 15, "上限で止めていない");
+    rt.assert_settled("limit");
     let r = record(&dir);
     assert_eq!(r["payload"]["verdict"], json!("時間切れ"));
     assert_eq!(r["payload"]["end"]["time_limit_hit"], json!("道具"));
@@ -260,7 +244,6 @@ fn memory_finding(out: &Value) -> Option<&Value> {
 }
 
 /// heap の枯渇は実行失敗になり、理由が検査の記録と findings に残る。終了コード 3 だけでは枯渇と記録しない。
-#[cfg(unix)]
 #[test]
 fn a_tlc_run_that_exhausts_its_heap_fails_and_records_the_memory_limit() {
     // limit_bytes は heap の値（4 GiB の 3/4）
@@ -269,7 +252,7 @@ fn a_tlc_run_that_exhausts_its_heap_fails_and_records_the_memory_limit() {
         ("oom", "oom.out\n3\n", hit),
         ("exit3", "ok.out\n3\n", Value::Null),
     ] {
-        let (dir, out) = fake_run(tag, mode, 30);
+        let (dir, out, _rt) = fake_run(tag, mode, 30);
         let r = record(&dir);
         assert_eq!(r["payload"]["verdict"], json!("実行失敗"), "{tag}");
         assert!(r["payload"]["counterexample"].is_null(), "{tag}");
@@ -279,6 +262,8 @@ fn a_tlc_run_that_exhausts_its_heap_fails_and_records_the_memory_limit() {
             Some(&expected),
             "{tag}"
         );
+        // heap は入力で決まるので、流し直す印を付けない
+        assert_eq!(r["payload"]["rerun"], Value::Null, "{tag}");
         let finding = memory_finding(&out);
         assert_eq!(finding.is_some(), !expected.is_null(), "{tag}: {out}");
         if let Some(f) = finding {
@@ -287,16 +272,47 @@ fn a_tlc_run_that_exhausts_its_heap_fails_and_records_the_memory_limit() {
     }
 }
 
-#[cfg(unix)]
+#[test]
+fn a_tlc_broken_by_its_container_is_marked_and_run_again() {
+    let verdicts = ["実行失敗", "未実行", "未実行"];
+    for ((rerun, key, value), verdict) in BROKEN.into_iter().zip(verdicts) {
+        let dir = temp_dir(rerun);
+        stage_inputs(&dir, "ok.out\n0\n");
+        write_plan(&dir, &["q/Spec.cfg", "q/Spec.tla", "q/mode.txt"], 30);
+        let rt = tlc(&dir).set(key, value);
+        run_with(&dir, &rt.envs(), json!({}));
+        let p = record(&dir)["payload"].clone();
+        assert_eq!(
+            (&p["verdict"], &p["rerun"]),
+            (&json!(verdict), &json!(rerun)),
+            "{p}"
+        );
+        let hit = &p["performance"]["memory_limit_hit"]["detected_by"];
+        let want = if rerun == "memory" {
+            json!("実行側")
+        } else {
+            Value::Null
+        };
+        assert_eq!(*hit, want, "{p}");
+        failure_of(&p);
+
+        let out = run_with(&dir, &rt.unset(key).envs(), json!({}));
+        assert_eq!(
+            out["executed"][0]["verdict"],
+            json!("成功"),
+            "{rerun}: {out}"
+        );
+        assert_eq!(record(&dir)["payload"]["rerun"], Value::Null, "{rerun}");
+    }
+}
+
 #[test]
 fn inputs_that_cannot_make_a_tlc_job_are_skipped_with_a_reason() {
     let dir = temp_dir("nocfg");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let out = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let out = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(out["executed"], json!([]));
     assert!(
         out["skipped"][0]["reason"]
@@ -307,28 +323,28 @@ fn inputs_that_cannot_make_a_tlc_job_are_skipped_with_a_reason() {
     assert!(!dir.join("out/checks/c-tlc.json").exists());
 }
 
-#[cfg(unix)]
 #[test]
-fn without_the_jar_the_check_is_not_run_and_no_other_verifier_takes_its_place() {
-    let dir = temp_dir("nojar");
+fn without_the_image_the_check_is_not_run_and_no_other_verifier_takes_its_place() {
+    let dir = temp_dir("noimage");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.cfg", "q/Spec.tla", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    // java はあるが jar が無い（TLA2TOOLS が存在しない場所）
-    let out = run_with(&dir, &java, &dir.join("absent.jar"), json!({}));
+    // z3 の image はある
+    let rt = Runtime::of(&dir, &[("z3", "echo unsat")]);
+    let out = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(out["ok"], json!(false));
     let r = record(&dir);
     assert_eq!(r["payload"]["verdict"], json!("未実行"));
     assert_eq!(r["payload"]["adapter"], json!("tlc"));
-    assert_eq!(
-        r["payload"]["unavailable_reason"]["code"],
-        json!("executable_not_found")
-    );
+    let reason = &r["payload"]["unavailable_reason"];
+    assert_eq!(reason["code"], json!("dependency_missing"));
+    let detail = reason["detail"].as_str().unwrap();
+    assert!(detail.contains(r#"{"adapter":"tlc"}"#), "{detail}");
+    assert!(rt.starts().is_empty(), "コンテナを起動した");
 }
 
 fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
-    let java = real_tlc_or_skip(prefix)?;
-    let dir = temp_dir(prefix);
+    let real = real_image("tlc")?;
+    let dir = temp_dir(prefix).canonicalize().unwrap();
     let spec = Path::new(MANIFEST_DIR).join("../../../../tests/formal/prd-spec-split");
     for f in ["Reference.tla", "Env.tla", "Acceptance.tla"] {
         fs::copy(spec.join(f), dir.join("q").join(f)).unwrap();
@@ -344,107 +360,10 @@ fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
         ],
         120,
     );
-    let out = run_env(
-        &["run-checks"],
-        &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" }).to_string(),
-        &[("JAVA", &java.to_string_lossy())],
-    );
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "RunChecksOutput");
+    let v = run_with(&dir, &real.envs, json!({}));
     Some((dir, v))
 }
 
-/// Java 本体の無い macOS の /usr/bin/java のように、実在するが動かない偽の java。
-#[cfg(unix)]
-fn broken_java(dir: &Path) -> PathBuf {
-    let java = fake_java(dir);
-    write_executable(
-        &java,
-        "#!/bin/sh\necho 'Unable to locate a Java Runtime' >&2\nexit 1\n",
-    );
-    java
-}
-
-#[cfg(unix)]
-fn path_of(javas: &[&Path]) -> String {
-    std::env::join_paths(javas.iter().map(|j| j.parent().unwrap()))
-        .unwrap()
-        .into_string()
-        .unwrap()
-}
-
-#[cfg(unix)]
-#[test]
-fn the_java_for_real_tlc_is_the_first_one_the_probe_accepts() {
-    let dir = temp_dir("select");
-    let jar = dir.join("dummy.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let good = fake_java(&dir.join("good"));
-    let other = fake_java(&dir.join("other"));
-    let broken = broken_java(&dir.join("broken"));
-    for (case, java, on_path, expected) in [
-        ("PATH の壊れた java を飛ばす", None, [&broken, &good], &good),
-        (
-            "JAVA が PATH より先",
-            Some(&other),
-            [&good, &broken],
-            &other,
-        ),
-        (
-            "壊れた JAVA なら PATH",
-            Some(&broken),
-            [&good, &other],
-            &good,
-        ),
-    ] {
-        let java = java.map_or("", |j| j.to_str().unwrap());
-        let path = path_of(&on_path.map(PathBuf::as_path));
-        assert_eq!(
-            select_java(java, &path, Some(&jar)).as_ref(),
-            Ok(expected),
-            "{case}"
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn without_a_usable_java_or_jar_the_reason_for_skipping_real_tlc_is_returned() {
-    let dir = temp_dir("noselect");
-    let jar = dir.join("dummy.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let good = fake_java(&dir.join("good"));
-    let broken = broken_java(&dir.join("broken"));
-    let broken_too = broken_java(&dir.join("broken-too"));
-
-    let all_broken = select_java(
-        broken.to_str().unwrap(),
-        &path_of(&[&broken_too]),
-        Some(&jar),
-    )
-    .unwrap_err();
-    for part in [
-        broken.to_str().unwrap(),
-        broken_too.to_str().unwrap(),
-        "Unable to locate a Java Runtime",
-    ] {
-        assert!(all_broken.contains(part), "{all_broken}");
-    }
-
-    let none = select_java("", dir.to_str().unwrap(), Some(&jar)).unwrap_err();
-    assert!(none.contains("java が見つからない"), "{none}");
-
-    let no_jar = select_java(
-        good.to_str().unwrap(),
-        &path_of(&[&broken, &good]),
-        Some(&dir.join("absent.jar")),
-    )
-    .unwrap_err();
-    assert_eq!(no_jar.matches("tla2tools.jar").count(), 1, "{no_jar}");
-}
-
-#[cfg(unix)]
 #[test]
 fn real_tlc_proves_the_shrunken_prd_spec_split_model() {
     let Some((dir, out)) = real_run("real-ok", "prd_small.cfg") else {
@@ -461,7 +380,6 @@ fn real_tlc_proves_the_shrunken_prd_spec_split_model() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn real_tlc_finds_the_runs_bound_violation_with_a_trace() {
     let Some((dir, _)) = real_run("real-viol", "prd_viol.cfg") else {
@@ -474,9 +392,86 @@ fn real_tlc_finds_the_runs_bound_violation_with_a_trace() {
     assert!(cx["trace"].as_array().unwrap().len() > 1);
 }
 
+/// `n` 要素の関数を初期状態に持つ仕様。TLC は 1 要素に 4 バイトの配列を先に取る。
+fn big_spec(n: u32) -> String {
+    format!(
+        "---- MODULE Spec ----\nEXTENDS Naturals\nVARIABLE x\n\
+         Init == x = [i \\in 1..{n} |-> 0]\n\
+         Next == UNCHANGED x\nSpec == Init /\\ [][Next]_x\nInv == TRUE\n====\n"
+    )
+}
+
+/// 終わらない仕様。
+const ENDLESS: &str = "---- MODULE Spec ----\nEXTENDS Naturals\nVARIABLE x\n\
+     Init == x = 0\nNext == x' = x + 1\nSpec == Init /\\ [][Next]_x\nInv == TRUE\n====\n";
+
+#[test]
+fn real_tlc_that_exhausts_its_heap_or_time_ends_as_the_fake_does() {
+    let Some(real) = real_image("tlc") else {
+        return;
+    };
+    let run = |label: &str, spec: &str, limit: u64| {
+        let dir = temp_dir(label).canonicalize().unwrap();
+        stage_inputs(&dir, "");
+        fs::write(dir.join("q/Spec.tla"), spec).unwrap();
+        write_plan(&dir, &["q/Spec.cfg", "q/Spec.tla"], limit);
+        run_with(&dir, &real.envs, json!({}));
+        record(&dir)["payload"].clone()
+    };
+    // 4 GB の配列は 3 GiB の heap に入らない
+    let heap = run("real-heap", &big_spec(1_000_000_000), 120);
+    assert_eq!(heap["verdict"], json!("実行失敗"), "{heap}");
+    let hit = &heap["performance"]["memory_limit_hit"];
+    assert_eq!(hit["detected_by"], json!("道具"), "{heap}");
+    assert_eq!(heap["rerun"], Value::Null, "{heap}");
+
+    let endless = run("real-endless", ENDLESS, 5);
+    assert_eq!(endless["verdict"], json!("時間切れ"), "{endless}");
+    assert_eq!(endless["end"]["time_limit_hit"], json!("道具"), "{endless}");
+    assert_eq!(endless["rerun"], Value::Null, "{endless}");
+}
+
+/// heap の上限より先にコンテナのメモリが尽きると、入口が記録に残す。`run-checks` の heap はコンテナの上限より小さく、
+/// この終わり方を入力では起こせないので、入口を小さい上限で直接起動する。
+#[test]
+fn real_tlc_stopped_by_the_container_memory_leaves_a_record() {
+    let Some(real) = real_image("tlc") else {
+        return;
+    };
+    let dir = temp_dir("real-memory").canonicalize().unwrap();
+    let work = dir.join("work");
+    fs::create_dir_all(work.join("tmp")).unwrap();
+    fs::write(work.join("Spec.tla"), big_spec(400_000_000)).unwrap();
+    fs::write(work.join("Spec.cfg"), "SPECIFICATION Spec\nINVARIANT Inv\n").unwrap();
+    let at = |rel: &str| work.join(rel).display().to_string();
+    let (tmp, states) = (format!("-Djava.io.tmpdir={}", at("tmp")), at("states"));
+    let (cfg, spec) = (at("Spec.cfg"), at("Spec.tla"));
+    let tool = [
+        "-XX:+UseParallelGC",
+        "-Xmx3g",
+        "-XX:+ExitOnOutOfMemoryError",
+        &tmp,
+        "-cp",
+        "/opt/tla/tla2tools.jar",
+        "tlc2.TLC",
+        "-tool",
+        "-workers",
+        "1",
+        "-metadir",
+        &states,
+        "-config",
+        &cfg,
+        &spec,
+    ];
+    let ended = real.launch(&dir, "536870912b", 300, &[], &tool);
+    let killed: u64 = ended.finished["oom_kill"].parse().unwrap();
+    assert!(killed >= 1, "{:?}", ended.finished);
+    assert_eq!(ended.finished["timed_out"], "0");
+    assert_ne!(ended.exit, Some(0));
+}
+
 /// 標準の経路: `plan-skeleton` の出力の検査をそのまま計画に載せ、`run-checks` に通す。
 /// tla+ の性質の `.cfg` はモデルの `config_ref`、補助 `.tla` は `extra_refs` で検査の `input_refs` に届く。
-#[cfg(unix)]
 #[test]
 fn the_skeleton_output_runs_through_run_checks_with_the_models_config_ref() {
     let dir = temp_dir("skeleton");
@@ -512,10 +507,8 @@ fn the_skeleton_output_runs_through_run_checks_with_the_models_config_ref() {
         serde_json::to_vec(&plan).unwrap(),
     )
     .unwrap();
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let out = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let out = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(out["executed"][0]["verdict"], json!("成功"), "{out}");
     assert_eq!(record(&dir)["payload"]["adapter"], json!("tlc"));
 }
@@ -611,7 +604,6 @@ fn check_plan_rejects_a_config_whose_name_differs_from_the_query() {
 }
 
 /// 計画の cfg が、check-model が照らしたモデルの config_ref と違えば、TLC を走らせず skipped にする（別の cfg で成功を出さない）。
-#[cfg(unix)]
 #[test]
 fn a_cfg_other_than_the_models_config_ref_is_never_run() {
     let dir = temp_dir("othercfg");
@@ -627,10 +619,8 @@ fn a_cfg_other_than_the_models_config_ref_is_never_run() {
         serde_json::to_vec(&plan).unwrap(),
     )
     .unwrap();
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let out = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let out = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(out["executed"], json!([]), "{out}");
     assert!(
         out["skipped"][0]["reason"]
@@ -659,17 +649,14 @@ fn check_model_rejects_a_tlc_config_whose_name_differs_from_the_query() {
 }
 
 /// モデルの契約に性質（config_ref）が無い TLC の検査は、走らせず skipped にする（照らす正本が無い）。
-#[cfg(unix)]
 #[test]
 fn a_tlc_check_whose_property_is_not_in_the_model_contract_is_never_run() {
     let dir = temp_dir("nomodel");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
     fs::remove_file(dir.join("out/models/m1.json")).unwrap();
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let out = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let out = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(out["executed"], json!([]), "{out}");
     assert!(
         out["skipped"][0]["reason"]
@@ -709,23 +696,20 @@ fn check_plan_rejects_a_tlc_check_whose_model_has_no_config_ref() {
 }
 
 /// 既に成功の記録がある TLC の検査でも、モデルの契約の config_ref が変われば再利用せず skipped にする。
-#[cfg(unix)]
 #[test]
 fn a_recorded_success_is_not_reused_once_the_model_contract_changes() {
     let dir = temp_dir("reuse");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let first = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let first = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
     // 計画と入力ファイルはそのまま、モデルの性質の config_ref だけを変える
     let path = dir.join("out/models/m1.json");
     let mut model: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     model["payload"]["properties"][0]["config_ref"] = json!("q/Other.cfg");
     fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
-    let second = run_with(&dir, &java, &jar, json!({}));
+    let second = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(second["reused"], json!([]), "{second}");
     assert_eq!(second["executed"], json!([]), "{second}");
     assert!(
@@ -740,23 +724,19 @@ fn a_recorded_success_is_not_reused_once_the_model_contract_changes() {
 }
 
 /// TLC が使えない環境でも、モデルの契約と合わない検査の古い成功は再利用されず、記録も残らない。
-#[cfg(unix)]
 #[test]
 fn a_stale_success_is_not_reused_when_tlc_is_unavailable_and_the_model_changed() {
     let dir = temp_dir("reuse_unavail");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let first = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let first = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
     let path = dir.join("out/models/m1.json");
     let mut model: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     model["payload"]["properties"][0]["config_ref"] = json!("q/Other.cfg");
     fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
-    fs::remove_file(&jar).unwrap();
-    let second = run_with(&dir, &java, &jar, json!({}));
+    let second = run_with(&dir, &absent(&dir), json!({}));
     assert_eq!(second["reused"], json!([]), "{second}");
     assert_eq!(second["executed"][0]["verdict"], "未実行", "{second}");
     let rec: Value =
@@ -770,19 +750,16 @@ fn a_stale_success_is_not_reused_when_tlc_is_unavailable_and_the_model_changed()
 }
 
 /// 契約に性質が無くなった検査の古い成功は、検証器の有無にかかわらず記録から消える（TLC があるとき）。
-#[cfg(unix)]
 #[test]
 fn a_stale_success_is_removed_when_the_model_no_longer_has_the_property() {
     let dir = temp_dir("noprop");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let first = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let first = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
     fs::remove_file(dir.join("out/models/m1.json")).unwrap();
-    let second = run_with(&dir, &java, &jar, json!({}));
+    let second = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(second["reused"], json!([]), "{second}");
     assert!(
         second["skipped"][0]["reason"]
@@ -795,20 +772,16 @@ fn a_stale_success_is_removed_when_the_model_no_longer_has_the_property() {
 }
 
 /// 同じ状況で TLC が無いときは、古い成功ではなく未実行の記録に置き換わる。
-#[cfg(unix)]
 #[test]
 fn a_stale_success_becomes_not_run_when_tlc_is_unavailable_and_the_property_is_gone() {
     let dir = temp_dir("noprop_unavail");
     stage_inputs(&dir, "ok.out\n0\n");
     write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
-    let java = fake_java(&dir);
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let first = run_with(&dir, &java, &jar, json!({}));
+    let rt = tlc(&dir);
+    let first = run_with(&dir, &rt.envs(), json!({}));
     assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
     fs::remove_file(dir.join("out/models/m1.json")).unwrap();
-    fs::remove_file(&jar).unwrap();
-    let second = run_with(&dir, &java, &jar, json!({}));
+    let second = run_with(&dir, &absent(&dir), json!({}));
     assert_eq!(second["reused"], json!([]), "{second}");
     assert_eq!(second["executed"][0]["verdict"], "未実行", "{second}");
     let rec = fs::read_to_string(dir.join("out/checks/c-tlc.json")).unwrap();
@@ -816,14 +789,11 @@ fn a_stale_success_becomes_not_run_when_tlc_is_unavailable_and_the_property_is_g
 }
 
 /// 計画に 2 つの検査を持つ状態: `c-tlc`（モデル m1 の性質 mp1）と `c-other`（モデル m2 の性質 mp2）。入力は同じ。
-#[cfg(unix)]
 struct Stage {
     dir: PathBuf,
-    java: PathBuf,
-    jar: PathBuf,
+    rt: Runtime,
 }
 
-#[cfg(unix)]
 impl Stage {
     fn new(prefix: &str) -> Self {
         let dir = temp_dir(prefix);
@@ -839,10 +809,8 @@ impl Stage {
                 .unwrap()
                 .push(other);
         });
-        let java = fake_java(&dir);
-        let jar = dir.join("tla2tools.jar");
-        fs::write(&jar, b"PK").unwrap();
-        let s = Self { dir, java, jar };
+        let rt = tlc(&dir);
+        let s = Self { dir, rt };
         s.add_model("m2.json", "m2", "mp2", "q/Spec");
         s
     }
@@ -867,11 +835,17 @@ impl Stage {
     }
 
     fn raw(&self, extra: Value) -> Output {
-        run_raw(&self.dir, &self.java, &self.jar, extra)
+        let input = input(&self.dir, &extra).to_string();
+        run_core(&["run-checks"], &input, &self.rt.envs())
     }
 
     fn run(&self, extra: Value) -> Value {
-        run_with(&self.dir, &self.java, &self.jar, extra)
+        run_with(&self.dir, &self.rt.envs(), extra)
+    }
+
+    /// 実行環境の無い環境で流す。
+    fn run_without_tlc(&self, extra: Value) -> Value {
+        run_with(&self.dir, &absent(&self.dir), extra)
     }
 
     /// `ids` だけを流して成功の記録を作る。
@@ -952,7 +926,6 @@ fn skip_reason<'a>(out: &'a Value, id: &str) -> Option<&'a str> {
 }
 
 /// 古い記録を消せなければ、検査を 1 つも走らせずに止まる。
-#[cfg(unix)]
 #[test]
 fn a_stale_record_that_cannot_be_deleted_stops_the_run_before_any_check() {
     use std::os::unix::fs::PermissionsExt;
@@ -977,7 +950,6 @@ fn a_stale_record_that_cannot_be_deleted_stops_the_run_before_any_check() {
 }
 
 /// モデルの一覧を読めないことを、モデルが無いことと取り違えて有効な記録を消さない。
-#[cfg(unix)]
 #[test]
 fn an_unreadable_models_directory_stops_the_run_and_keeps_the_valid_record() {
     use std::os::unix::fs::PermissionsExt;
@@ -996,7 +968,6 @@ fn an_unreadable_models_directory_stops_the_run_and_keeps_the_valid_record() {
 }
 
 /// 別の実行がロックを持つ間は、古い記録を消さず、検査も走らせずに止まる。
-#[cfg(unix)]
 #[test]
 fn a_held_lock_stops_the_run_and_keeps_the_stale_record() {
     let s = Stage::new("locked");
@@ -1014,7 +985,6 @@ fn a_held_lock_stops_the_run_and_keeps_the_stale_record() {
 }
 
 /// 消す記録が無ければロックは要らない。再利用だけの run は、ロック中でも通る。
-#[cfg(unix)]
 #[test]
 fn a_run_that_only_reuses_records_does_not_need_the_lock() {
     let s = Stage::new("lockfree");
@@ -1026,7 +996,6 @@ fn a_run_that_only_reuses_records_does_not_need_the_lock() {
 }
 
 /// 流す検査を絞っても、対象外の古い記録と壊れた記録は消え、`skipped` に出る。
-#[cfg(unix)]
 #[test]
 fn a_narrowed_run_still_deletes_stale_records_of_the_other_checks() {
     let garble = |s: &Stage| fs::write(s.record_path("c-tlc"), "{").unwrap();
@@ -1060,7 +1029,6 @@ fn a_narrowed_run_still_deletes_stale_records_of_the_other_checks() {
 }
 
 /// 絞った run は、対象外の有効な記録に触れない。契約と食い違う検査の `未実行` も、今の入力の記録なら残す。
-#[cfg(unix)]
 #[test]
 fn a_narrowed_run_keeps_the_valid_records_of_the_other_checks() {
     for (label, broken, verdict) in [
@@ -1072,10 +1040,12 @@ fn a_narrowed_run_keeps_the_valid_records_of_the_other_checks() {
         if broken {
             s.break_contract();
         }
+        let only = json!({ "only_check_ids": ["c-tlc"] });
         if verdict == "未実行" {
-            fs::remove_file(&s.jar).unwrap();
+            s.run_without_tlc(only);
+        } else {
+            s.run(only);
         }
-        s.run(json!({ "only_check_ids": ["c-tlc"] }));
         assert_eq!(record(&s.dir)["payload"]["verdict"], verdict, "{label}");
         let before = s.bytes("c-tlc");
         let out = s.run(json!({ "only_check_ids": ["c-other"] }));
@@ -1085,7 +1055,6 @@ fn a_narrowed_run_keeps_the_valid_records_of_the_other_checks() {
 }
 
 /// モデルの契約の cfg が変わり、計画の指す古い cfg も無くなった検査は、入力を読めなくても古い成功を残さない。
-#[cfg(unix)]
 #[test]
 fn a_success_is_deleted_when_its_old_cfg_is_gone_too() {
     let s = Stage::new("cfggone");
@@ -1098,7 +1067,6 @@ fn a_success_is_deleted_when_its_old_cfg_is_gone_too() {
 }
 
 /// `check-model` の後で cfg・仕様・性質の名前が変わり、性質を検査しなくなった入力は流さず、前の成功も残さない（#390）。
-#[cfg(unix)]
 #[test]
 fn an_input_that_stopped_checking_the_property_after_check_model_is_never_run() {
     let cfg = "q/Spec.cfg";
@@ -1160,8 +1128,24 @@ fn an_input_that_stopped_checking_the_property_after_check_model_is_never_run() 
     assert!(skipped.contains("tla_property"), "{out}");
 }
 
+/// 切り替え前の TLC の記録は、流す対象の外でも、実行環境が無くても消える。
+#[test]
+fn a_tlc_record_from_before_the_image_is_removed() {
+    for (label, change) in STALE {
+        let s = Stage::new("before-image");
+        s.succeed(&["c-tlc", "c-other"]);
+        edit(&s.record_path("c-tlc"), |r| change(&mut r["payload"]));
+        let out = s.run_without_tlc(json!({ "adapter": "z3" }));
+        assert!(!s.record_path("c-tlc").exists(), "{label}: 消していない");
+        assert!(skip_reason(&out, "c-tlc").is_some(), "{label}: {out}");
+        assert!(
+            s.record_path("c-other").exists(),
+            "{label}: 今の image の記録を消した"
+        );
+    }
+}
+
 /// 別のモデルが同じ id の性質を持っても、計画の `model_id` の性質で判断する。
-#[cfg(unix)]
 #[test]
 fn the_same_property_id_in_another_model_does_not_change_the_result() {
     let s = Stage::new("samename");
@@ -1180,7 +1164,6 @@ fn the_same_property_id_in_another_model_does_not_change_the_result() {
 
 /// 記録の指紋は、計画・同じ `model_id` のモデルの契約の全て・入力の順。下の食い違いのテストの対で、
 /// 同じ作り方の記録は、契約と合っていれば再利用される。
-#[cfg(unix)]
 #[test]
 fn a_handwritten_success_with_the_current_digests_is_reused() {
     let s = Stage::new("handwritten");
@@ -1197,10 +1180,9 @@ fn a_handwritten_success_with_the_current_digests_is_reused() {
 }
 
 /// 指紋が今の入力と同じでも、契約と食い違う検査の成功は使わず、残さない。
-#[cfg(unix)]
 #[test]
 fn a_success_that_contradicts_the_contract_is_dropped_even_with_the_current_digests() {
-    for (label, jar, only) in [
+    for (label, has_tlc, only) in [
         ("tlc", true, "c-tlc"),
         ("no-tlc", false, "c-tlc"),
         ("narrowed", true, "c-other"),
@@ -1209,12 +1191,14 @@ fn a_success_that_contradicts_the_contract_is_dropped_even_with_the_current_dige
         s.succeed(&["c-tlc"]);
         s.break_contract();
         s.stamp_current_digests();
-        if !jar {
-            fs::remove_file(&s.jar).unwrap();
-        }
-        let out = s.run(json!({ "only_check_ids": [only] }));
+        let only = json!({ "only_check_ids": [only] });
+        let out = if has_tlc {
+            s.run(only)
+        } else {
+            s.run_without_tlc(only)
+        };
         assert_eq!(out["reused"], json!([]), "{label}: {out}");
-        if jar {
+        if has_tlc {
             assert!(!s.record_path("c-tlc").exists(), "{label}: {out}");
             assert!(skip_reason(&out, "c-tlc").is_some(), "{label}: {out}");
         } else {
@@ -1230,7 +1214,6 @@ fn a_success_that_contradicts_the_contract_is_dropped_even_with_the_current_dige
 }
 
 /// 成功の直後の記録は fresh。モデル・入力のどちらが変わっても stale。stateDir の外を指す指紋は fresh にしない。
-#[cfg(unix)]
 #[test]
 fn status_follows_the_model_and_the_inputs_of_a_tlc_record() {
     let s = Stage::new("status");

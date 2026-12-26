@@ -1,7 +1,7 @@
 //! ソルバ実行の adapter 境界（`SolverAdapter` トレイトとレジストリ、FM-4 #295）。
 //!
 //! 新しい検証器は、このトレイトを実装して `AdapterRegistry::with_defaults()` に登録すると、スケジューラと
-//! プロセス制御を変えずに流せる。検証器の発見は `tools.rs`、入力の照合と実行の準備は `run_checks.rs` に足す。
+//! 起動を変えずに流せる。image の材料は `container.rs`、検証器の発見は `tools.rs`、入力の照合と実行の準備は `run_checks.rs` に足す。
 
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_lean::{LeanAdapter, LeanJob};
@@ -18,20 +18,8 @@ use std::time::Instant;
 /// 道具の標準出力の最大保持バイト数（cli-contract.md `TOOL_OUTPUT_MAX_BYTES` = 1 MiB）。
 pub const TOOL_OUTPUT_MAX_BYTES: usize = 1_048_576;
 
-/// 1 回の実行（道具と全ての子孫）の常駐メモリの上限（4 GiB）。
+/// 1 回の実行（道具と全ての子孫）のメモリの上限（4 GiB）。
 pub const MEMORY_LIMIT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-
-/// 常駐メモリ・CPU 時間の標本間隔（cli-contract.md `MEMORY_SAMPLE_MS` = 100ms）。
-pub const MEMORY_SAMPLE_MS: u64 = 100;
-
-/// 道具の準備結果（実行体パス・版・所要時間）。
-#[derive(Debug, Clone, Serialize)]
-pub struct PreparedTool {
-    pub adapter_id: String,
-    pub executable: PathBuf,
-    pub version: String,
-    pub elapsed_ms: u64,
-}
 
 /// 1 回のソルバ実行仕様。
 #[derive(Debug, Clone)]
@@ -69,8 +57,6 @@ impl ToolJob {
 /// TLC の 1 回分の入力（#383）。
 #[derive(Debug, Clone)]
 pub struct TlcJob {
-    /// tla2tools.jar の絶対パス。
-    pub jar: PathBuf,
     /// 実行ごとの作業ディレクトリ（絶対パス）。入力を元のファイル名で写し、`tmp`・`states` を置く。
     pub work_dir: PathBuf,
     /// 仕様の `.tla` のファイル名（`work_dir` 直下）。
@@ -105,7 +91,7 @@ pub struct Witness {
 /// メモリの上限に当たった記録。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MemoryLimitHit {
-    /// `"実行側"`（`run_process` の標本か、コンテナの入口の記録で分かった） | `"道具"`（道具が自分の上限で終わった）
+    /// `"実行側"`（コンテナの入口の記録で分かった） | `"道具"`（道具が自分の上限で終わった）
     pub detected_by: &'static str,
     pub limit_bytes: u64,
 }
@@ -116,7 +102,6 @@ pub struct ProcessStats {
     pub elapsed_ms: Option<u64>,
     pub cpu_time_ms: Option<u64>,
     pub peak_rss_bytes: Option<u64>,
-    pub sampled: bool,
     pub memory_limit_hit: Option<MemoryLimitHit>,
 }
 
@@ -137,7 +122,7 @@ pub struct ExecutionOutcome {
     pub proof: Option<ProofReport>,
     /// 実行の中で済ませた静的確認（ポテンシャルの義務の前提の確かめ）。
     pub static_checks: Option<Value>,
-    /// コンテナで起動した実行の記録。ローカルの道具の実行と、起動を試みなかった実行では `None`。
+    /// コンテナで起動した実行の記録。起動を試みなかった実行では `None`。
     pub container: Option<ContainerRun>,
 }
 
@@ -170,13 +155,10 @@ pub trait SolverAdapter: Send + Sync {
     /// adapter の識別子（例: `"z3"`）。
     fn id(&self) -> &'static str;
 
-    /// 実行体の探索と版確認を行う。`executable_override` が与えられた場合はそれを優先する。
-    fn prepare(&self, executable_override: Option<&Path>) -> Result<PreparedTool, String>;
-
     /// 実行仕様からコマンドライン引数を組み立てる。
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String>;
 
-    /// 実行体に渡す環境変数。渡さないものは空のまま起動する。
+    /// 道具に渡す環境変数。他は image のもの。
     fn envs_for(&self, _spec: &ExecutionSpec) -> Vec<(String, String)> {
         Vec::new()
     }

@@ -10,7 +10,7 @@ use crate::adapter_lean;
 use crate::checks_common::{expected_answer, sole_input_ref};
 use crate::checks_lean;
 use crate::checks_tla::{self, mutated_input};
-use crate::container::{self, PreparedImage};
+use crate::container::{self, ContainerRun, PreparedImage};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::lemma::{Lemma, is_lemma};
@@ -19,14 +19,13 @@ use crate::obligation_run::{self, ProofTarget};
 use crate::obligations::{
     self, claims_proof, inventory_property_ids, unreadable_certificate, uses_certificate,
 };
-use crate::process::run_process;
 use crate::request::is_valid_id;
 use crate::scheduler::{ScheduledExecution, run_executions};
 use crate::schema;
 use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
 use crate::solver::{
-    AdapterRegistry, ExecutionOutcome, ExecutionSpec, MemoryLimitHit, PreparedTool, ProcessStats,
-    SolverAdapter, TlcJob, ToolJob,
+    AdapterRegistry, ExecutionOutcome, ExecutionSpec, MemoryLimitHit, ProcessStats, SolverAdapter,
+    TlcJob, ToolJob,
 };
 use crate::state_estimate::{self, AdvisedProperty};
 use crate::storage::{StateLock, sha256_bytes, write_checked};
@@ -55,8 +54,6 @@ struct RunChecksInput {
     state_dir: String,
     #[serde(default)]
     adapter: Option<String>,
-    #[serde(default)]
-    executable_override: Option<String>,
     #[serde(default)]
     concurrency: Option<usize>,
     #[serde(default)]
@@ -147,7 +144,7 @@ fn ms_metric(v: Option<u64>) -> Value {
 fn bytes_metric(v: Option<u64>) -> Value {
     match v {
         Some(n) => json!({ "value": n, "unit": "bytes" }),
-        None => json!({ "status": "取得できず", "reason": "常駐メモリの標本を取れなかった" }),
+        None => json!({ "status": "取得できず", "reason": "最大メモリを測れなかった" }),
     }
 }
 
@@ -747,11 +744,8 @@ impl EvaluatedCheck {
         })
     }
 
-    /// 起動した検査の記録が、今の材料の image の結果か。コンテナで動かさない道具では問わない。
+    /// 起動した検査の記録が、今の材料の image の結果か。
     fn is_of_current_image(&self, payload: &Value) -> bool {
-        if !container::is_containerized(&self.item.adapter) {
-            return true;
-        }
         let run = &payload["container"];
         if run.is_null() {
             return payload["end"]["started"] == false;
@@ -789,7 +783,7 @@ impl EvaluatedCheck {
         payload["verdict"].as_str().map(String::from)
     }
 
-    /// 有効な記録が、始められなかったことで上書きしてはいけない本物の結果か。
+    /// 有効な記録が、始められなかったことで上書きしてはいけない、判定が `未実行` でない記録か。
     fn has_result(&self, state_dir: &Path) -> bool {
         self.valid_verdict(state_dir).is_some_and(|v| v != "未実行")
     }
@@ -1082,28 +1076,8 @@ fn resolve_leans(planned: &[EvaluatedCheck]) -> (BTreeMap<String, FoundImage>, A
         }
         by_version.insert(version.to_string(), found);
     }
-    let reported = reported.unwrap_or_else(|| tools::probe_for_run(ADAPTER_LEAN));
+    let reported = reported.unwrap_or_else(|| tools::probe_lean(None));
     (by_version, reported)
-}
-
-/// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
-/// 入力は計画の `input_refs`（`resolve_in_state_dir` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
-fn prepare_tlc_job(
-    state_dir: &Path,
-    check_id: &str,
-    input_refs: &[String],
-    jar: &Path,
-) -> Result<ToolJob, String> {
-    let r = prepare_tlc_job_inner(state_dir, check_id, input_refs, jar);
-    if r.is_err() {
-        // 途中で失敗した作業ディレクトリは残さない
-        let _ = fs::remove_dir_all(tlc_work_dir(state_dir, check_id));
-    }
-    r
-}
-
-fn tlc_work_dir(state_dir: &Path, check_id: &str) -> PathBuf {
-    job_work_dir(state_dir, ADAPTER_TLC, check_id)
 }
 
 fn job_work_dir(state_dir: &Path, adapter: &str, check_id: &str) -> PathBuf {
@@ -1113,18 +1087,15 @@ fn job_work_dir(state_dir: &Path, adapter: &str, check_id: &str) -> PathBuf {
         .join(format!("{check_id}-{}", std::process::id()))
 }
 
-fn prepare_tlc_job_inner(
-    state_dir: &Path,
-    check_id: &str,
-    input_refs: &[String],
-    jar: &Path,
-) -> Result<ToolJob, String> {
-    let work_dir = tlc_work_dir(state_dir, check_id);
-    let _ = fs::remove_dir_all(&work_dir);
+/// TLC の 1 検査ぶんの作業ディレクトリ `dir` を作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
+/// 入力は計画の `input_refs`（`resolve_in_state_dir` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
+fn stage_tlc(dir: &Path, state_dir: &Path, input_refs: &[String]) -> Result<ToolJob, String> {
+    let fail = |e: std::io::Error| format!("TLC の作業ディレクトリを作れない: {e}");
+    let _ = fs::remove_dir_all(dir);
     for sub in ["tmp", "states"] {
-        fs::create_dir_all(work_dir.join(sub))
-            .map_err(|e| format!("TLC の作業ディレクトリを作れない: {e}"))?;
+        fs::create_dir_all(dir.join(sub)).map_err(fail)?;
     }
+    let work_dir = dir.canonicalize().map_err(fail)?;
     let mut cfgs: Vec<String> = Vec::new();
     let mut tlas: Vec<String> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -1162,24 +1133,28 @@ fn prepare_tlc_job_inner(
         }
     };
     Ok(ToolJob::Tlc(TlcJob {
-        jar: jar.to_path_buf(),
         work_dir,
         spec_file,
         config_file: config_file.clone(),
     }))
 }
 
-/// 1 検査の道具の起動の仕方。
-enum Launcher {
-    Local(PathBuf),
-    Container(PreparedImage),
-}
-
 struct ToolExecCtx<'a> {
-    executable: &'a Path,
+    image: &'a PreparedImage,
     adapter: &'a dyn SolverAdapter,
     abort_flag: &'a Arc<AtomicBool>,
     deadline: Option<Instant>,
+}
+
+impl ToolExecCtx<'_> {
+    /// 検査の続きの 1 回を流し、起動の失敗を検査の起動の記録 `container` に足す。
+    fn run(&self, spec: &ExecutionSpec, container: &mut Option<ContainerRun>) -> ExecutionOutcome {
+        let out = self.image.run(spec, self.adapter, self.abort_flag);
+        if let Some(run) = container {
+            run.absorb(out.container.as_ref());
+        }
+        out
+    }
 }
 
 /// 反例再実行（`MODEL_CHECK_KINDS` が `"反例"` のとき証人を抽出して replay を 1 回実行）。
@@ -1188,6 +1163,7 @@ fn run_counterexample_replay(
     query: &str,
     outcome: &ExecutionOutcome,
     tool_time_limit_seconds: u64,
+    container: &mut Option<ContainerRun>,
 ) -> Value {
     let stdout_text = String::from_utf8_lossy(&outcome.stdout);
     let Some((_, model_text)) = ctx.adapter.split_answer(&stdout_text) else {
@@ -1221,7 +1197,7 @@ fn run_counterexample_replay(
                 deadline: ctx.deadline,
                 job: None,
             };
-            let replay_out = run_process(ctx.executable, &replay_spec, ctx.adapter, ctx.abort_flag);
+            let replay_out = ctx.run(&replay_spec, container);
             let replay_verdict = classify_check(&replay_out.end).unwrap_or("実行失敗");
             json!({
                 "status": if replay_verdict == "成功" { "再現確認済み" } else { "再現未確認" },
@@ -1242,6 +1218,7 @@ fn run_static_ablation(
     query: &str,
     clauses: &[ClauseSpec],
     tool_time_limit_seconds: u64,
+    container: &mut Option<ContainerRun>,
 ) -> Value {
     if let Some(problem) = clause_shape_problem(query, clauses) {
         return json!({
@@ -1298,7 +1275,7 @@ fn run_static_ablation(
             deadline: ctx.deadline,
             job: None,
         };
-        let out = run_process(ctx.executable, &spec, ctx.adapter, ctx.abort_flag);
+        let out = ctx.run(&spec, container);
         let verdict = classify_check(&out.end).unwrap_or("実行失敗");
         runs.push(json!({
             "variant": label,
@@ -1427,8 +1404,7 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
             "evidence": format!("実行: {}", memory.join(", ")),
             "candidates": [
                 { "change": "検査の範囲を分ける", "keeps_scope_and_assurance": "分けた範囲の和が元の範囲と同じなら保つ" },
-                { "change": "lean・isabelle の検査は、次の run-checks が force なしで流し直す（入力が原因なら同じ結果になる）", "keeps_scope_and_assurance": "範囲と保証は変わらない" },
-                { "change": "z3・tlc の検査は、force: true で流し直す（上限は固定なので、同じ入力では直りにくい）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
+                { "change": "次の run-checks で流し直す（入力が原因なら同じ結果になる。TLC が自分の heap を使い切った検査は自動では流し直されない）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
             ],
             "decision": "この run では採用しない",
             "reason": "run の中で計画を変えない",
@@ -1471,7 +1447,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let run_started = Instant::now();
     let state_dir = PathBuf::from(&parsed.state_dir);
 
-    // 1. Adapter 解決（z3 の実行体は z3 の検査があるときに使う。adapter の指定は流す検査を絞る）
+    // 1. Adapter 解決（adapter の指定は流す検査を絞る）
     if let Some(a) = &parsed.adapter {
         schema::check_enum("AdapterId", a)
             .map_err(|_| InputError::new(format!("未知の adapter: {a}")))?;
@@ -1558,41 +1534,24 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             used.push(id);
         }
     }
-    let override_path = parsed.executable_override.as_deref().map(Path::new);
     let mut statuses: Vec<AdapterStatus> = Vec::new();
     let mut unavailable: BTreeMap<String, UnavailableReason> = BTreeMap::new();
-    let mut prepared: Option<PreparedTool> = None;
-    let mut tlc_tool: Option<(PathBuf, PathBuf)> = None;
-    let mut isabelle_image: Option<PreparedImage> = None;
+    let mut images: BTreeMap<&'static str, PreparedImage> = BTreeMap::new();
     let mut leans: BTreeMap<String, FoundImage> = BTreeMap::new();
+    let preparation_started = Instant::now();
     for id in &used {
-        let status = if *id == DEFAULT_ADAPTER {
-            match adapter.prepare(override_path) {
-                Ok(p) => {
-                    let st = AdapterStatus::available_z3(&p);
-                    prepared = Some(p);
-                    st
-                }
-                Err(reason) => AdapterStatus::z3_failure(reason),
-            }
-        } else if *id == ADAPTER_LEAN {
+        let status = if *id == ADAPTER_LEAN {
             let (by_version, reported) = resolve_leans(&planned);
             leans = by_version;
             reported
-        } else if *id == ADAPTER_ISABELLE {
+        } else {
             let found = container::find_image(id, None);
             let status = tools::image_status(id, &found);
-            isabelle_image = found.ok();
+            if let Ok(image) = found {
+                images.insert(id, image);
+            }
             status
-        } else {
-            tools::probe_for_run(id)
         };
-        if *id == ADAPTER_TLC
-            && status.available
-            && let (Some(java), Ok(jar)) = (&status.executable, tools::tlc_jar_path())
-        {
-            tlc_tool = Some((PathBuf::from(java), jar));
-        }
         // lean は検査ごとに要る版が違うので、実行環境そのものが無いときだけ全ての検査に当てる
         if let Some(r) = &status.unavailable_reason
             && (*id != ADAPTER_LEAN || r.code == "executable_not_found")
@@ -1601,6 +1560,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         }
         statuses.push(status);
     }
+    let preparation_ms = preparation_started.elapsed().as_millis() as u64;
     let all_available = statuses.iter().all(|st| st.available);
     let prepare_error: Option<String> = if all_available {
         None
@@ -1617,7 +1577,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 .join("; "),
         )
     };
-    let preparation_ms = prepared.as_ref().map_or(0, |p| p.elapsed_ms);
 
     // 5. 流す検査を決める（全実行で共有する単調時計の絶対期限を 1 つ作る）
     let deadline = parsed
@@ -1629,14 +1588,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut not_run: Vec<NotRun> = Vec::new();
     let mut candidates: Vec<EvaluatedCheck> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
-    let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, Launcher)> = BTreeMap::new();
+    let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, PreparedImage)> = BTreeMap::new();
     let mut work_dirs: Vec<PathBuf> = Vec::new();
-    let exec_path_z3: PathBuf = prepared
-        .as_ref()
-        .map(|p| p.executable.clone())
-        .unwrap_or_default();
     let mut proofs: BTreeMap<String, ProofTarget> = BTreeMap::new();
-    // コンテナで流し直す検査のうち、本物の結果の記録が残っているもの
+    // 流し直す検査のうち、判定が `未実行` でない記録が残っているもの
     let mut has_result: BTreeSet<String> = BTreeSet::new();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
@@ -1670,7 +1625,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             reused.push(check.item.id);
             continue;
         }
-        if container::is_containerized(&check.item.adapter) && check.has_result(&state_dir) {
+        if check.has_result(&state_dir) {
             has_result.insert(check.item.id.clone());
         }
 
@@ -1709,60 +1664,38 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         }
 
         // TLC・Lean・Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
-        let (job, tool_path) = if item.adapter == ADAPTER_TLC {
-            let Some((java, jar)) = tlc_tool.as_ref() else {
-                skipped.push(json!({
-                    "check_id": item.id,
-                    "reason": "TLC の実行体を解決できない",
-                }));
-                continue;
-            };
-            match prepare_tlc_job(&state_dir, &item.id, &item.input_refs, jar) {
-                Ok(j) => {
-                    work_dirs.push(j.work_dir().to_path_buf());
-                    (Some(j), Launcher::Local(java.clone()))
-                }
-                Err(reason) => {
-                    skipped.push(json!({ "check_id": item.id, "reason": reason }));
-                    continue;
-                }
-            }
-        } else {
-            let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
-            let prepared_job = match admission {
-                Ok(Admission::Inputs) => Ok((None, Launcher::Local(exec_path_z3.clone()))),
-                Ok(Admission::Proof(target)) => {
-                    proofs.insert(item.id.clone(), target);
-                    Ok((None, Launcher::Local(exec_path_z3.clone())))
-                }
-                Ok(Admission::Lean(a)) => leans
-                    .get(&a.version)
-                    .and_then(|found| found.clone().ok())
-                    .ok_or_else(|| "lean の image を解決できない".to_string())
-                    .and_then(|image| {
-                        work_dirs.push(dir.clone());
-                        let job = adapter_lean::stage(&dir, a)?;
-                        Ok((Some(ToolJob::Lean(job)), Launcher::Container(image)))
-                    }),
-                Ok(Admission::Isabelle(a)) => isabelle_image
-                    .as_ref()
-                    .ok_or_else(|| "isabelle の image を解決できない".to_string())
-                    .and_then(|image| {
-                        work_dirs.push(dir.clone());
+        let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
+        work_dirs.push(dir.clone());
+        let image = match &admission {
+            Ok(Admission::Lean(a)) => leans.get(&a.version).and_then(|found| found.as_ref().ok()),
+            _ => images.get(item.adapter.as_str()),
+        };
+        let staged = image
+            .cloned()
+            .ok_or_else(|| format!("{} の image を解決できない", item.adapter))
+            .and_then(|image| {
+                let job = match admission.map_err(|refusal| refusal.reason().to_string())? {
+                    Admission::Inputs if item.adapter == ADAPTER_TLC => {
+                        Some(stage_tlc(&dir, &state_dir, &item.input_refs)?)
+                    }
+                    Admission::Inputs => None,
+                    Admission::Proof(target) => {
+                        proofs.insert(item.id.clone(), target);
+                        None
+                    }
+                    Admission::Lean(a) => Some(ToolJob::Lean(adapter_lean::stage(&dir, a)?)),
+                    Admission::Isabelle(a) => {
                         let job = adapter_isabelle::stage(&dir, a, &image.version)?;
-                        Ok((
-                            Some(ToolJob::Isabelle(job)),
-                            Launcher::Container(image.clone()),
-                        ))
-                    }),
-                Err(refusal) => Err(refusal.reason().to_string()),
-            };
-            match prepared_job {
-                Ok(p) => p,
-                Err(reason) => {
-                    skipped.push(json!({ "check_id": item.id, "reason": reason }));
-                    continue;
-                }
+                        Some(ToolJob::Isabelle(job))
+                    }
+                };
+                Ok((job, image))
+            });
+        let (job, image) = match staged {
+            Ok(staged) => staged,
+            Err(reason) => {
+                skipped.push(json!({ "check_id": item.id, "reason": reason }));
+                continue;
             }
         };
         let from_files = job.is_some();
@@ -1785,7 +1718,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         let check_adapter = registry.get(&item.adapter).ok_or_else(|| {
             InputError::new(format!("{} の adapter が登録されていない", item.adapter))
         })?;
-        dispatch.insert(item.id.clone(), (check_adapter, tool_path));
+        dispatch.insert(item.id.clone(), (check_adapter, image));
         if can_start {
             starting.insert(item.id.clone());
         }
@@ -1802,25 +1735,17 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let abort_flag = Arc::new(AtomicBool::new(false));
     let dispatch = Arc::new(dispatch);
     let dispatch_ref = Arc::clone(&dispatch);
-    let z3_version = prepared
-        .as_ref()
-        .map(|p| p.version.clone())
-        .unwrap_or_default();
     let outcomes = run_executions(
         to_run,
         parsed.concurrency,
         &precomputed_verdicts,
         Arc::clone(&abort_flag),
         move |spec, abort| {
-            let (a, launcher) = &dispatch_ref[&spec.execution_id];
-            let exe = match launcher {
-                Launcher::Local(exe) => exe,
-                Launcher::Container(image) => return image.run(spec, a.as_ref(), abort),
-            };
+            let (a, image) = &dispatch_ref[&spec.execution_id];
             match proofs.get(&spec.execution_id) {
                 // 依存する検査が確定した判定を見るよう、続きの確かめまでをここで終える
-                Some(t) => obligation_run::run(exe, spec, a.as_ref(), abort, t, &z3_version),
-                None => run_process(exe, spec, a.as_ref(), abort),
+                Some(t) => obligation_run::run(image, spec, a.as_ref(), abort, t),
+                None => image.run(spec, a.as_ref(), abort),
             }
         },
     );
@@ -1830,16 +1755,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let checks_elapsed_ms = checks_started.elapsed().as_millis() as u64;
 
     // 7. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
-    let exec_path_ref = prepared
-        .as_ref()
-        .map(|p| p.executable.clone())
-        .unwrap_or_default();
-    let exec_ctx = ToolExecCtx {
-        executable: &exec_path_ref,
-        adapter: adapter.as_ref(),
-        abort_flag: &abort_flag,
-        deadline,
-    };
     let mut pending_writes: Vec<PendingWrite> = Vec::new();
     let mut total_cpu_ms: Option<u64> = Some(0);
     let mut max_rss_bytes: Option<u64> = None;
@@ -1862,8 +1777,15 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
         let verdict = classify_check(&outcome.end).unwrap_or("実行失敗");
-        let (check_adapter, _) = &dispatch[id];
+        let (check_adapter, image) = &dispatch[id];
         let check_adapter = check_adapter.as_ref();
+        let exec_ctx = ToolExecCtx {
+            image,
+            adapter: check_adapter,
+            abort_flag: &abort_flag,
+            deadline,
+        };
+        let mut container = outcome.container.clone();
         let is_z3 = check_adapter.id() == DEFAULT_ADAPTER;
 
         // 反例再実行（MODEL_CHECK_KINDS = property / composition）。z3 は証人を再実行で確かめる。TLC はトレースをそのまま写す
@@ -1882,6 +1804,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 query,
                 outcome,
                 planned_item.tool_time_limit_seconds,
+                &mut container,
             ))
         } else {
             None
@@ -1915,6 +1838,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                     query,
                     clauses,
                     planned_item.tool_time_limit_seconds,
+                    &mut container,
                 )),
                 None => Some(json!({
                     "performed": false,
@@ -1975,8 +1899,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "counterexample": counterexample,
                 "performance": perf_json,
                 "proof": outcome.proof,
-                "container": outcome.container,
-                "rerun": outcome.container.as_ref().and_then(|c| c.rerun),
+                "container": container,
+                "rerun": container.as_ref().and_then(|c| c.rerun),
             }
         });
         add_state_estimate(&mut contract_doc["payload"], state_estimate.as_ref());
@@ -2115,7 +2039,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         for (n, doc, bytes) in not_run_writes {
             let id = &n.check.item.id;
             let rel = contract_rel_path("checks", Some(id))?;
-            // force で流し直しても、入力が同じで確定済みの本物の結果は、検証器が無いことで消さない（書かず、報告にも載せない）
+            // force で流し直しても、入力が同じで判定が `未実行` でない記録は、検証器が無いことで消さない（書かず、報告にも載せない）
             if matches!(n.why, NotRunWhy::Unavailable(_)) && n.check.has_result(&state_dir) {
                 continue;
             }
@@ -2157,12 +2081,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         "ok": all_available,
         "adapter": adapter_label,
         "adapters": statuses,
-        "tool_version": prepared.as_ref().map(|p| p.version.clone()).or_else(|| {
-            statuses
-                .iter()
-                .find(|st| st.available)
-                .and_then(|st| st.version.clone())
-        }),
+        "tool_version": statuses
+            .iter()
+            .find(|st| st.available)
+            .and_then(|st| st.version.clone()),
         "prepare_error": prepare_error,
         "executed": executed,
         "reused": reused,
@@ -2182,52 +2104,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     }))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::adapter_z3::Z3Adapter;
-    use crate::executable::write_executable;
-    use crate::solver::{FirstLine, MemoryLimitHit, Witness, WitnessAssert};
-    use crate::temp::temp_path;
-
-    /// 終了コード 3 をメモリの枯渇として返すほかは z3 と同じ adapter。
-    struct ExhaustedZ3;
-
-    impl SolverAdapter for ExhaustedZ3 {
-        fn id(&self) -> &'static str {
-            Z3Adapter.id()
-        }
-        fn prepare(&self, path: Option<&Path>) -> Result<PreparedTool, String> {
-            Z3Adapter.prepare(path)
-        }
-        fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {
-            Z3Adapter.args_for(spec)
-        }
-        fn answer_result(&self, a: &str, e: &str) -> (&'static str, Option<&'static str>) {
-            Z3Adapter.answer_result(a, e)
-        }
-        fn first_answer_line(&self, stdout: &[u8]) -> Option<FirstLine> {
-            Z3Adapter.first_answer_line(stdout)
-        }
-        fn decode_end(&self, out: &[u8], code: Option<i32>, model: bool, expected: &str) -> End {
-            Z3Adapter.decode_end(out, code, model, expected)
-        }
-        fn split_answer(&self, text: &str) -> Option<(String, String)> {
-            Z3Adapter.split_answer(text)
-        }
-        fn read_witness(&self, model: &str, query: &str) -> Result<Witness, String> {
-            Z3Adapter.read_witness(model, query)
-        }
-        fn replay_query(&self, query: &str, asserts: &[WitnessAssert]) -> Option<String> {
-            Z3Adapter.replay_query(query, asserts)
-        }
-        fn own_memory_limit_hit(&self, _: &[u8], code: Option<i32>) -> Option<MemoryLimitHit> {
-            (code == Some(3)).then_some(MemoryLimitHit {
-                detected_by: "道具",
-                limit_bytes: 7,
-            })
-        }
-    }
 
     /// 実行側が止めた超過も、検査の性能記録と findings に残る。当たらなかった検査は null で、findings に載らない。
     #[test]
@@ -2258,103 +2138,5 @@ mod tests {
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0]["id"], json!("finding-memory-limit"));
         assert_eq!(findings[0]["evidence"], json!("実行: c-over"));
-    }
-
-    /// 反例の再実行と節の切り取りも別の実行なので、それぞれの記録に理由を残す。
-    #[test]
-    fn a_replay_and_every_ablation_run_record_their_own_memory_limit() {
-        let dir = temp_path("memory-records");
-        fs::create_dir_all(&dir).unwrap();
-        let tool = dir.join("exhausted.sh");
-        write_executable(&tool, "#!/bin/sh\nexit 3\n");
-        let abort_flag = Arc::new(AtomicBool::new(false));
-        let ctx = ToolExecCtx {
-            executable: &tool,
-            adapter: &ExhaustedZ3,
-            abort_flag: &abort_flag,
-            deadline: None,
-        };
-        let query = "(declare-const x Int)\n(assert (! (= x 1) :named g))\n(check-sat)\n";
-        let hit = json!({ "detected_by": "道具", "limit_bytes": 7 });
-
-        let found = ExecutionOutcome {
-            execution_id: "c1".into(),
-            end: End::not_started(),
-            stdout: b"sat\n(\n  (define-fun x () Int 1)\n)\n".to_vec(),
-            stderr: Vec::new(),
-            exit_code: Some(0),
-            model_cut: "none",
-            start_failure: None,
-            not_started_reason: None,
-            stats: ProcessStats::default(),
-            proof: None,
-            static_checks: None,
-            container: None,
-        };
-        let replay = run_counterexample_replay(&ctx, query, &found, 30);
-        assert_eq!(replay["status"], json!("再現未確認"), "{replay}");
-        assert_eq!(replay["replay_memory_limit_hit"], hit, "{replay}");
-
-        let clauses = [ClauseSpec {
-            name: "g".into(),
-            role: "goal".into(),
-        }];
-        let ablation = run_static_ablation(&ctx, "c1", query, &clauses, 30);
-        let runs = ablation["runs"].as_array().unwrap();
-        assert_eq!(runs.len(), 3, "{ablation}");
-        for run in runs {
-            assert_eq!(run["verdict"], json!("実行失敗"), "{run}");
-            assert_eq!(run["memory_limit_hit"], hit, "{run}");
-        }
-    }
-
-    /// 本体の答えが出ても、義務か補題の前提の確かめが上限に当たれば成功にせず、理由を検査の記録に残す。
-    #[test]
-    fn a_memory_limit_hit_while_checking_a_premise_is_recorded_on_the_check() {
-        let dir = temp_path("memory-premise");
-        fs::create_dir_all(&dir).unwrap();
-        let tool = dir.join("premise.sh");
-        let script = "#!/bin/sh\ncase \"$(cat)\" in *body*) echo unsat && exit 0 ;; esac\nexit 3\n";
-        write_executable(&tool, script);
-        let obligations = obligations::Obligations {
-            query: "; body\n".into(),
-            each: vec![obligations::Obligation {
-                name: "init".into(),
-                premise_query: "; premise\n".into(),
-                violation_query: "; violation\n".into(),
-            }],
-        };
-        // goal の節の名前が body なので、goal を除いた query だけが上限に当たる
-        let lemma_query = "(declare-const x Int)\n(assert (! (> x 1) :named r))\n(assert (! (< x 0) :named body))\n(check-sat)\n";
-        let lemma_property = json!({ "clauses": [
-            { "name": "r", "role": "rule" }, { "name": "body", "role": "goal" }
-        ] });
-        let lemma = Lemma::read(&lemma_property, lemma_query).unwrap();
-        for (query, target) in [
-            (
-                obligations.query.clone(),
-                ProofTarget::Obligations(obligations),
-            ),
-            (lemma_query.to_string(), ProofTarget::Lemma(lemma)),
-        ] {
-            let spec = ExecutionSpec {
-                execution_id: "c1".into(),
-                kind: "property".into(),
-                query,
-                with_model: false,
-                expected: "unsat".into(),
-                tool_time_limit_seconds: 30,
-                deadline: None,
-                job: None,
-            };
-            let abort_flag = Arc::new(AtomicBool::new(false));
-            let out = obligation_run::run(&tool, &spec, &ExhaustedZ3, &abort_flag, &target, "z3");
-            assert_ne!(out.end.tool_result, "満たす", "{:?}", out.end);
-            let hit = MemoryLimitHit {
-                detected_by: "道具",
-                limit_bytes: 7,
-            };
-            assert_eq!(out.stats.memory_limit_hit, Some(hit));
-        }
     }
 }

@@ -1,4 +1,4 @@
-//! Lean の検査の補助: 計画とモデルの契約、記録した実物の JSON を返す偽の lean（偽のコンテナで動く）、実物の image。
+//! Lean の検査の補助: 計画とモデルの契約、記録した実物の JSON を返す偽の lean（偽のコンテナで動く）。
 //! ローカルの lean と elan は、どのテストでも、呼ばれたら跡を残す偽物を置いて、起こさないことを確かめる。
 use super::container::{Envs, Runtime, absent, fingerprint_of, run_with};
 use super::isabelle::script;
@@ -377,24 +377,4 @@ cat "$r/err" >&2
         let path = self.dir.join(format!("fake/prop-{id}/runs"));
         fs::read_to_string(path).map_or(0, |t| t.lines().count())
     }
-}
-
-/// 実物の実行環境。`LOOM_REQUIRE_CONTAINER=1` のときだけ流し、用意済みの image が無ければ失敗にする。
-pub fn real_lean() -> Option<Envs> {
-    if std::env::var("LOOM_REQUIRE_CONTAINER").is_ok_and(|v| v == "1") {
-        let envs: Envs = vec![("PATH", std::env::var("PATH").unwrap_or_default())];
-        // prepare-image は無い image を作ってしまうので、有無は probe-tools で見る
-        let out = run_with(&["probe-tools"], r#"{"adapters":["lean"]}"#, &envs);
-        assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-        let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-        let status = &v["tools"][0];
-        assert_eq!(
-            status["version"],
-            json!(VERSION),
-            "実物の image を使えない: {status}"
-        );
-        return Some(envs);
-    }
-    eprintln!("LOOM_REQUIRE_CONTAINER=1 でないので、実物のテストを飛ばす");
-    None
 }

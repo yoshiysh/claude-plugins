@@ -1,7 +1,8 @@
 //! #340: 検証器が無い環境での `run-checks`。実行せずに「未実行」と理由を記録し、集約が停止にする（SP-FORMALMETHOD-007）。
-//! z3・TLC・Lean・Isabelle の実行体も、コンテナの実行環境も無い環境（PATH・HOME を空にする）で、計画の検査ごとの記録と集約までを確かめる。
+//! コンテナの実行環境が無い環境で、計画の検査ごとの記録と集約までを確かめる。
 mod common;
 
+use common::container::{absent, call_with, with_container};
 use common::{assert_conforms, call, run_env};
 use serde_json::{Value, json};
 use std::fs;
@@ -64,27 +65,11 @@ fn check(id: &str, adapter: Option<&str>, input: &str) -> Value {
 
 /// 検証器の無い環境で run-checks を流す。
 fn run_without_tools(dir: &Path, extra: Value) -> (Value, Value) {
-    let empty = dir.join("empty");
-    fs::create_dir_all(&empty).unwrap();
     let mut req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" });
     for (k, v) in extra.as_object().unwrap() {
         req[k] = v.clone();
     }
-    let e = empty.to_string_lossy().to_string();
-    let out = run_env(
-        &["run-checks"],
-        &req.to_string(),
-        &[
-            ("PATH", &e),
-            ("HOME", &e),
-            ("TLA2TOOLS", ""),
-            ("JAVA", ""),
-            ("LOOM_CONTAINER_RUNTIME", ""),
-        ],
-    );
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "RunChecksOutput");
+    let v = call_with("run-checks", &req, &absent(dir), "RunChecksOutput");
     (v, req)
 }
 
@@ -270,8 +255,12 @@ fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
     assert_eq!(out2["executed"].as_array().unwrap().len(), 1);
     // 本物の結果（成功）が既にあり、指紋が同じなら、検証器が無くても結果を失わない
     let mut r = record(&dir, "c-tlc");
-    r["payload"]["verdict"] = json!("成功");
-    r["payload"]["unavailable_reason"] = Value::Null;
+    let mut ran = r["payload"].take();
+    ran["verdict"] = json!("成功");
+    ran["unavailable_reason"] = Value::Null;
+    ran["end"] = json!({ "started": true, "tool_result": "満たす", "abnormal_exit": false,
+        "unreadable_output": false, "stopped_by": null, "time_limit_hit": null });
+    r["payload"] = with_container(ran);
     fs::write(
         dir.join("out/checks/c-tlc.json"),
         serde_json::to_vec_pretty(&r).unwrap(),

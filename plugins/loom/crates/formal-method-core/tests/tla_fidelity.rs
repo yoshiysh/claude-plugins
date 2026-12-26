@@ -3,9 +3,9 @@
 #![cfg(unix)]
 mod common;
 
-use common::isabelle::script;
-use common::tlc::fake_tlc_env;
-use common::{MANIFEST_DIR, assert_conforms, call, run_env, temp_path};
+use common::container::call_with;
+use common::tlc::fake_tlc;
+use common::{MANIFEST_DIR, assert_conforms, call, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -22,7 +22,7 @@ fn contract(kind: &str, payload: Value) -> Value {
 /// tla+ の性質 1 つを `run-checks` で流し、成功した TLC の記録の `end` を返す。
 fn tlc_end() -> Value {
     let dir = temp_path("tla-fidelity");
-    for sub in ["out/models", "q", "bin"] {
+    for sub in ["out/models", "q"] {
         fs::create_dir_all(dir.join(sub)).unwrap();
     }
     let model = contract(
@@ -52,26 +52,17 @@ fn tlc_end() -> Value {
             "---- MODULE Spec ----\nInv == TRUE\n====\n".into(),
         ),
         ("q/Spec.cfg", "SPECIFICATION Spec\nINVARIANT Inv\n".into()),
-        ("tla2tools.jar", "PK".into()),
     ] {
         fs::write(dir.join(rel), text).unwrap();
     }
-    script(
-        &dir.join("bin/java"),
-        &format!(
-            "for a; do [ \"$a\" = -version ] && {{ echo 'openjdk version \"17.0.9\"' >&2; exit 0; }}; done\n\
-             /bin/cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'"
-        ),
+    let rt = fake_tlc(
+        &dir,
+        &format!("cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'"),
     );
-    let out = run_env(
-        &["run-checks"],
-        &json!({ "state_dir": dir, "now": NOW }).to_string(),
-        &fake_tlc_env(&dir.join("bin/java"), &dir.join("tla2tools.jar")),
-    );
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
+    let input = json!({ "state_dir": dir, "now": NOW });
+    call_with("run-checks", &input, &rt.envs(), "RunChecksOutput");
     let record: Value =
         serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
     assert_conforms(&record, "ContractChecks");
     assert_eq!(record["payload"]["adapter"], json!("tlc"));
     record["payload"]["end"].clone()

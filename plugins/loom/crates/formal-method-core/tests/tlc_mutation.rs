@@ -3,13 +3,9 @@
 #![cfg(unix)]
 mod common;
 
-use common::executable::write_executable;
-use common::isabelle::script;
-use common::tlc::{fake_tlc_env, real_tlc_or_skip};
-use common::{
-    MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path,
-    without_container,
-};
+use common::container::{Envs, Runtime, call_with, real_image, with_container};
+use common::tlc::fake_tlc;
+use common::{MANIFEST_DIR, assert_conforms, call, put_models_of_plan, strs, temp_path};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -90,47 +86,29 @@ fn mode(dir: &Path, id: &str, mode: &str) {
     put(dir, &format!("modes/{id}"), mode);
 }
 
-/// 偽の java。作業ディレクトリ名（<検査 id>-<pid>）で出力を分け、流した検査の id を `java-runs` に、
-/// 渡された .tla と .cfg を `seen/<検査 id>/` に残す。
-fn fake_java(dir: &Path) -> PathBuf {
-    let java = dir.join("bin/java");
-    let script = r#"#!/bin/sh
-for a in "$@"; do
-  [ "$a" = -version ] && { echo 'openjdk version "17.0.9" 2023-10-17' >&2; exit 0; }
-done
-while [ $# -gt 0 ]; do [ "$1" = -config ] && cfg="$2"; shift; done
-work="${cfg%/*}"; name="${work##*/}"; id="${name%-*}"
-echo "$id" >> "$STATE/java-runs"
-/bin/mkdir -p "$STATE/seen/$id"
-/bin/cp "$work"/*.tla "$work"/*.cfg "$STATE/seen/$id/"
+/// 偽の TLC。検査の id で出力を分け、流した検査の id を `java-runs` に、渡された .tla と .cfg を `seen/<検査 id>/` に残す。
+fn tlc(dir: &Path) -> Runtime {
+    let body = r#"echo "$id" >> "$STATE/java-runs"
+mkdir -p "$STATE/seen/$id"
+cp "$work"/*.tla "$work"/*.cfg "$STATE/seen/$id/"
 { read out; read code; read wait; } < "$STATE/modes/$id"
-[ -n "$wait" ] && /bin/sleep "$wait"
-/bin/cat "$OUTPUTS/$out"
-exit "$code"
-"#
-    .replace("$STATE", dir.to_str().unwrap())
-    .replace("$OUTPUTS", &format!("{MANIFEST_DIR}/tests/fixtures/tlc"));
-    fs::create_dir_all(dir.join("bin")).unwrap();
-    write_executable(&java, &script);
-    java
+[ -n "$wait" ] && sleep "$wait"
+cat "$OUTPUTS/$out"
+exit "$code""#
+        .replace("$STATE", dir.to_str().unwrap())
+        .replace("$OUTPUTS", &format!("{MANIFEST_DIR}/tests/fixtures/tlc"));
+    fake_tlc(dir, &body)
 }
 
-fn run_checks(dir: &Path, extra: Value, envs: &[(&str, &str)]) -> Value {
+fn run_checks(dir: &Path, extra: Value, envs: &Envs) -> Value {
     let mut input = json!({ "state_dir": dir, "now": "2026-12-24T00:00:01Z" });
     let extra = extra.as_object().unwrap().clone();
     input.as_object_mut().unwrap().extend(extra);
-    let out = run_env(&["run-checks"], &input.to_string(), envs);
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "RunChecksOutput");
-    v
+    call_with("run-checks", &input, envs, "RunChecksOutput")
 }
 
 fn run_fake(dir: &Path, extra: Value) -> Value {
-    let java = fake_java(dir);
-    put(dir, "tla2tools.jar", "PK");
-    let jar = dir.join("tla2tools.jar");
-    run_checks(dir, extra, &fake_tlc_env(&java, &jar))
+    run_checks(dir, extra, &tlc(dir).envs())
 }
 
 fn record_path(id: &str) -> String {
@@ -453,7 +431,7 @@ fn write_record(dir: &Path, id: &str, adapter: &str, verdict: &str) {
         "別の検査の記録" => ("c9", "成功"),
         v => (id, v),
     };
-    let payload = without_container(json!({ "check_id": check_id, "adapter": adapter,
+    let payload = with_container(json!({ "check_id": check_id, "adapter": adapter,
         "verdict": verdict, "end": {}, "evidence_paths": [], "performance": {} }));
     contract(dir, &record_path(id), "checks", payload);
 }
@@ -731,7 +709,6 @@ fn a_recorded_success_of_an_unsat_mutation_is_not_a_detection() {
 #[test]
 fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
     let dir = temp_path("unsat-z3");
-    let z3 = dir.join("fake-z3.sh");
     let query = |name: &str| format!("(assert (! true :named {name}))\n(check-sat)\n");
     put(&dir, "q/c1.smt2", &query("original"));
     // 偽の z3 は、violated の query だけに sat を返す
@@ -743,11 +720,8 @@ fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
             m
         },
     );
-    script(
-        &z3,
-        "[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n\
-         case \"$(/bin/cat)\" in *violated*) echo sat;; *) echo unsat;; esac",
-    );
+    let z3 = "case \"$(cat)\" in *violated*) echo sat;; *) echo unsat;; esac";
+    let rt = Runtime::of(&dir, &[("z3", z3)]);
     write_plan(&dir, &[check_by("c1", "z3")], &mutations);
     put_models_of_plan(&dir, "smt-lib");
     write_record(&dir, "m-unsat", "z3", "成功");
@@ -764,7 +738,7 @@ fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
     .into();
     fs::write(&path, old.to_string()).unwrap();
 
-    let out = run_checks(&dir, json!({ "executable_override": z3 }), &[]);
+    let out = run_checks(&dir, json!({}), &rt.envs());
     let executed: BTreeMap<&str, &str> = out["executed"]
         .as_array()
         .unwrap()
@@ -849,10 +823,10 @@ fn detection_is_null_when_there_is_no_plan_to_compare_with() {
 /// 実物の TLC で、規則を 1 か所変えた変異の検出・未検出と、構文エラーが検出にならないこと。
 #[test]
 fn real_tlc_detects_a_mutated_rule_and_a_mutated_config() {
-    let Some(java) = real_tlc_or_skip("real-mutation") else {
+    let Some(real) = real_image("tlc") else {
         return;
     };
-    let dir = state("real-mutation");
+    let dir = state("real-mutation").canonicalize().unwrap();
     let cases = [
         ("m-tla", "tla-detected/Counter.tla", "成功"),
         ("m-harmless", "tla-undetected/Counter.tla", "反例"),
@@ -864,7 +838,7 @@ fn real_tlc_detects_a_mutated_rule_and_a_mutated_config() {
         mutation(id, "c1", rel.rsplit('/').next().unwrap())
     });
     write_plan(&dir, &[check("c1")], &mutations);
-    run_checks(&dir, json!({}), &[("JAVA", java.to_str().unwrap())]);
+    run_checks(&dir, json!({}), &real.envs);
     assert_eq!(record(&dir, "c1")["payload"]["verdict"], json!("成功"));
     for (id, _, verdict) in cases {
         let r = record(&dir, id);

@@ -498,8 +498,29 @@ jobs:
           docker ps --all --filter name=loom-
           test -z "$(docker ps --all --quiet --filter name=loom-)"
 
+  verify-z3-tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.15.1'
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+      - name: Run the real z3 and TLC in their containers
+        run: |
+          df -h /
+          time make test-z3 test-tlc
+          df -h /
+      - name: Check that no container is left behind
+        run: |
+          docker ps --all --filter name=loom-
+          test -z "$(docker ps --all --quiet --filter name=loom-)"
+
   verification:
-    needs: [verify-static-and-python, verify-node-traceability, verify-node-other, verify-lean]
+    needs: [verify-static-and-python, verify-node-traceability, verify-node-other, verify-lean, verify-z3-tlc]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -509,8 +530,9 @@ jobs:
           TRACE_RESULT: ${{ needs.verify-node-traceability.result }}
           OTHER_RESULT: ${{ needs.verify-node-other.result }}
           LEAN_RESULT: ${{ needs.verify-lean.result }}
+          Z3_TLC_RESULT: ${{ needs.verify-z3-tlc.result }}
         run: |
-          if [ "$STATIC_RESULT" != "success" ] || [ "$TRACE_RESULT" != "success" ] || [ "$OTHER_RESULT" != "success" ] || [ "$LEAN_RESULT" != "success" ]; then
-            echo "Verification failed: static=$STATIC_RESULT traceability=$TRACE_RESULT other=$OTHER_RESULT lean=$LEAN_RESULT" >&2
+          if [ "$STATIC_RESULT" != "success" ] || [ "$TRACE_RESULT" != "success" ] || [ "$OTHER_RESULT" != "success" ] || [ "$LEAN_RESULT" != "success" ] || [ "$Z3_TLC_RESULT" != "success" ]; then
+            echo "Verification failed: static=$STATIC_RESULT traceability=$TRACE_RESULT other=$OTHER_RESULT lean=$LEAN_RESULT z3-tlc=$Z3_TLC_RESULT" >&2
             exit 1
           fi

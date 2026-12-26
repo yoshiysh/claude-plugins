@@ -1,12 +1,12 @@
-//! Isabelle の検査の補助: 計画とモデルの契約、偽の実行環境で動かす偽の isabelle、実物の image。
-use super::container::{Envs, Runtime, prepare_image, run_with};
+//! Isabelle の検査の補助: 計画とモデルの契約、偽の実行環境で動かす偽の isabelle。
+use super::MANIFEST_DIR;
+use super::container::Runtime;
 use super::executable::write_executable;
-use super::{MANIFEST_DIR, assert_conforms};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// モデルの入力を置く、state_dir からの相対パス。
 pub const DIR: &str = "out/models/m1";
@@ -121,39 +121,4 @@ pub fn fake(dir: &Path, then: &str) -> Runtime {
 
 pub fn builds(dir: &Path) -> usize {
     fs::read_to_string(dir.join("builds")).map_or(0, |s| s.lines().count())
-}
-
-/// 実物の実行環境と、用意済みの Isabelle の image。
-pub struct RealImage {
-    pub runtime: PathBuf,
-    pub image: String,
-    pub envs: Envs,
-}
-
-/// 用意済みの image が無ければ、作らずに飛ばす。`LOOM_REQUIRE_CONTAINER=1` なら、無いことを失敗にする。
-pub fn real_isabelle() -> Option<RealImage> {
-    let path = std::env::var("PATH").unwrap_or_default();
-    let envs: Envs = vec![("PATH", path)];
-    let out = run_with(&["probe-tools"], r#"{"adapters":["isabelle"]}"#, &envs);
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "ProbeToolsOutput");
-    let status = &v["tools"][0];
-    let required = std::env::var("LOOM_REQUIRE_CONTAINER").is_ok_and(|v| v == "1");
-    if status["available"] != json!(true) {
-        assert!(!required, "実物の image を使えない: {status}");
-        eprintln!("実物の image を使えないので、実物のテストを飛ばす: {status}");
-        return None;
-    }
-    let prepared = prepare_image(&envs);
-    assert_eq!(
-        prepared["built"],
-        json!(false),
-        "用意済みの image を作り直した"
-    );
-    Some(RealImage {
-        runtime: status["executable"].as_str().unwrap().into(),
-        image: prepared["image"].as_str().unwrap().into(),
-        envs,
-    })
 }

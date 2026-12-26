@@ -5,13 +5,12 @@ use crate::adapter_isabelle::unproved_end;
 use crate::container::{CHECK_EVIDENCE, find_image};
 use crate::error::InputError;
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, Witness, WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, Witness, WitnessAssert,
 };
 use crate::types;
 use crate::verdict::End;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -56,10 +55,6 @@ struct EvidenceAdapter;
 impl SolverAdapter for EvidenceAdapter {
     fn id(&self) -> &'static str {
         CHECK_EVIDENCE
-    }
-
-    fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        Err("計画の検査には使わない".to_string())
     }
 
     fn args_for(&self, _spec: &ExecutionSpec) -> Vec<String> {
@@ -114,10 +109,8 @@ fn failure_of(outcome: &ExecutionOutcome) -> Option<(&'static str, String)> {
     {
         let detail = format!("引用の照合が、コンテナの起動を含めて {LIMIT_SECONDS} 秒で終わらない");
         ("time_limit", detail)
-    } else if let Some(failure) = &outcome.start_failure {
+    } else if let Some(failure) = run.and_then(|c| c.failure.as_ref()) {
         ("runtime_failure", failure.clone())
-    } else if let Some(lost) = run.and_then(|c| c.lost.as_ref()) {
-        ("runtime_failure", lost.clone())
     } else if outcome.end.stopped_by.is_some() {
         let detail = "引用の検証器の出力が上限を超えた".to_string();
         ("runtime_failure", detail)

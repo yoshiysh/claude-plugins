@@ -546,19 +546,12 @@ fn check_verifiability_rejects_a_state_it_cannot_read() {
 #[cfg(unix)]
 mod gate {
     use super::*;
-    use common::executable::write_executable;
-    use common::run;
+    use common::container::{Runtime, call_with, run_with};
 
-    /// c1 が p1、c2 が p2 を確かめる計画と、起動しただけで（`-version` でも）印を残す偽の z3。
+    /// c1 が p1、c2 が p2 を確かめる計画。
     fn runnable() -> PathBuf {
         let dir = state();
         fs::create_dir_all(dir.join("out/models")).unwrap();
-        let script = format!(
-            "#!/bin/sh\necho run >> '{}'\n[ \"$1\" = -version ] && {{ echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }}\n/bin/cat >/dev/null\necho unsat\n",
-            dir.join("z3-runs").display()
-        );
-        let z3 = dir.join("fake-z3.sh");
-        write_executable(&z3, &script);
         let mut properties = Vec::new();
         let mut checks = Vec::new();
         for (c, mp, p) in [("c1", "mp1", "p1"), ("c2", "mp2", "p2")] {
@@ -584,17 +577,23 @@ mod gate {
     }
 
     fn input(dir: &Path, only: Option<&str>) -> Value {
-        let mut input = json!({ "state_dir": dir, "executable_override": dir.join("fake-z3.sh") });
+        let mut input = json!({ "state_dir": dir });
         if let Some(id) = only {
             input["only_check_ids"] = json!([id]);
         }
         input
     }
 
+    fn z3(dir: &Path) -> Runtime {
+        Runtime::of(dir, &[("z3", "cat >/dev/null; echo unsat")])
+    }
+
     fn assert_runs_both(label: &str, dir: &Path) {
         let mut forced = input(dir, None);
         forced["force"] = json!(true);
-        let out = call("run-checks", &forced);
+        let rt = z3(dir);
+        let past = rt.starts().len();
+        let out = call_with("run-checks", &forced, &rt.envs(), "RunChecksOutput");
         let executed: Vec<&Value> = out["executed"]
             .as_array()
             .unwrap()
@@ -602,20 +601,21 @@ mod gate {
             .map(|e| &e["check_id"])
             .collect();
         assert_eq!(executed, [&json!("c1"), &json!("c2")], "{label}: {out}");
-        assert!(dir.join("z3-runs").exists(), "{label}");
+        assert!(rt.starts().len() > past, "{label}");
     }
 
     /// 検証器を起動せず、入力が変わって古くなった記録も消さずに拒む。返すのは stderr。
     fn assert_refused(label: &str, dir: &Path, only: Option<&str>) -> String {
-        let marker = dir.join("z3-runs");
-        fs::remove_file(&marker).unwrap_or_default();
+        let rt = z3(dir);
+        let past = rt.calls().len();
         let record = |id: &str| fs::read(dir.join(format!("out/checks/{id}.json"))).ok();
         let before = ["c1", "c2"].map(record);
         assert!(before.iter().all(Option::is_some), "{label}: 記録が無い");
-        let out = run(&["run-checks"], &input(dir, only).to_string());
+        let input = input(dir, only).to_string();
+        let out = run_with(&["run-checks"], &input, &rt.envs());
         assert_eq!(out.code, Some(2), "{label}: {}", out.stdout);
         assert_eq!(out.stdout, "", "{label}");
-        assert!(!marker.exists(), "{label}: 検証器を起動した");
+        assert_eq!(rt.calls().len(), past, "{label}: 実行環境を呼んだ");
         assert!(
             ["c1", "c2"].map(record) == before,
             "{label}: 記録が変わった"

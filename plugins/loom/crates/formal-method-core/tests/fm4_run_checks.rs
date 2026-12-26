@@ -3,7 +3,7 @@
 mod common;
 
 #[cfg(unix)]
-use common::executable::write_executable;
+use common::container::{Envs, Runtime, absent, call_with, run_with};
 use common::{assert_conforms, assert_input_error_value, call};
 use serde_json::{Value, json};
 use std::fs;
@@ -28,22 +28,12 @@ fn run_checks_executes_plan_composition_mutations_ablation_and_reuses() {
     fs::create_dir_all(dir.join("q")).unwrap();
 
     // 偽 z3 スクリプト:
-    // - -version → "Z3 version 4.13.3 - 64 bit"
     // - query の内容と -model 引数に応じて unsat / sat(+model) を返す
-    let fake_z3 = dir.join("fake-z3.sh");
-    write_executable(
-        &fake_z3,
-        r#"#!/bin/sh
-WITH_MODEL=0
-for a in "$@"; do
-  if [ "$a" = "-version" ]; then
-    echo "Z3 version 4.13.3 - 64 bit"
-    exit 0
-  fi
-  if [ "$a" = "-model" ]; then
-    WITH_MODEL=1
-  fi
-done
+    let rt = Runtime::of(
+        &dir,
+        &[(
+            "z3",
+            r#"case "$*" in *-model*) WITH_MODEL=1 ;; *) WITH_MODEL=0 ;; esac
 INPUT=$(/bin/cat)
 case "$INPUT" in
   *"(= x 42)"*)
@@ -92,9 +82,8 @@ case "$INPUT" in
   *)
     echo "sat"
     ;;
-esac
-exit 0
-"#,
+esac"#,
+        )],
     );
 
     // .smt2 ファイル群
@@ -263,14 +252,14 @@ exit 0
     // 1 回目実行（全 7 件: checks 4 + sanity 1 + mutations 2）
     let req = json!({
         "state_dir": dir.to_string_lossy(),
-        "executable_override": fake_z3.to_string_lossy(),
         "concurrency": 2,
         "now": "2026-12-06T00:00:01Z"
     });
-    let out1 = call("run-checks", &req);
-    assert_conforms(&out1, "RunChecksOutput");
+    let run = |req: &Value, envs: &Envs| call_with("run-checks", req, envs, "RunChecksOutput");
+    let envs = rt.envs();
+    let out1 = run(&req, &envs);
     assert_eq!(out1["ok"], json!(true));
-    assert_eq!(out1["tool_version"], json!("4.13.3"));
+    assert_eq!(out1["tool_version"], json!("5.3.3"));
     assert_eq!(out1["executed"].as_array().unwrap().len(), 7);
     assert_eq!(out1["reused"].as_array().unwrap().len(), 0);
 
@@ -334,31 +323,23 @@ exit 0
     }
 
     // 2 回目実行（!force）: 指紋一致で全 7 件が reused になる（新 D4）
-    let out2 = call("run-checks", &req);
-    assert_conforms(&out2, "RunChecksOutput");
+    let out2 = run(&req, &envs);
     assert_eq!(out2["executed"].as_array().unwrap().len(), 0);
     assert_eq!(out2["reused"].as_array().unwrap().len(), 7);
 
     // 3 回目実行（force: true + max_checks: 2）: 2 件だけ再実行し 5 件が skipped
     let req3 = json!({
         "state_dir": dir.to_string_lossy(),
-        "executable_override": fake_z3.to_string_lossy(),
         "force": true,
         "max_checks": 2,
         "now": "2026-12-06T00:00:02Z"
     });
-    let out3 = call("run-checks", &req3);
-    assert_conforms(&out3, "RunChecksOutput");
+    let out3 = run(&req3, &envs);
     assert_eq!(out3["executed"].as_array().unwrap().len(), 2);
     assert_eq!(out3["skipped"].as_array().unwrap().len(), 5);
 
-    // 存在しない実行体指定 → prepare_error を返す（exit 0 で ok: false）
-    let req_bad = json!({
-        "state_dir": dir.to_string_lossy(),
-        "executable_override": dir.join("missing-z3").to_string_lossy()
-    });
-    let out_bad = call("run-checks", &req_bad);
-    assert_conforms(&out_bad, "RunChecksOutput");
+    // 実行環境が無い → prepare_error を返す（exit 0 で ok: false）
+    let out_bad = run(&json!({ "state_dir": dir }), &absent(&dir));
     assert_eq!(out_bad["ok"], json!(false));
     assert!(out_bad["prepare_error"].is_string());
 
@@ -368,7 +349,8 @@ exit 0
         serde_json::to_vec_pretty(&json!({ "payload": { "model_id": "bad" } })).unwrap(),
     )
     .unwrap();
-    assert_input_error_value("run-checks", &req);
+    let refused = run_with(&["run-checks"], &req.to_string(), &envs);
+    assert_eq!(refused.code, Some(2), "{}", refused.stdout);
     fs::remove_file(dir.join("out/models/bad.json")).unwrap();
 
     // 未知のフィールド・未知の adapter は入力エラー（exit 2）
@@ -388,11 +370,7 @@ exit 0
 fn a_z3_record_is_fresh_until_its_model_changes() {
     let dir = temp_dir("status");
     fs::create_dir_all(dir.join("out/models")).unwrap();
-    let z3 = dir.join("fake-z3.sh");
-    write_executable(
-        &z3,
-        "#!/bin/sh\n[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\necho unsat\n",
-    );
+    let rt = Runtime::of(&dir, &[("z3", "echo unsat")]);
     fs::write(
         dir.join("a.smt2"),
         "(assert (! false :named g))\n(check-sat)\n",
@@ -431,10 +409,8 @@ fn a_z3_record_is_fresh_until_its_model_changes() {
         }),
     );
     let run = || {
-        call(
-            "run-checks",
-            &json!({ "state_dir": dir, "executable_override": z3 }),
-        )
+        let input = json!({ "state_dir": dir });
+        call_with("run-checks", &input, &rt.envs(), "RunChecksOutput")
     };
     let checks = || {
         let v = call("status", &json!({ "state_dir": dir }));
@@ -478,18 +454,17 @@ fn z3_plan(
 ) -> (PathBuf, impl Fn(Value) -> Value) {
     let dir = temp_dir(prefix);
     fs::create_dir_all(dir.join("out")).unwrap();
-    let z3 = dir.join("fake-z3.sh");
-    write_executable(
-        &z3,
-        r#"#!/bin/sh
-[ "$1" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }
-case "$(/bin/cat)" in
+    let rt = Runtime::of(
+        &dir,
+        &[(
+            "z3",
+            r#"case "$(/bin/cat)" in
   *"answer: slow"*) /bin/sleep 2; echo unsat ;;
   *"answer: flood"*) /usr/bin/head -c 2097152 /dev/zero | /usr/bin/tr '\0' x ;;
   *"answer: sat"*) echo sat ;;
   *) echo unsat ;;
-esac
-"#,
+esac"#,
+        )],
     );
     let planned: Vec<Value> = checks
         .iter()
@@ -518,13 +493,12 @@ esac
 
     let state_dir = dir.clone();
     let run = move |options: Value| {
-        let mut input = json!({ "state_dir": state_dir, "executable_override": z3 });
+        let mut input = json!({ "state_dir": state_dir });
         input
             .as_object_mut()
             .unwrap()
             .extend(options.as_object().unwrap().clone());
-        let out = call("run-checks", &input);
-        assert_conforms(&out, "RunChecksOutput");
+        let out = call_with("run-checks", &input, &rt.envs(), "RunChecksOutput");
         let rows = |list: &str, keys: &[&str]| {
             let mut rows: Vec<Vec<Value>> = out[list]
                 .as_array()

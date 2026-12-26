@@ -5,10 +5,10 @@
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, Runtime, fingerprint_of};
+use common::container::{Envs, RealImage, Runtime, fingerprint_of, real_image};
 use common::lean::{
     Example, NO_AXIOMS, OLDER, Reply, Stage, VERSION, axioms, error, fixture, info, message, pin,
-    real_lean, tail,
+    tail,
 };
 use common::{assert_conforms, call};
 use serde_json::{Value, json};
@@ -1107,7 +1107,7 @@ fn one_failed_proof_stops_the_aggregate_without_a_counterexample() {
 
 #[test]
 fn real_lean_verifies_the_three_lemmas_from_the_selection_to_the_aggregate() {
-    let Some(envs) = real_lean() else {
+    let Some(RealImage { envs, .. }) = real_image("lean") else {
         return;
     };
     let s = Stage::new("real-pipeline", lemma_examples());
@@ -1133,7 +1133,7 @@ fn my_propext(expose: &str) -> String {
 
 #[test]
 fn real_lean_never_accepts_a_wrong_or_incomplete_proof() {
-    let Some(envs) = real_lean() else {
+    let Some(RealImage { envs, .. }) = real_image("lean") else {
         return;
     };
     let sorry = "theorem goal (n : Nat) : n + 0 = n := by\n  sorry\n";

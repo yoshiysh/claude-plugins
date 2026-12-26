@@ -51,7 +51,7 @@ disable-model-invocation: true
    - sanity は `z3` の検査の性質だけ、変異は `z3` と `tlc` の検査の性質だけに置く。それ以外に置いた計画は `check-plan` が欠陥にする。ポテンシャルの候補の性質では、モデルの性質の `sanity` をそのまま `plan-skeleton` に渡し、その query の本文を `check-plan` の `smt_files` に入れる（無いと `missing-sanity`・`input-missing` になる）。
    - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`・`isabelle`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
    - 性能比較を主張する場合だけ `performance_claim` と比較条件 `comparison_basis` を明記する。
-3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。ポテンシャルの候補の検査は義務ごとにも z3 を起こすので、上限に義務の数（1 ＋ 遷移の数 ＋ 状態の数）に比例した分（1 義務あたり約 0.1 秒）を足す。補題の検査は z3 を 2 回起こすので、2 回分を見込む。
+3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。ポテンシャルの候補の検査は義務ごとにも z3 を起こすので、上限に義務の数（1 ＋ 遷移の数 ＋ 状態の数）に比例した分（1 義務あたり約 0.1 秒）を足す。コンテナの起動の時間は上限に数えない。補題の検査は z3 を 2 回起こすので、2 回分を見込む。
    - 検査の `expected`（`unsat`）・`input_refs`・`inventory_property_ids` は `plan-skeleton` の出力のまま使う。z3 の検査の `expected` を変えると `run-checks` が流さない。z3 の `kind: property` の検査の `input_refs` は、モデルの性質の `query_ref` 1 つだけにする（`smt-lib` の性質には `extra_refs` を渡さない）。sanity の `expected` は書かないか `sat` にする。
    - `成功` を数えるのは、当たる `kind: property` の検査がある性質だけ。確かめる性質の id は検査の `inventory_property_ids` に要り、モデルの性質にも同じ欄があれば、そこにも要る。
 4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。`isabelle`・`lean` の検査の性質は変異を作れないので、`unavailable` に「変異は z3 と tlc の検査でしか実行できない」旨と、検出能力が未確認になることを書く。
@@ -73,7 +73,7 @@ disable-model-invocation: true
 
 - **初回実行**: `state_dir` を指定して `formal-method-core run-checks` を呼ぶと、`out/plan.json`・`out/models/` および計画が参照する query / 変異ファイル（`input_refs`・`mutation_ref`）から全検査・`sanity`・変異を実行し、`out/checks/*.json` を確定する。
 - **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、残りの検査を進められる（`max_checks` / `budget_seconds` 指定可）。入力か image が変わった検査、記録が無い検査、始められずに `未実行` になった検査、記録の `rerun` が null でない検査は流し直す。それ以外は、起動した後に止めた `未実行` も再利用される。
-- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（`lean` の検査は、`lean-toolchain` が固定する版の Lean の image があるときだけ走る。`tlc` の検査と変異は、java と tla2tools.jar（`TLA2TOOLS` か `~/.local/share/tla/tla2tools.jar`）の両方が見つかったときだけ走る）。
+- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（検査と変異は、その検証器の image があるときだけ走る。`lean` は、`lean-toolchain` が固定する版の image が要る）。
 - **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。道具を用意して再度 `run-checks` を呼べば走る。
 
 ## 禁止

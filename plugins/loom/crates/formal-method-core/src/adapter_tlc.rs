@@ -14,17 +14,19 @@
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, PreparedTool,
-    SolverAdapter, ToolJob, Witness, WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, SolverAdapter,
+    ToolJob, Witness, WitnessAssert,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
-use std::path::Path;
 
 pub const TLC_ID: &str = "tlc";
 
 /// JVM の heap の上限。残りの 1/4 は heap の外の分に空ける。
 const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
+
+/// image の中の tla2tools.jar（`containers/tlc/Dockerfile`）。
+const JAR: &str = "/opt/tla/tla2tools.jar";
 
 pub struct TlcAdapter;
 
@@ -164,11 +166,6 @@ impl SolverAdapter for TlcAdapter {
         TLC_ID
     }
 
-    /// 実行体は java（`JAVA` か PATH）。jar は `tools::tlc_jar_path` が返す。見つからなければ理由を返す。
-    fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        crate::tools::prepare(TLC_ID)
-    }
-
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {
         let Some(ToolJob::Tlc(job)) = &spec.job else {
             return Vec::new();
@@ -180,7 +177,7 @@ impl SolverAdapter for TlcAdapter {
             "-XX:+ExitOnOutOfMemoryError".to_string(),
             format!("-Djava.io.tmpdir={}", wd.join("tmp").display()),
             "-cp".to_string(),
-            job.jar.display().to_string(),
+            JAR.to_string(),
             "tlc2.TLC".to_string(),
             "-tool".to_string(),
             "-workers".to_string(),
@@ -499,7 +496,6 @@ mod tests {
             tool_time_limit_seconds: 5,
             deadline: None,
             job: Some(ToolJob::Tlc(crate::solver::TlcJob {
-                jar: "/j/tla2tools.jar".into(),
                 work_dir: "/w".into(),
                 spec_file: "Spec.tla".into(),
                 config_file: "Spec.cfg".into(),
@@ -509,7 +505,7 @@ mod tests {
         for want in [
             "-tool",
             "tlc2.TLC",
-            "/j/tla2tools.jar",
+            JAR,
             "/w/Spec.tla",
             "/w/Spec.cfg",
             "/w/states",
