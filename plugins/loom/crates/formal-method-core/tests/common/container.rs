@@ -56,7 +56,7 @@ pub struct Runtime {
 impl Runtime {
     /// `kind` は実行体のファイル名。`tool` は道具の本文（sh）。前の挙動の指定は消し、跡は残す。
     pub fn install(dir: &Path, kind: &str, tool: &str) -> Self {
-        let images = format!("isabelle {} Isabelle2026", fingerprint());
+        let images = format!("isabelle {} {}", fingerprint(), version_of("isabelle"));
         Self::with_images(dir, kind, tool, &images)
     }
 
@@ -73,7 +73,10 @@ impl Runtime {
         write_executable(&exe, include_str!("fake-runtime.pl"));
         write_executable(&root.join("image/tool"), &format!("#!/bin/sh\n{tool}\n"));
         let rt = Self { root, exe };
-        rt.set("images", images)
+        let versions: String = ["z3", "tlc", "isabelle", "lean", "check-evidence"]
+            .map(|id| format!("{id} {}\n", version_of(id)))
+            .concat();
+        rt.set("images", images).set("versions", &versions)
     }
 
     /// 偽の Docker に、`tools`（道具と、その本文）の今の image だけがある。
@@ -215,13 +218,16 @@ pub fn fingerprint_of(input: &Value) -> String {
     print
 }
 
-/// 偽の image の label に書く、道具の版（`tools.json` の版）。
+/// 道具の版。image の材料（`tools.json`）から引く。Lean と引用の照合は、対応する版を複数持てるので `lean::VERSION`。
 pub fn version_of(adapter: &str) -> &'static str {
+    static TOOLS: OnceLock<Value> = OnceLock::new();
+    let tools = TOOLS.get_or_init(|| {
+        let path = Path::new(super::MANIFEST_DIR).join("../../containers/tools.json");
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    });
     match adapter {
-        "z3" => "5.3.3",
-        "tlc" => "1.7.4",
-        "isabelle" => "Isabelle2026",
-        _ => "4.36.0",
+        "lean" | "check-evidence" => super::lean::VERSION,
+        _ => tools[adapter]["version"].as_str().unwrap(),
     }
 }
 
@@ -258,6 +264,12 @@ pub const STALE: [(&str, Change); 5] = [
         container.remove("failure").unwrap();
     }),
 ];
+
+/// 記録の `at`（JSON Pointer）に、コンテナの上限に当たったことが残っている。
+pub fn assert_container_memory(record: &Value, at: &str, label: &str) {
+    let by = record.pointer(at).map(|hit| &hit["detected_by"]);
+    assert_eq!(by, Some(&json!("実行側")), "{label} {at}: {record}");
+}
 
 /// 流し直す失敗で終わる起動（`rerun` の値と、`conf` の鍵と値）。途中で失われる・メモリ不足・始まらない。
 pub const BROKEN: [(&str, &str, &str); 3] = [

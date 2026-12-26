@@ -10,7 +10,7 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::container::{BROKEN, failure_of, real_image, with_container};
+use common::container::{BROKEN, assert_container_memory, failure_of, real_image, with_container};
 use common::{assert_conforms, call, strs};
 use formal_method_core::storage::sha256_bytes;
 use potential::{
@@ -875,6 +875,8 @@ fn a_broken_satisfiability_check_marks_the_lemma() {
         assert_ne!(record["proof"]["result"], json!("proved"), "{record}");
         if let Some(failure) = failure_of(&record) {
             assert_lost_answer(&record, failure);
+        } else {
+            assert_container_memory(&record, "/performance/memory_limit_hit", CHECK);
         }
         s.run(json!({}));
         let record = s.record(CHECK);

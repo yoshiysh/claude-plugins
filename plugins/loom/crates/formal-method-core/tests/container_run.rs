@@ -6,7 +6,7 @@ mod common;
 
 use common::container::{
     Envs, Runtime, STALE, absent, failure_of, fingerprint, fingerprint_of, is_selected, prepare,
-    prepare_image, run_with,
+    prepare_image, run_with, version_of,
 };
 use common::isabelle::{Case, DIR, builds, fake, fake_tool, script};
 use common::{assert_conforms, assert_input_error, temp_path, write_inventory};
@@ -395,6 +395,9 @@ fn a_start_interrupted_by_the_caller_has_not_started() {
     assert_eq!(p["verdict"], json!("未実行"), "{p}");
     assert_eq!(p["end"]["started"], json!(false), "{p}");
     assert!(p["proof"].is_null(), "{p}");
+    // 依頼元の期限は、実行環境の失敗ではない。道具の実行中の期限（`caller-limit`）と同じ
+    assert_eq!(p["rerun"], Value::Null, "{p}");
+    assert_eq!(failure_of(&p), None);
     rt.assert_settled("late-caller");
 }
 
@@ -426,7 +429,7 @@ fn the_record_names_the_runtime_and_the_image() {
         assert_eq!(c["image"], json!(image));
         assert_eq!(c["digest"], json!(format!("sha256:{}", "d".repeat(64))));
         assert_eq!(c["leftover"], Value::Null);
-        assert_eq!(p["proof"]["tool_version"], json!("Isabelle2026"));
+        assert_eq!(p["proof"]["tool_version"], json!(version_of("isabelle")));
         rt.assert_settled(kind);
     }
 }
@@ -621,7 +624,11 @@ fn a_missing_runtime_or_image_is_recorded_with_the_command_that_fixes_it() {
         };
         let (local, called) = (dir.join("local"), dir.join("local-called"));
         fs::create_dir_all(&local).unwrap();
-        let body = format!("echo x > '{}'; echo Isabelle2026", called.display());
+        let body = format!(
+            "echo x > '{}'; echo {}",
+            called.display(),
+            version_of("isabelle")
+        );
         script(&local.join("isabelle"), &body);
         envs[1].1 = local.display().to_string();
 
@@ -697,7 +704,7 @@ fn an_image_is_built_only_when_it_is_absent() {
 fn every_tool_has_its_own_image() {
     let lean = json!({ "adapter": "lean" });
     let (z3, tlc) = (json!({ "adapter": "z3" }), json!({ "adapter": "tlc" }));
-    let pinned = json!({ "adapter": "lean", "version": "4.36.0" });
+    let pinned = json!({ "adapter": "lean", "version": version_of("lean") });
     let evidence = json!({ "adapter": "check-evidence" });
     assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
     let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc]
@@ -748,18 +755,18 @@ fn every_tool_has_its_own_image() {
 fn prepare_image_refuses_a_version_it_has_no_image_for() {
     let dir = temp_path("prepare-refused");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "");
-    for (input, says) in [
-        (
-            r#"{"adapter":"lean","version":"4.35.0"}"#,
-            &["4.35.0", "4.36.0"][..],
-        ),
-        (r#"{"adapter":"lean","version":"v4.36.0"}"#, &[]),
-        (r#"{"adapter":"isabelle","version":"Isabelle2026"}"#, &[]),
-        (r#"{"adapter":"check-evidence","version":"4.36.0"}"#, &[]),
-        (r#"{"adapter":"z3","version":"5.3.3"}"#, &[]),
-        (r#"{"adapter":"tlc","version":"1.7.4"}"#, &[]),
+    let lean = version_of("lean");
+    let prefixed = format!("v{lean}");
+    for (adapter, version, says) in [
+        ("lean", "4.35.0", &["4.35.0", lean][..]),
+        ("lean", &prefixed, &[]),
+        ("isabelle", version_of("isabelle"), &[]),
+        ("check-evidence", version_of("check-evidence"), &[]),
+        ("z3", version_of("z3"), &[]),
+        ("tlc", version_of("tlc"), &[]),
     ] {
-        let o = run_with(&["prepare-image"], input, &rt.envs());
+        let input = json!({ "adapter": adapter, "version": version }).to_string();
+        let o = run_with(&["prepare-image"], &input, &rt.envs());
         assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);
         for word in says {
             assert!(o.stderr.contains(word), "{input}: {}", o.stderr);

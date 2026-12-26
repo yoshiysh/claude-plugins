@@ -818,18 +818,17 @@ impl PreparedImage {
             Err(failure) => {
                 let mut outcome =
                     ExecutionOutcome::not_started(&spec.execution_id, None, Some(failure.clone()));
-                outcome.container =
-                    Some(self.record(None, None, Some("runtime_failure"), Some(failure)));
+                outcome.container = Some(self.record(None, None, Some(failure)));
                 outcome
             }
         }
     }
 
+    /// 起動の記録。`failure` があるときだけ、実行環境の失敗として流し直す印を付ける。
     fn record(
         &self,
         startup: Option<Duration>,
         leftover: Option<String>,
-        rerun: Option<&'static str>,
         failure: Option<String>,
     ) -> ContainerRun {
         ContainerRun {
@@ -839,7 +838,7 @@ impl PreparedImage {
             digest: self.digest.clone(),
             startup_ms: startup.map_or_else(|| json!("取得できず"), |d| json!(millis(d))),
             leftover,
-            rerun,
+            rerun: failure.as_ref().map(|_| "runtime_failure"),
             failure,
         }
     }
@@ -954,7 +953,7 @@ impl PreparedImage {
             let failure = failure.map(|f| format!("{f}: {client_error}"));
             let mut outcome =
                 ExecutionOutcome::not_started(&spec.execution_id, reason, failure.clone());
-            outcome.container = Some(self.record(None, leftover, Some("runtime_failure"), failure));
+            outcome.container = Some(self.record(None, leftover, failure));
             return outcome;
         };
 
@@ -970,7 +969,7 @@ impl PreparedImage {
             elapsed_ms: seen.map(|at| millis(at.elapsed())),
             ..ProcessStats::default()
         };
-        let mut rerun = None;
+        let mut out_of_memory = false;
         let mut failure = None;
         match &finished {
             Some(f) => {
@@ -983,7 +982,7 @@ impl PreparedImage {
                         detected_by: "実行側",
                         limit_bytes: MEMORY_BYTES,
                     });
-                    rerun = Some("memory");
+                    out_of_memory = true;
                 } else if f.timed_out {
                     machine.on_tool_limit();
                 } else if f.oom_kill.is_none() && f.exit_code != 0 && !machine.kill_requested() {
@@ -992,13 +991,11 @@ impl PreparedImage {
                         "メモリ不足を見分けられないので、終了コード {} を道具の結果にしない",
                         f.exit_code
                     ));
-                    rerun = Some("runtime_failure");
                 }
             }
             None if !machine.kill_requested() => {
                 machine.on_lost();
                 failure = Some(format!("終わりの記録が無い: {client_error}"));
-                rerun = Some("runtime_failure");
             }
             None => {}
         }
@@ -1007,7 +1004,11 @@ impl PreparedImage {
             outcome.stats.memory_limit_hit =
                 adapter.own_memory_limit_hit(&outcome.stdout, outcome.exit_code);
         }
-        outcome.container = Some(self.record(Some(startup), leftover, rerun, failure));
+        let mut run = self.record(Some(startup), leftover, failure);
+        if out_of_memory {
+            run.rerun = Some("memory");
+        }
+        outcome.container = Some(run);
         adapter.settle(spec, &mut outcome);
         outcome
     }

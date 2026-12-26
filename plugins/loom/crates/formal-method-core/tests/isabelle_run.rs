@@ -4,7 +4,7 @@
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, Launched, RealImage, absent, real_image, run_with};
+use common::container::{Envs, Launched, RealImage, absent, real_image, run_with, version_of};
 use common::isabelle::{Case, DIR, STATEMENT, builds, fake, script};
 use common::{assert_conforms, temp_path};
 use formal_method_core::adapter_isabelle::{Admitted, ProofResult, stage};
@@ -63,7 +63,11 @@ fn run_output(dir: &Path, envs: &Envs) -> Value {
     let called = dir.join("trap-called");
     fs::create_dir_all(&trap).unwrap();
     for tool in ["z3", "isabelle"] {
-        let body = format!("echo {tool} >> '{}'\necho Isabelle2026", called.display());
+        let body = format!(
+            "echo {tool} >> '{}'\necho {}",
+            called.display(),
+            version_of("isabelle")
+        );
         script(&trap.join(tool), &body);
     }
     let mut envs = envs.clone();
@@ -164,7 +168,7 @@ fn the_record_ties_the_theorem_inputs_and_log_together() {
     assert_eq!(p["session"], json!("Loom_Reach"));
     assert_eq!(p["theorem"], json!("Loom_Reach.reach_even"));
     assert_eq!(p["statement"], json!(STATEMENT.trim_matches('"')));
-    assert_eq!(p["tool_version"], json!("Isabelle2026"));
+    assert_eq!(p["tool_version"], json!(version_of("isabelle")));
     let target = p["target_digest"].as_str().unwrap();
     assert!(p["receipt"].as_str().unwrap().contains(target));
     assert_eq!(

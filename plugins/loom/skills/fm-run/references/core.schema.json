@@ -986,7 +986,7 @@
               "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ContainerRun" }]
             },
             "rerun": {
-              "description": "次の run-checks で流し直す理由。runtime_failure は実行環境の失敗、memory は入口が記録したメモリ不足。記録は有効なまま残り、集約は判定を読む",
+              "description": "次の run-checks で流し直す理由。runtime_failure は実行環境の失敗（理由は container.failure。依頼元の期限・中断で止めた起動は含まない）、memory は入口が記録したメモリ不足。記録は有効なまま残り、集約は判定を読む",
               "enum": ["runtime_failure", "memory", null]
             }
           },

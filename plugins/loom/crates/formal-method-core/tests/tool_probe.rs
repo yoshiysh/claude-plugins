@@ -4,7 +4,7 @@
 #![cfg(unix)]
 mod common;
 
-use common::container::Runtime;
+use common::container::{Runtime, version_of};
 use common::executable::write_executable;
 use common::lean::{OLDER, VERSION, images, install_local_lean, install_trap, pin};
 use common::{assert_conforms, run_env, temp_path};
@@ -111,11 +111,11 @@ fn probe_with_traps(adapter: &str, named: &str) -> Value {
 /// 実行体は実行環境のもの、版は image の label。TLC の版は jar の版で、java の版ではない。
 #[test]
 fn z3_and_tlc_are_read_from_their_images() {
-    for (adapter, version) in [("z3", "5.3.3"), ("tlc", "1.7.4")] {
+    for adapter in ["z3", "tlc"] {
         let rt = Runtime::of(&temp_path(adapter), &[(adapter, "exit 1")]);
         let t = probe_with_traps(adapter, rt.exe.to_str().unwrap());
         assert_eq!(t["available"], json!(true), "{t}");
-        assert_eq!(t["version"], json!(version));
+        assert_eq!(t["version"], json!(version_of(adapter)));
         assert_eq!(t["executable"], json!(rt.exe));
         assert_eq!(t["unavailable_reason"], Value::Null);
         assert_eq!(rt.violations(), "", "{adapter}");
@@ -215,8 +215,8 @@ fn a_lean_that_cannot_run_is_reported_with_the_way_to_fix_it() {
             assert_eq!(t["available"], json!(false), "{mode} {toolchain:?}");
             assert_eq!(code(&t), "dependency_missing", "{mode} {toolchain:?}");
             let detail = t["unavailable_reason"]["detail"].as_str().unwrap();
-            let fix = r#"{"adapter":"lean","version":"4.36.0"}"#;
-            assert!(detail.contains(fix), "{mode} {toolchain:?}: {detail}");
+            let fix = format!(r#"{{"adapter":"lean","version":"{VERSION}"}}"#);
+            assert!(detail.contains(&fix), "{mode} {toolchain:?}: {detail}");
         }
     }
     // ローカルに lean があっても、実行環境の代わりにしない
@@ -240,7 +240,11 @@ fn probe_isabelle(env: &Env, kinds: &[&str], named: &str) -> Value {
     let trap = env.home.join("isabelle-called");
     script(
         &env.bin.join("isabelle"),
-        &format!("echo x > '{}'; echo Isabelle2026", trap.display()),
+        &format!(
+            "echo x > '{}'; echo {}",
+            trap.display(),
+            version_of("isabelle")
+        ),
     );
     let vars = Env {
         bin: env.bin.clone(),
@@ -270,7 +274,7 @@ fn isabelle_is_read_from_the_image_of_the_first_container_runtime() {
         let env = Env::empty(name);
         let t = probe_isabelle(&env, kinds, "");
         assert_eq!(t["available"], json!(true), "{name}: {t}");
-        assert_eq!(t["version"], json!("Isabelle2026"), "{name}");
+        assert_eq!(t["version"], json!(version_of("isabelle")), "{name}");
         assert_eq!(t["executable"], json!(env.bin.join(want)), "{name}");
     }
     // ファイル名が container でなければ Docker の引数の形
@@ -279,7 +283,7 @@ fn isabelle_is_read_from_the_image_of_the_first_container_runtime() {
         let named = Runtime::install(&env.home.join("elsewhere"), kind, "exit 1");
         let t = probe_isabelle(&env, &["docker"], named.exe.to_str().unwrap());
         assert_eq!(t["executable"], json!(named.exe), "{kind}: {t}");
-        assert_eq!(t["version"], json!("Isabelle2026"), "{kind}");
+        assert_eq!(t["version"], json!(version_of("isabelle")), "{kind}");
         assert_eq!(named.violations(), "", "{kind}");
     }
 }

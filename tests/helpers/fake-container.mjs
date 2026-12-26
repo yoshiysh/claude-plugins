@@ -1,5 +1,5 @@
 // 偽のコンテナ実行環境（crate の tests/common/fake-runtime.pl）を node のテストから使う入口。偽物の本体は crate の 1 つだけを持つ。
-import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { PLUGIN_ROOT, callCore } from './verification-core.mjs';
 
@@ -18,6 +18,8 @@ export function fakeContainer(dir, tools) {
     writeFileSync(file, `#!/bin/sh\n${body}\n`);
     chmodSync(file, 0o755);
   }
+  const { z3, tlc } = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, 'containers', 'tools.json'), 'utf8'));
+  writeFileSync(path.join(root, 'conf', 'versions'), `z3 ${z3.version}\ntlc ${tlc.version}\n`);
   return { LOOM_CONTAINER_RUNTIME: exe };
 }
 

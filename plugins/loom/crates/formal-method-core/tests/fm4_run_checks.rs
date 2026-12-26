@@ -3,7 +3,7 @@
 mod common;
 
 #[cfg(unix)]
-use common::container::{Envs, Runtime, absent, call_with, run_with};
+use common::container::{Envs, Runtime, absent, call_with, run_with, version_of};
 use common::{assert_conforms, assert_input_error_value, call};
 use serde_json::{Value, json};
 use std::fs;
@@ -259,7 +259,7 @@ esac"#,
     let envs = rt.envs();
     let out1 = run(&req, &envs);
     assert_eq!(out1["ok"], json!(true));
-    assert_eq!(out1["tool_version"], json!("5.3.3"));
+    assert_eq!(out1["tool_version"], json!(version_of("z3")));
     assert_eq!(out1["executed"].as_array().unwrap().len(), 7);
     assert_eq!(out1["reused"].as_array().unwrap().len(), 0);
 

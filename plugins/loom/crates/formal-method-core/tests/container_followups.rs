@@ -6,7 +6,9 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::container::{BROKEN, STALE, absent, failure_of, run_with};
+use common::container::{
+    BROKEN, STALE, absent, assert_container_memory, failure_of, run_with, version_of,
+};
 use common::strs;
 use potential::*;
 use serde_json::{Value, json};
@@ -89,16 +91,25 @@ fn replay() -> Followed {
 }
 
 type Build = fn() -> Followed;
-const FOLLOWED: [(&str, Build); 3] = [
-    ("義務の確かめ", obligations),
-    ("反例の再実行", replay),
-    ("節の切り取り", cuts),
+/// 2 回目の起動の役目、検査、その起動のメモリの超過を残す欄。
+const FOLLOWED: [(&str, Build, &str); 3] = [
+    ("義務の確かめ", obligations, "/performance/memory_limit_hit"),
+    (
+        "反例の再実行",
+        replay,
+        "/counterexample/replay_memory_limit_hit",
+    ),
+    (
+        "節の切り取り",
+        cuts,
+        "/performance/static_checks/runs/0/memory_limit_hit",
+    ),
 ];
 
 /// 1 回の起動に 1 つのコンテナを使う。z3 の版は image の版。
 #[test]
 fn every_question_to_z3_is_its_own_container() {
-    for (label, build) in FOLLOWED {
+    for (label, build, _) in FOLLOWED {
         let c = build();
         c.run(json!({}));
         let (record, starts) = (c.record(), c.s.runtime().starts());
@@ -107,7 +118,7 @@ fn every_question_to_z3_is_its_own_container() {
         assert_eq!(starts.len(), c.starts, "{label}");
         if c.id == "prop-steps.p" {
             let version = &record["proof"]["tool_version"];
-            assert_eq!(*version, json!("5.3.3"), "{label}: {record}");
+            assert_eq!(*version, json!(version_of("z3")), "{label}: {record}");
         }
         c.s.runtime().assert_settled(label);
     }
@@ -116,7 +127,7 @@ fn every_question_to_z3_is_its_own_container() {
 /// 本体が答えても、後の起動が実行環境の失敗かメモリ不足で終われば印が付き、次に流し直される。
 #[test]
 fn a_broken_follow_up_marks_the_check_and_it_runs_again() {
-    for (label, build) in FOLLOWED {
+    for (label, build, memory) in FOLLOWED {
         for (rerun, key, value) in BROKEN {
             let at = format!("{label}・{rerun}・{key}");
             let mut c = build();
@@ -135,6 +146,10 @@ fn a_broken_follow_up_marks_the_check_and_it_runs_again() {
                 if c.id == "prop-steps.p" {
                     assert_lost_answer(&record, failure);
                 }
+            }
+
+            if rerun == "memory" {
+                assert_container_memory(&record, memory, &at);
             }
 
             // 流せる環境が無い間は、判定の出た記録を `未実行` で上書きしない
@@ -209,16 +224,28 @@ fn a_slow_start_is_not_charged_to_the_rest_of_the_check() {
     assert!(elapsed.unwrap() < 5000, "{record}");
 }
 
-/// 依頼元の期限は、続きの起動も含めて切る。
+/// 依頼元の期限は、続きの起動も含めて切る。期限がどの時点で来ても、実行環境の失敗の印と理由は付かない。
 #[test]
 fn the_requester_deadline_includes_the_start_of_a_follow_up() {
-    let mut c = obligations();
-    c.s.tune(|rt| rt.set_nth(2, "start_after_kill", "1"));
-    c.run(json!({ "budget_seconds": 4 }));
-    let record = c.record();
-    assert_eq!(record["verdict"], json!("時間切れ"), "{record}");
-    assert_eq!(record["end"]["time_limit_hit"], json!("依頼元"), "{record}");
-    c.s.runtime().assert_settled("依頼元の期限");
+    for (label, nth, key, value, starts) in [
+        // 本体の片付けの間に期限が過ぎる
+        ("続きの起動の直前", 1, "linger_ms", "5000", 1),
+        ("続きの起動の途中", 2, "start_after_kill", "1", 2),
+        ("続きの道具の実行中", 2, "start_delay_ms", "0", 2),
+    ] {
+        let mut c = obligations();
+        c.s.auxiliary("sleep 60; echo sat");
+        c.s.tune(|rt| rt.set_nth(nth, key, value));
+        c.run(json!({ "budget_seconds": 4 }));
+        let record = c.record();
+        assert_eq!(c.s.runtime().starts().len(), starts, "{label}");
+        assert_eq!(record["verdict"], json!("時間切れ"), "{label}: {record}");
+        let hit = &record["end"]["time_limit_hit"];
+        assert_eq!(*hit, json!("依頼元"), "{label}: {record}");
+        assert_eq!(record["rerun"], Value::Null, "{label}: {record}");
+        assert_eq!(failure_of(&record), None, "{label}");
+        c.s.runtime().assert_settled(label);
+    }
 }
 
 /// `formal-method-core` は z3 の上限を強制しない。入口が止めた記録で時間切れと読む。

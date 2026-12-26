@@ -9,7 +9,8 @@
 #
 # 置き場所: <root>/bin/<自分>・<root>/image/<道具>（無ければ image/tool）・<root>/conf/<鍵>（挙動）・<root>/state（跡）。
 # conf/<n>/<鍵> は、n 回目の `run` だけの挙動。conf/<鍵> より先に見る。
-# conf/images は、ある image の表（1 行に「道具 指紋 版」）。表が無ければ、どの指紋の image もある。
+# conf/images は、ある image の表（1 行に「道具 指紋 版」）。表が無ければ、どの指紋の image もあり、版は conf/versions（1 行に「道具 版」）。
+# conf/linger_ms は、「終わった」を書いてからコンテナが無くなるまでの時間。
 # conf/entry_limit があれば、本物の入口と同じに、上限秒を過ぎた道具を止めて timed_out=1 を書く。
 # conf/crash で実行環境ごと落ちる（`start` は道具が始まる前、`run` は後）。その後は全ての命令が失敗し、コンテナの行方は分からない。
 # 取り決めと違う呼び方は state/violations に残して 125 で終わる。
@@ -119,8 +120,10 @@ sub image_of {
     my ($name) = @_;
     my ($tool, $tag) = $name =~ /^loom-(z3|tlc|isabelle|lean|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
     my $table = conf('images');
-    my %version = (z3 => '5.3.3', tlc => '1.7.4', isabelle => 'Isabelle2026');
-    return ($tool, $tag . '0' x 48, $version{$tool} // '4.36.0') unless defined $table;
+    unless (defined $table) {
+        my ($version) = conf('versions', '') =~ /^\Q$tool\E (\S+)$/m or bad("conf/versions に $tool の版が無い");
+        return ($tool, $tag . '0' x 48, $version);
+    }
     for (split /\n/, $table) {
         my @row = split ' ';
         return @row if $row[0] eq $tool && substr($row[1], 0, 16) eq $tag;
@@ -275,6 +278,7 @@ sub supervise {
     my $exit = $? & 127 ? 128 + ($? & 127) : $? >> 8;
     my $text = conf('finished', "at_ms={now}\nexit_code={exit}\noom_kill=0\ntimed_out=$timed_out\npeak_bytes=1048576\ncpu_ms=12\n");
     if ($text ne 'none') { put("$box/finished", fill($text, $now->(), $exit)) }
+    sleep conf('linger_ms', 0) / 1000;
     $finish->($exit);
 }
 

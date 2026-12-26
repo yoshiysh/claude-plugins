@@ -5,7 +5,7 @@
 mod common;
 
 use common::container::{Envs, Runtime, absent, fingerprint_of, run_with};
-use common::lean::install_trap;
+use common::lean::{VERSION, install_trap};
 use common::{assert_conforms, temp_path};
 use serde_json::{Value, json};
 use std::fs;
@@ -17,7 +17,12 @@ const FIX: &str = r#"{"adapter":"check-evidence"}"#;
 
 fn runtime(dir: &Path, kind: &str, tool: &str) -> Runtime {
     let print = fingerprint_of(&json!({ "adapter": "check-evidence" }));
-    Runtime::with_images(dir, kind, tool, &format!("check-evidence {print} 4.36.0"))
+    Runtime::with_images(
+        dir,
+        kind,
+        tool,
+        &format!("check-evidence {print} {VERSION}"),
+    )
 }
 
 fn input() -> Value {
