@@ -179,7 +179,7 @@ EARS（Easy Approach to Requirements Syntax）。2009 年に Alistair Mavin と 
 
 根拠にできるのは次のものだけ。
 
-- 依頼文と、依頼者が答えた回答（settle の問いの裁定の `answer`。loom の自律判断の答えは含まない。
+- 依頼文と、依頼者が答えた回答（settle の裁定の `answer`。loom の自律判断の答えは含まない。
   見分けられない制約は `question-policy.md` の「規範の授権はどこから来るか」）
 - 決定の台帳（triage の決定と、検証に合格した settle の裁定。無効な決定を除く）。`source: default` の決定と
   スキルの固定前提（`doc-principles/fixed-premises.md`）は、書き方・進め方の選択に限る（正は `question-policy.md`）

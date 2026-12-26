@@ -372,6 +372,7 @@ for (const [what, edit, want] of [
   ['cases の source', (f) => { el(f, 'D1').cases[0].source = WRONG }, ['D1']],
   ['正しい引用と誤った引用が並ぶ source', (f) => { el(f, 'S1').source = [...src, ...WRONG] }, ['S1']],
   ['全ての引用が正しい', () => {}, []],
+  ['正しい引用の obtain_source', (f) => { el(f, 'S1').obtain_source = src }, []],
   ['空白の違う引用', (f) => { el(f, 'S1').source = [{ input: '依頼の　第1文' }] }, []],
   ['決定だけの出典', (f) => { el(f, 'S1').source = [{ decision: 'D-1' }] }, []],
   ['未決だけの出典', (f) => { el(f, 'S1').source = [{ open: 'O-T1' }] }, []],
@@ -392,6 +393,26 @@ for (const [what, edit, want] of [
     assert.deepEqual(r.codes, want.length ? { FLOW_INPUT_QUOTE: want } : {})
     assert.equal(r.findings.length, want.length)
     if (want.length) assert.match(JSON.stringify(r.findings), /無い文/)
+  })
+}
+
+// 引用の照合は種類が 1 つの出典だけを見るので、2 つ持つ出典はどの欄でも形の検査で落ちなければ、捏造した引用がすり抜ける。
+const TWO_KINDS = { input: '無い文', decision: 'D-1' }
+for (const [what, edit, want] of [
+  ['source が 2 種類', (f) => { el(f, 'S1').source = TWO_KINDS }, { FLOW_SOURCE_SHAPE: ['S1'] }],
+  ['obtain_source が 2 種類', (f) => { el(f, 'S1').obtain_source = TWO_KINDS }, { FLOW_SOURCE_SHAPE: ['S1.obtain_source'] }],
+  ['obtain_source の並びの 1 つが 2 種類', (f) => { el(f, 'S1').obtain_source = [...src, TWO_KINDS] }, { FLOW_SOURCE_SHAPE: ['S1.obtain_source'] }],
+  ['obtain_source が空の並び', (f) => { el(f, 'S1').obtain_source = [] }, { FLOW_SOURCE_SHAPE: ['S1.obtain_source'] }],
+  ['obtain_source の決定が無い', (f) => { el(f, 'S1').obtain_source = { decision: 'D-9' } }, { FLOW_SOURCE_UNKNOWN: ['S1.obtain_source'] }],
+  ['on_fail.source が 2 種類', (f) => mayFail(f, { as: 'a', source: TWO_KINDS }), { FLOW_SOURCE_SHAPE: ['I1.on_fail'] }],
+  ['cases の source が 2 種類', (f) => { el(f, 'D1').cases[0].source = TWO_KINDS }, { FLOW_CASE_NOSOURCE: ['D1'] }],
+  ['obtain_source が正しい決定', (f) => { el(f, 'S1').obtain_source = { decision: 'D-1' } }, {}],
+  ['obtain_source が無い', (f) => { delete el(f, 'S1').obtain_source }, {}],
+]) {
+  test(`出典の形と参照（${what}）: ${Object.keys(want)[0] ?? '指摘なし'}`, () => {
+    const f = clone(baseFlow())
+    edit(f)
+    assert.deepEqual(checkFlow(ctx(f, { inputs: INPUTS })).codes, want)
   })
 }
 

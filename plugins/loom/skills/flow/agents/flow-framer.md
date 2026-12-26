@@ -49,7 +49,7 @@ triage の決定と未決から、対象システムの工程の流れ（PFD）�
 
 `purpose` に応じる。いずれも今の版（`flow`）を直して、全体を `result` に書き直す。
 
-- `rework`: `findings` の各 `fix` に従って直す。`FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE` ・`FLOW_INPUT_QUOTE` の指摘は、この波でしか直せない。`FLOW_INPUT_QUOTE` は引用を逐語に直し、原文に無ければ `{decision}` か `{open}` に差し替える（`{open}` を受けない `on_fail` は外し、直後の判断の `unknown` の case で失敗を受けて、その出典を `{open}` にする）。要らなくなった要素は消し、そこへ向いていた `next`・`branches` を付け替える。
+- `rework`: `findings` の各 `fix` に従って直す。`FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE`・`FLOW_INPUT_QUOTE` の指摘は、この波でしか直せない。`FLOW_INPUT_QUOTE` は引用を逐語に直し、原文に無ければ `{decision}` か `{open}` に差し替える（`{open}` を受けない `on_fail` は外し、直後の判断の `unknown` の case で失敗を受けて、その出典を `{open}` にする）。要らなくなった要素は消し、そこへ向いていた `next`・`branches` を付け替える。
 - `lint`: `lint` の各 `fix` に従って直す（既定値で埋めた `obtain: always` は根拠が足りない）。直したことで検査が落ちる版は戻される。
 - `reflect`: 裁定を写す。プロンプトの `reflect` が数えた箇所を、`resolutions`（検証に通り覆されていない裁定。中身はここから読む）に合わせて直す。裁定の中身は変えず、読むだけにする（裁定を変えるのは settle で、ここで変えると検証を通っていない値が flow に入る）。直さずに残すと、決まったことが「未決」の出力として文書に届く。
 - `reframe`: `reflect` に加えて、`reflect.answers`（回答を持つ裁定。`value` があればそれが当てはめた値で、`answer` は回答の文）で組み直す。回答で値が決まった decision の `inputs`・`cases` を埋め直し、回答でも決まらないマスは `open` に足してその ID を出典にする。回答の出典は、その回答が当たった裁定の ID（`{decision: RS-…}`）で、`resolutions` に並んだものだけを使う（検証に通っていない裁定を出典にすると、決まっていない値が決まった顔で flow に入る）。組み直さないと、回答で変わった分岐から出る問いが初稿の後まで見つからない。

@@ -183,6 +183,8 @@ function source(flow, decisionIds, openIds, inv) {
   for (const el of listOf(flow, 'elements')) {
     if (!el || !el.id) continue
     check(el.id, el.source, (none) => out.push({ c: none ? 'FLOW_NOSOURCE' : 'FLOW_SOURCE_SHAPE', d: 'flow', a: [el.id] }))
+    // obtain_source は任意の欄なので、在るときだけ見る。
+    if (el.obtain_source !== undefined) check(`${el.id}.obtain_source`, el.obtain_source, () => out.push({ c: 'FLOW_SOURCE_SHAPE', d: 'flow', a: [`${el.id}.obtain_source`] }))
     // on_fail は settle が差し替えない出典なので、{ open } を受けない。
     if (el.on_fail) check(`${el.id}.on_fail`, el.on_fail.source, (none) => out.push({ c: none ? 'FLOW_NOSOURCE' : 'FLOW_SOURCE_SHAPE', d: 'flow', a: [`${el.id}.on_fail`] }), ['input', 'decision'])
     for (const ref of constraintsOf(el)) if (!decisionIds.has(ref) && !inv.open.has(ref)) out.push({ c: 'FLOW_CONSTRAINT_UNKNOWN', d: 'flow', a: [el.id, ref] })
