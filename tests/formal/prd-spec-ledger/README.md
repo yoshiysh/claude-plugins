@@ -12,10 +12,10 @@ prd-spec の監査の台帳（項目 × 観点の空き）・blocked からの�
 | `check.sh` | | 正しいモデル・証人・変異を TLC で流し、合否を返す |
 
 ```bash
-TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/prd-spec-ledger/check.sh
+tests/formal/prd-spec-ledger/check.sh
 ```
 
-jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。java と jar が無ければ止まる（skip しない）。
+`make formal-prd-spec-ledger`（`make check` に含む）と CI の `formal-prd-spec-ledger` job も同じ検査を流す。TLC はコンテナの中で動き、実行環境が無ければ止まる（skip しない。[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。
 
 ## 不変条件・性質と変異
 

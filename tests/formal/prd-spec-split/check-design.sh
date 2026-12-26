@@ -1,10 +1,8 @@
 #!/bin/sh
 # Design が I1〜I8 と設計固有の D_ を満たし、各変異がその性質の反例で kill されることを確かめる。
-# 使い方: TLA2TOOLS=/path/to/tla2tools.jar [JAVA=java] sh check-design.sh
 set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-jar=${TLA2TOOLS:?Set TLA2TOOLS to tla2tools.jar}
-JAVA=${JAVA:-java}
+[ -f /opt/loom/entry.sh ] || { cd "$base" && exec ../in-image.sh tlc ./check-design.sh; } # image の外なら入り直す
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/prd-spec-design.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -21,7 +19,7 @@ run() {
   if [ "$sc3" = 1 ]; then sed -i.bak "s/MaxSettleCycles = [0-9]*/MaxSettleCycles = 3/; s/MaxGates = [0-9]*/MaxGates = 3/; s/Holds = {h1, h2}/Holds = {h1}/" "$d/c.cfg"; fi
   if [ "$kind" = invariants ]; then echo "INVARIANTS $list" >> "$d/c.cfg"; else echo "PROPERTIES $list" >> "$d/c.cfg"; fi
   status=0
-  (cd "$d" && "$JAVA" -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+  (cd "$d" && /opt/java/bin/java -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers 1 \
     -metadir "$d/states" -config c.cfg Design.tla) > "$tmp/$name.log" 2>&1 || status=$?
 }
 
@@ -67,7 +65,7 @@ CONSTANTS
 INVARIANTS $inv
 CFG_END
   status=0
-  (cd "$d" && "$JAVA" -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 4 \
+  (cd "$d" && /opt/java/bin/java -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers 4 \
     -metadir "$d/states" -config c.cfg Design.tla) > "$tmp/$name.log" 2>&1 || status=$?
 }
 
@@ -98,7 +96,7 @@ all_prop=$(sed -n 's/^PROPERTIES //p' "$base/Design.cfg")
 d=$tmp/dsg; mkdir -p "$d/tmp" "$d/states"
 cp "$base/Acceptance.tla" "$base/Env.tla" "$base/Design.tla" "$base/Design.cfg" "$d/"
 status=0
-(cd "$d" && "$JAVA" -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 4 \
+(cd "$d" && /opt/java/bin/java -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers 4 \
   -metadir "$d/states" -config Design.cfg Design.tla) > "$tmp/dsg.log" 2>&1 || status=$?
 if [ "$status" = 0 ] && grep -F 'Model checking completed. No error has been found.' "$tmp/dsg.log" > /dev/null; then
   echo "PASS design: $all_inv $all_prop ($(grep 'distinct states found' "$tmp/dsg.log" | tail -1))"

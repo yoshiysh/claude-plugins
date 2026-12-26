@@ -1,10 +1,8 @@
 #!/bin/sh
 # Reference が I1〜I8 を満たし、各変異がその不変条件の反例で kill されることを確かめる。
-# 使い方: TLA2TOOLS=/path/to/tla2tools.jar [JAVA=java] sh check.sh
 set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-jar=${TLA2TOOLS:?Set TLA2TOOLS to tla2tools.jar}
-JAVA=${JAVA:-java}
+[ -f /opt/loom/entry.sh ] || { cd "$base" && exec ../in-image.sh tlc ./check.sh; } # image の外なら入り直す
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/prd-spec-split.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -18,7 +16,7 @@ run() {
   if [ -n "$maxruns" ]; then sed -i.bak "s/MaxRuns = [0-9]*/MaxRuns = $maxruns/" "$d/c.cfg"; fi
   if [ "$kind" = invariants ]; then echo "INVARIANTS $list" >> "$d/c.cfg"; else echo "PROPERTIES $list" >> "$d/c.cfg"; fi
   status=0
-  (cd "$d" && "$JAVA" -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+  (cd "$d" && /opt/java/bin/java -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers 1 \
     -metadir "$d/states" -config c.cfg Reference.tla) > "$tmp/$name.log" 2>&1 || status=$?
 }
 
@@ -28,7 +26,7 @@ all_prop=$(sed -n 's/^PROPERTIES //p' "$base/Reference.cfg")
 d=$tmp/ref; mkdir -p "$d/tmp" "$d/states"
 cp "$base/Acceptance.tla" "$base/Env.tla" "$base/Reference.tla" "$base/Reference.cfg" "$d/"
 status=0
-(cd "$d" && "$JAVA" -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 2 \
+(cd "$d" && /opt/java/bin/java -Djava.io.tmpdir="$d/tmp" -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers 2 \
   -metadir "$d/states" -config Reference.cfg Reference.tla) > "$tmp/ref.log" 2>&1 || status=$?
 if [ "$status" = 0 ] && grep -F 'Model checking completed. No error has been found.' "$tmp/ref.log" > /dev/null; then
   echo "PASS reference: $all_inv $all_prop ($(grep 'distinct states found' "$tmp/ref.log" | tail -1))"

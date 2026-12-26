@@ -9,10 +9,10 @@ loom/audit の原則の索引と観点の種（#333）の、読んだ記録の�
 | `check.sh` | 正しいモデル・証人・変異を TLC で流し、合否を返す |
 
 ```bash
-TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/loom-audit-principles/check.sh
+tests/formal/loom-audit-principles/check.sh
 ```
 
-`make formal-loom-audit-principles`（`make check` に含む）と CI の `formal-loom-audit-principles` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make formal-loom-audit-principles`（`make check` に含む）と CI の `formal-loom-audit-principles` job も同じ検査を流す。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。
 
 ## 不変条件と変異
 

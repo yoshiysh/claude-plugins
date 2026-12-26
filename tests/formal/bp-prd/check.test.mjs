@@ -21,19 +21,19 @@ function sh(args, options = {}) {
   return spawnSync('sh', args, { encoding: 'utf8', ...options, env: { ...process.env, ...options.env } });
 }
 
-test('relative TLC_DOT is rejected before loading TLC', () => {
-  const result = sh([script], { env: { TLC_DOT: path.join('relative', 'graph.dot'), TLA2TOOLS: '/nonexistent/tla2tools.jar' } });
+test('relative TLC_DOT is rejected before starting a container', () => {
+  const result = sh([script], { env: { TLC_DOT: path.join('relative', 'graph.dot'), FORMAL_METHOD_CORE_BIN: '/nonexistent/core' } });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /TLC_DOT must be an absolute path/);
-  assert.doesNotMatch(result.stderr, /Unexpected TLC jar SHA-256/);
+  assert.doesNotMatch(result.stderr, /in-image\.sh/);
 });
 
-test('TLC_JOBS other than a positive integer is rejected before loading TLC', () => {
+test('TLC_JOBS other than a positive integer is rejected before starting a container', () => {
   for (const jobs of ['', '0', '00', '-1', 'abc', '1.5', ' 2']) {
-    const result = sh([script], { env: { TLC_JOBS: jobs, TLA2TOOLS: '/nonexistent/tla2tools.jar' } });
+    const result = sh([script], { env: { TLC_JOBS: jobs, FORMAL_METHOD_CORE_BIN: '/nonexistent/core' } });
     assert.equal(result.status, 1, `TLC_JOBS=${JSON.stringify(jobs)}`);
     assert.match(result.stderr, /TLC_JOBS must be a positive integer/);
-    assert.doesNotMatch(result.stderr, /Unexpected TLC jar SHA-256/);
+    assert.doesNotMatch(result.stderr, /in-image\.sh/);
   }
 });
 

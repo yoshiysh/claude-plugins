@@ -1,18 +1,11 @@
 # SMT-LIB generator for docs/specifications/formal-method.md (290-line version, after removal of CPU/memory limits).
 # One spec sentence -> one named assert (name = line + topic). Interpretations not derivable from the text -> prefix I_.
 # Input facts -> IN_, well-formedness of inputs -> WF_, the uniqueness probe -> Q_.
-import json, os, subprocess, sys
+import os, subprocess
 
-Z3 = os.environ.get("Z3")
-
-
-def z3_path():
-    # check.py・z3_streams.py と同じく、Z3 が未設定か絶対 path でなければ止める（作者の環境の path を既定にしない）
-    if not Z3 or not os.path.isabs(Z3):
-        print(json.dumps({"error": "Set Z3 to the absolute path of the z3 executable"}))
-        sys.exit(1)
-    return Z3
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+HERE = os.path.dirname(os.path.abspath(__file__))
+Z3 = [os.path.join(HERE, "..", "in-image.sh"), "z3", "/opt/z3/z3"]
+OUT = os.path.join(HERE, "out")
 
 VALS = ["VER", "ALT", "CEX", "NOTRUN", "UNK", "TO", "FAIL", "UNCONF"]   # property verdict values (L142-153)
 CVS = ["Succ", "Cex", "NotRun", "Unk", "TO", "Fail"]                    # check verdict values (L157)
@@ -139,6 +132,10 @@ def smt(model, inputs, extra, mode):
     return "\n".join(lines) + "\n"
 
 
+def check_z3():
+    subprocess.run(Z3 + ["-version"], stdout=subprocess.DEVNULL, cwd=HERE, check=True)  # 起動できなければここで止める
+
+
 def run(qid, model, inputs, expected):
     os.makedirs(OUT, exist_ok=True)
     eq = "(and " + " ".join(f"(= {k} {v})" for k, v in expected.items()) + ")"
@@ -146,8 +143,9 @@ def run(qid, model, inputs, expected):
     res = {}
     for mode in ("A", "B", "C", "E"):
         fn = os.path.join(OUT, f"{qid}_{mode}.smt2")
-        open(fn, "w").write(smt(model, inputs, extra, mode))
-        p = subprocess.run([z3_path(), "-T:20", "-smt2", fn], capture_output=True, text=True)
+        text = smt(model, inputs, extra, mode)
+        open(fn, "w").write(text)
+        p = subprocess.run(Z3 + ["-T:20", "-in"], input=text, capture_output=True, text=True, cwd=HERE)
         out = p.stdout + p.stderr
         open(fn[:-5] + ".out", "w").write(out)
         res[mode] = out.strip().split("\n")[0]

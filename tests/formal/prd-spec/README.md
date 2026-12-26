@@ -49,8 +49,11 @@ stateDiagram-v2
 
 ## 手動実行（TLC）
 
-TLC (`tla2tools.jar`。版は root の `versions.mk` が正本で、`make setup-formal` が `tools/formal/` に置く) を用いて手動でモデル検査を行う場合:
+TLC で手動のモデル検査を行う場合（TLC はコンテナの中で動く。[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）:
 
 ```bash
-java -cp /path/to/tla2tools.jar tlc2.TLC PrdSpec.tla -config PrdSpec.cfg
+make core-bin
+spec="$PWD/tests/formal/prd-spec"
+cd "$(mktemp -d)"   # TLC はここへ状態を書く。リポジトリは読むだけ
+"$spec/../in-image.sh" tlc /opt/java/bin/java -cp /opt/tla/tla2tools.jar tlc2.TLC -deadlock -metadir states -config "$spec/PrdSpec.cfg" "$spec/PrdSpec.tla"
 ```

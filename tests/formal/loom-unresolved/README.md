@@ -9,11 +9,10 @@ loom の未解決事項の遷移・停滞・完了（#434）。設計は [docs/d
 | `check.sh` | 正しいモデル・証人・変異を TLC で並列に流し、合否を返す |
 
 ```bash
-make setup-formal            # tla2tools.jar を tools/formal/ に置く（初回だけ）
 make formal-loom-unresolved
 ```
 
-`make check` にも CI（`.github/workflows/verification.yml`）にも載せない。#434 の範囲が個別の実行入口までのため。Java 11 以上が要る。jar の場所は `TLA2TOOLS`、同時に流す数は `JOBS`（既定は CPU の数の半分）で変える。`KEEP_WORK=<dir>` を渡すと、反例を含む TLC の出力と cfg が `<dir>` に残る。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make check` にも CI（`.github/workflows/verification.yml`）にも載せない。#434 の範囲が個別の実行入口までのため。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。同時に流す数は `JOBS`（既定は CPU の数の半分）で変え、コンテナのメモリもそれに合わせて増える。`KEEP_WORK=<dir>`（リポジトリの外）を渡すと、反例を含む TLC の出力と cfg が `<dir>` に残る。
 
 ## モデル
 
