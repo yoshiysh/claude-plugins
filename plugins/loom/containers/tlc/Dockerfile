@@ -8,7 +8,7 @@ RUN jlink --add-modules java.base,java.desktop,java.logging,java.management,java
 ADD ${URL} /opt/tla/tla2tools.jar
 RUN echo "${SHA256:?}  /opt/tla/tla2tools.jar" | sha256sum -c - && chmod -R a+rX /opt/tla
 
-FROM alpine:3.24
+FROM alpine:3.25
 COPY --from=fetch /opt/jre /opt/java
 COPY --from=fetch /opt/tla /opt/tla
 RUN /opt/java/bin/java -version

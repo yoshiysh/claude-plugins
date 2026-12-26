@@ -13,7 +13,7 @@ RUN set -eu; \
   chmod 0755 /out/opt/z3/z3; \
   ldd /out/opt/z3/z3 | grep -o '/[^ ]*' | xargs cp -L --parents -t /out
 
-FROM alpine:3.24
+FROM alpine:3.25
 COPY --from=fetch /out /
 RUN /opt/z3/z3 -version
 COPY --chmod=0755 entry.sh /opt/loom/entry.sh
