@@ -4,11 +4,14 @@
 //! (`analyze::*`) compute deterministic structural findings and comparison leads on top of it.
 
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 /// Configurable KISS thresholds for code principle checks.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Thresholds {
     pub max_cyclomatic: usize,
     pub max_nesting: usize,
@@ -196,6 +199,19 @@ pub struct FunctionMetrics {
     pub params: usize,
 }
 
+/// Where code uses names, to tell whether a definition is referenced.
+#[derive(Debug, Default)]
+pub struct NameUses {
+    /// Bytes of each named function-like or constant definition in its file.
+    pub spans: BTreeMap<usize, Range<usize>>,
+    /// Definitions used by name in their own file, or in a file that imports it.
+    pub used: BTreeSet<usize>,
+    /// Files using a name in any way other than declaring it.
+    pub files: BTreeMap<String, BTreeSet<usize>>,
+    /// Files using a name through a path or an attribute (`super::X`, `module._x`).
+    pub qualified: BTreeMap<String, BTreeSet<usize>>,
+}
+
 /// Inverted feature indices used for similarity / conflict / DRY / SSoT / KISS candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
@@ -209,7 +225,7 @@ pub struct FeatureIndex {
     pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
     /// Integer literal (and simple sum/diff) occurrences for code functions (legacy `dry` pair index).
     pub code_integers: BTreeMap<String, Vec<usize>>,
-    /// Non-trivial integer literals and constant arithmetic (`+`, `-`, `*`, `/`), excluding `0`/`1`/`2`.
+    /// Values of the outermost constant integer expressions (`+`, `-`, `*`, `/`), excluding `0`/`1`/`2`.
     pub code_magic_integers: BTreeMap<String, Vec<usize>>,
     /// Non-trivial string literals (6+ chars) across code functions and constants.
     pub code_strings: BTreeMap<String, Vec<usize>>,
@@ -246,6 +262,7 @@ pub struct GraphIr {
     /// Pending doc ID references found inside code comments/bodies.
     pub pending_doc_refs: Vec<PendingDocRef>,
     pub edges: BTreeSet<Edge>,
+    pub name_uses: NameUses,
     pub features: FeatureIndex,
 }
 

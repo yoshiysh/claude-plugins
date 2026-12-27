@@ -4,11 +4,14 @@
 //! - `Certainty::Fact`: objective threshold violations measured directly from AST/metrics (KISS).
 //! - `Certainty::Lead`: candidate violations that require human/LLM semantic judgment (DRY, SSoT, YAGNI).
 
+use super::{check_candidates, too_common};
 use crate::ir::{EdgeKind, GraphIr, Layer, NodeKind, Thresholds};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_PRINCIPLE_FINDINGS: usize = 10_000;
+/// Copies of a string that are always reported: with a lower floor, copy-paste across all of the
+/// few definitions of a small target would be dropped as common vocabulary.
+const REPORTED_STRING_COPIES: usize = 6;
 
 /// Whether a principle finding is an objective measured fact or a candidate lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -34,8 +37,43 @@ pub struct PrincipleReport {
     pub ignored_common_strings: usize,
 }
 
-fn too_common_strings(shared: usize, total: usize) -> bool {
-    shared > (total / 2).clamp(6, 32)
+/// Distinct nodes of `raw_sites` outside the test layer, in index order.
+fn non_test_sites(ir: &GraphIr, raw_sites: &[usize]) -> Vec<usize> {
+    let sites: BTreeSet<usize> = raw_sites
+        .iter()
+        .copied()
+        .filter(|&i| ir.nodes[i].layer != Layer::Test)
+        .collect();
+    sites.into_iter().collect()
+}
+
+/// Code definitions that something other than themselves refers to.
+fn referenced_definitions(ir: &GraphIr) -> BTreeSet<usize> {
+    let mut referenced = ir.name_uses.used.clone();
+    for edge in &ir.edges {
+        match edge.kind {
+            // Calls point from callee to caller, bridges from doc to code.
+            EdgeKind::Call => referenced.insert(edge.from),
+            EdgeKind::CrossLayerBridge => referenced.insert(edge.to),
+            _ => false,
+        };
+    }
+    for (name, files) in &ir.name_uses.qualified {
+        for &definition in ir.symbol_defs.get(name).into_iter().flatten() {
+            if files.iter().any(|&file| file != ir.nodes[definition].file) {
+                referenced.insert(definition);
+            }
+        }
+    }
+    referenced
+}
+
+/// Whether code can refer to `name`, unlike `_`, computed names and destructuring patterns.
+fn is_nameable(name: &str) -> bool {
+    name != "_"
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '#'))
 }
 
 fn push_finding(
@@ -43,10 +81,7 @@ fn push_finding(
     finding: PrincipleFinding,
 ) -> Result<(), String> {
     findings.push(finding);
-    if findings.len() > MAX_PRINCIPLE_FINDINGS {
-        return Err("too many principle findings: narrow --target".into());
-    }
-    Ok(())
+    check_candidates(findings.len())
 }
 
 /// Run DRY, SSoT, KISS, and YAGNI checks across `ir`.
@@ -64,13 +99,8 @@ pub fn analyze_principles(
     // 1. DRY: non-trivial magic numbers (`0`, `1`, `2` already excluded at extraction time).
     // Grouping by value emits one finding with all sites, so 5+ copies never get dropped or explode O(n^2).
     for (value, raw_sites) in &ir.features.code_magic_integers {
-        let sites: Vec<usize> = raw_sites
-            .iter()
-            .copied()
-            .filter(|&i| ir.nodes[i].kind == NodeKind::Symbol && ir.nodes[i].layer != Layer::Test)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let mut sites = non_test_sites(ir, raw_sites);
+        sites.retain(|&i| ir.nodes[i].kind == NodeKind::Symbol);
         if sites.len() >= 2 {
             push_finding(
                 &mut findings,
@@ -88,17 +118,11 @@ pub fn analyze_principles(
     // 2. DRY: non-trivial string literals (6+ chars).
     let mut ignored_common_strings = 0;
     for (value, raw_sites) in &ir.features.code_strings {
-        let sites: Vec<usize> = raw_sites
-            .iter()
-            .copied()
-            .filter(|&i| ir.nodes[i].layer != Layer::Test)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let sites = non_test_sites(ir, raw_sites);
         if sites.len() < 2 {
             continue;
         }
-        if too_common_strings(sites.len(), code_units) {
+        if too_common(sites.len(), code_units, REPORTED_STRING_COPIES) {
             ignored_common_strings += 1;
             continue;
         }
@@ -116,13 +140,7 @@ pub fn analyze_principles(
 
     // 3. DRY: normalized AST structure hash duplicates (copy-pasted function bodies).
     for raw_sites in ir.features.code_structure_hashes.values() {
-        let sites: Vec<usize> = raw_sites
-            .iter()
-            .copied()
-            .filter(|&i| ir.nodes[i].layer != Layer::Test)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let sites = non_test_sites(ir, raw_sites);
         if sites.len() >= 2 {
             push_finding(
                 &mut findings,
@@ -149,11 +167,10 @@ pub fn analyze_principles(
         }
     }
     for (value, raw_sites) in &ir.features.code_magic_integers {
-        let mut combined: BTreeSet<usize> = raw_sites
-            .iter()
-            .copied()
-            .filter(|&i| ir.nodes[i].layer != Layer::Test)
-            .collect();
+        let mut combined: BTreeSet<usize> = non_test_sites(ir, raw_sites).into_iter().collect();
+        if combined.is_empty() {
+            continue;
+        }
         if let Some(docs) = doc_numbers.get(value) {
             combined.extend(docs.iter().copied());
         }
@@ -268,19 +285,7 @@ pub fn analyze_principles(
 
     // 6. YAGNI / Dead Code: unreferenced private functions/constants (excluding public APIs,
     // `main`, and tests).
-    let mut referenced = BTreeSet::new();
-    for edge in &ir.edges {
-        if matches!(
-            edge.kind,
-            EdgeKind::Call
-                | EdgeKind::CrossLayerBridge
-                | EdgeKind::ExplicitRef
-                | EdgeKind::TableLink
-        ) {
-            referenced.insert(edge.from);
-            referenced.insert(edge.to);
-        }
-    }
+    let referenced = referenced_definitions(ir);
     for (idx, node) in ir.nodes.iter().enumerate() {
         if !matches!(node.kind, NodeKind::Symbol | NodeKind::ConstDef) {
             continue;
@@ -288,7 +293,7 @@ pub fn analyze_principles(
         if node.is_public || node.layer == Layer::Test || node.name == "main" {
             continue;
         }
-        if !referenced.contains(&idx) {
+        if !referenced.contains(&idx) && is_nameable(&node.name) {
             push_finding(
                 &mut findings,
                 PrincipleFinding {

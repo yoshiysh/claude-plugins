@@ -1822,8 +1822,8 @@ mod tests {
 
     #[test]
     fn dry_magic_numbers_keep_five_or_more_copies_and_ignore_trivial_values() {
-        // 5 functions sharing magic number 86400 (including 24 * 60 * 60? here 60 * 60 = 3600)
-        // must be reported, while trivial 0/1/2 must not produce dry_magic_number findings.
+        // Five literal `3600`s and one folded `60 * 60` must share a single finding,
+        // while trivial 0/1/2 must not produce dry_magic_number findings.
         let mut rs = String::new();
         for i in 0..5 {
             rs.push_str(&format!(
@@ -1885,7 +1885,7 @@ export function validateAlias(raw: string): boolean {
     fn ssot_detects_scattered_values_across_doc_and_code_and_duplicate_consts() {
         let doc = "#### PR-AUTH-01 期限\nセッション期限は 30 日とする。\n";
         let ts1 = "export const SESSION_TTL = 30;\nexport function a() { return 30; }\n";
-        let ts2 = "export const SESSION_TTL = 30;\nexport function b() { return 30; }\n";
+        let ts2 = "export const SESSION_TTL = 60;\nexport function b() { return 60; }\n";
         let result = scan(Input {
             previous: vec![],
             targets: vec![
@@ -1952,6 +1952,8 @@ pub fn public_api() { used_helper(); }
 fn main() { public_api(); }
 fn used_helper() {}
 fn unused_private() {}
+fn unused_caller() { used_helper(); }
+fn unused_recursive() { unused_recursive(); }
 #[test]
 fn test_something() {}
 "#;
@@ -1960,12 +1962,551 @@ fn test_something() {}
             targets: vec![source("src/app.rs", rs)],
         })
         .unwrap();
-        let yagni: Vec<_> = result
+        assert_eq!(
+            flagged(&result, "yagni_unreferenced"),
+            ["unused_private", "unused_caller", "unused_recursive"]
+        );
+    }
+
+    /// Names of the definitions in the findings of `rule`.
+    fn flagged<'a>(result: &'a Scan, rule: &str) -> Vec<&'a str> {
+        result
             .principles
             .iter()
-            .filter(|f| f.rule == "yagni_unreferenced")
+            .filter(|f| f.rule == rule)
+            .flat_map(|f| f.sites.iter().map(|site| result.sites[site].name.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn yagni_counts_every_use_of_a_name_and_not_its_mentions() {
+        for (path, text, expected) in [
+            (
+                "a.rs",
+                "const MAX: u8 = 9; pub fn f() -> u8 { MAX }",
+                &[][..],
+            ),
+            ("a.rs", "fn g() {}\npub fn f() { run(g); }", &[]),
+            (
+                "a.rs",
+                "fn g() -> u8 { 9 }\npub fn f() { println!(\"{}\", g()); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const MAX: u8 = 9;\npub fn f() { println!(\"{MAX}\"); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "#[serde(default = \"g\")]\nstruct S;\nfn g() {}",
+                &[],
+            ),
+            ("a.rs", "const _: () = ();", &[]),
+            (
+                "a.rs",
+                "// MAX\nconst MAX: u8 = 9;\npub fn f() { g(\"MAX\"); }",
+                &["MAX"],
+            ),
+            ("a.rs", "struct S { max: u8 }\nfn max() {}", &["max"]),
+            (
+                "a.rs",
+                "mod a { fn g() {} }\nmod b { fn g() {} }",
+                &["g", "g"],
+            ),
+            ("a.ts", "const MAX = 9;\nrun(MAX);", &[]),
+            ("a.test.ts", "const MAX = 9;", &[]),
+            (
+                "a.ts",
+                "const MAX = 9;\ntest('MAX', () => { f(MAX); });",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const W: usize = 9;\npub fn f() { p!(\"{:W$}\", 1); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const W: usize = 9;\npub fn f(x: u8) { p!(\"{x:>0W$}\"); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const P: usize = 9;\npub fn f() { p!(\"{:.P$}\", 1); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const P: usize = 9;\npub fn f() { p!(\"{:8} P$\", 1); }",
+                &["P"],
+            ),
+            (
+                "a.ts",
+                "function g() {}\nexport function f() { run(g); }",
+                &[],
+            ),
+            (
+                "a.ts",
+                "class C { constructor() {} }\nrun({ visit() {} });",
+                &[],
+            ),
+            ("a.ts", "const { a, b } = load();", &[]),
+            ("a.ts", "function g() {}\nrun({ g: 1 });", &["g"]),
+            ("a.py", "_MAX = 9\ndef f():\n    return _MAX\n", &[]),
+            ("a.py", "def _g():\n    pass\ndef f():\n    run(_g)\n", &[]),
+            ("a.py", "LIMIT = 5\n_UNUSED = 5\n", &["_UNUSED"]),
+        ] {
+            let result = scan_targets(&[(path, text)]);
+            assert_eq!(flagged(&result, "yagni_unreferenced"), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn yagni_counts_uses_from_other_files() {
+        // `keep` / `f` come first, so nothing is excused by being the first definition of a file.
+        let rs = "pub fn keep() {}\nconst MAX: u8 = 9;\nfn helper() {}\n";
+        let js = "function keep() {}\nfunction get() {}\nkeep();\n";
+        let py = "def keep(): pass\n_MAX = 9\ndef _get(): pass\n";
+        for (defining, text, using, user, expected) in [
+            // Without an import of the names, only a path tells what is used.
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "pub fn f() { p!(super::MAX, super::helper::<u8>(\"1\")); }",
+                &[][..],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "#[serde(default = \"super::helper\")]\nstruct S;",
+                &["MAX"],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "pub fn f() { g(super::MAX, super::helper); }",
+                &[][..],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "pub fn f() { p!(super::MAX, super::helper()); }",
+                &[],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "pub fn f() { g(MAX, helper); }",
+                &["helper", "MAX"],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "pub fn f() { p!(MAX::helper::x); }",
+                &["helper", "MAX"],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "use super::*;\npub fn f() { g(MAX, helper); }",
+                &[],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "use super::*;\npub fn f() {}",
+                &["helper", "MAX"],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/m/s.rs",
+                "use super::{MAX as A, helper};\npub fn f() { g(A); }",
+                &[],
+            ),
+            (
+                "src/m.rs",
+                rs,
+                "src/lib.rs",
+                "mod m;\npub fn f() {}",
+                &["helper", "MAX"],
+            ),
+            (
+                "m.js",
+                js,
+                "n.js",
+                "import * as m from './m.js';\nrun(m.get);",
+                &[],
+            ),
+            (
+                "m.js",
+                js,
+                "n.js",
+                "import m from './m.js';\nrun(m.get);",
+                &[],
+            ),
+            (
+                "m.js",
+                js,
+                "n.js",
+                "import * as m from './m.js';\nrun(m);",
+                &["get"],
+            ),
+            (
+                "m.js",
+                js,
+                "n.js",
+                "import m from './m.js';\nrun(m);",
+                &["get"],
+            ),
+            ("m.js", js, "n.js", "import './m.js';", &["get"]),
+            ("m.js", js, "n.js", "run(m.get);", &["get"]),
+            (
+                "m.py",
+                py,
+                "n.py",
+                "import m\nX = m._MAX\nrun(m._get)\n",
+                &[],
+            ),
+            ("m.py", py, "n.py", "import m\nX = m\n", &["_MAX", "_get"]),
+            (
+                "m.py",
+                py,
+                "n.py",
+                "from m import *\nX = [_MAX, _get]\n",
+                &[],
+            ),
+            (
+                "m.py",
+                py,
+                "n.py",
+                "def f(_MAX): return _MAX\n",
+                &["_MAX", "_get"],
+            ),
+        ] {
+            let result = scan_targets(&[(defining, text), (using, user)]);
+            assert_eq!(flagged(&result, "yagni_unreferenced"), expected, "{user}");
+        }
+        // A lone definition that represents its imported file is not used by that import alone.
+        for (defining, text, using, user) in [
+            (
+                "src/m.rs",
+                "fn unused() {}\npub fn y() {}",
+                "src/lib.rs",
+                "mod m;\npub fn x() {}",
+            ),
+            (
+                "m.js",
+                "function unused() {}",
+                "n.js",
+                "import m from './m.js';\nexport function f() { run(m); }",
+            ),
+            (
+                "m.js",
+                "function unused() {}",
+                "n.js",
+                "import * as m from './m.js';\nexport function f() { run(m); }",
+            ),
+            (
+                "m.js",
+                "function unused() {}",
+                "n.js",
+                "import './m.js';\nexport function f() {}",
+            ),
+            ("m.py", "def _unused(): pass\n", "n.py", "import m\nX = m\n"),
+        ] {
+            let result = scan_targets(&[(defining, text), (using, user)]);
+            assert_eq!(flagged(&result, "yagni_unreferenced").len(), 1, "{user}");
+        }
+    }
+
+    #[test]
+    fn methods_of_exported_values_are_public() {
+        for (text, public) in [
+            ("module.exports = class Foo { bar() {} };", true),
+            ("exports.Foo = class { bar() {} };", true),
+            ("class C { bar() {} }\nmodule.exports = new C();", true),
+            ("class C { bar() {} }\nexport const c = new C();", true),
+            ("class C { bar() {} }\nexport default new C();", true),
+            (
+                "class C { bar() {} }\nconst c = new C();\nexport { c };",
+                true,
+            ),
+            (
+                "class C { bar() {} }\nconst a = new C();\nconst b = a;\nexport { b };",
+                true,
+            ),
+            (
+                "class C { bar() {} }\nexport const c = new C() as Api;",
+                true,
+            ),
+            ("class C { bar() {} }\nexport const c = new C()!;", true),
+            (
+                "class C { bar() {} }\nexport const api = { c: new C() } as const;",
+                true,
+            ),
+            (
+                "class C { bar() {} }\nexport default new C() satisfies Api;",
+                true,
+            ),
+            ("class C { bar() {} }\nexport default (new C());", true),
+            (
+                "class C { bar() {} }\nexport default (/* why */ new C());",
+                true,
+            ),
+            ("class C { bar() {} }\nexport const c = load(C);", false),
+            ("class C { bar() {} }\nconst c = new C();", false),
+            ("other.Foo = class { bar() {} };", false),
+        ] {
+            let graph = extract::extract_targets(vec![source("a.ts", text)], &BTreeSet::new());
+            let nodes = graph.unwrap().nodes;
+            let method = nodes.iter().find(|n| n.name == "bar").unwrap();
+            assert_eq!(method.is_public, public, "{text}");
+        }
+    }
+
+    #[test]
+    fn js_exports_apart_from_the_definition_are_public() {
+        for (export, public) in [
+            ("export { foo };", true),
+            ("export { foo as bar };", true),
+            ("export default foo;", true),
+            ("module.exports = foo;", true),
+            ("module.exports = { foo };", true),
+            ("module.exports = { bar: foo };", true),
+            ("exports.bar = foo;", true),
+            ("module.exports.bar = foo;", true),
+            ("exports = module.exports = foo;", true),
+            ("export { foo } from './other.js';", false),
+            ("exporters.bar = foo;", false),
+            ("run(foo);", false),
+        ] {
+            for definition in [
+                "function foo() {}",
+                "const foo = 9;",
+                "class foo { m() {} }",
+            ] {
+                let text = format!("{definition}\n{export}\n");
+                let graph = extract::extract_targets(vec![source("a.js", &text)], &BTreeSet::new());
+                for node in graph.unwrap().nodes {
+                    assert_eq!(node.is_public, public, "{text}: {}", node.name);
+                }
+            }
+        }
+        // A name inside another function is not the exported one.
+        let nested = "function f() { function foo() {} }\nconst foo = 9;\nexport { foo };\n";
+        let graph = extract::extract_targets(vec![source("a.js", nested)], &BTreeSet::new());
+        let public: Vec<_> = graph.unwrap().nodes.iter().map(|n| n.is_public).collect();
+        assert_eq!(public, [false, false, true]);
+    }
+
+    #[test]
+    fn constant_expressions_record_only_the_value_of_the_whole() {
+        for (path, expression, expected) in [
+            ("a.rs", "24 * 60 * 60", &["86400"][..]),
+            ("a.rs", "24 * (60 * 60)", &["86400"]),
+            ("a.rs", "(100 + 20) / 7", &["17"]),
+            ("a.rs", "n * (24 * 60)", &["1440"]),
+            ("a.rs", "7 / 0", &["7"]),
+            ("a.rs", "30 - 29", &[]),
+            ("a.js", "24 * 60 * 60", &["86400"]),
+            ("a.js", "7 / 2", &["7"]),
+            ("a.js", "60 / 4", &["15"]),
+            ("a.py", "7 / 2", &["7"]),
+            ("a.py", "17 // 2", &["8"]),
+        ] {
+            let text = match path {
+                "a.rs" => format!("fn f() {{ {expression}; }}"),
+                "a.js" => format!("function f() {{ {expression}; }}"),
+                _ => format!("def f():\n    {expression}\n"),
+            };
+            let graph = extract::extract_targets(vec![source(path, &text)], &BTreeSet::new());
+            let values: Vec<_> = graph
+                .unwrap()
+                .features
+                .code_magic_integers
+                .into_keys()
+                .collect();
+            assert_eq!(values, expected, "{path}: {expression}");
+        }
+    }
+
+    #[test]
+    fn string_literals_are_compared_without_prefix_and_quotes() {
+        for (path, literals, expected) in [
+            (
+                "a.rs",
+                &[
+                    r##"r"some-text""##,
+                    r##"b"some-text""##,
+                    r###"br#"some-text"#"###,
+                ][..],
+                &["some-text"][..],
+            ),
+            ("a.rs", &[r#"r"abc""#, r#"b"abcde""#], &[]),
+            (
+                "a.py",
+                &[
+                    "r'some-text'",
+                    "f\"some-text\"",
+                    "rb'''some-text'''",
+                    "'some-text'",
+                ],
+                &["some-text"],
+            ),
+            ("a.py", &["r'abc'", "f'abcde'"], &[]),
+        ] {
+            for literal in literals {
+                let text = match path {
+                    "a.rs" => format!("fn f() {{ g({literal}); }}"),
+                    _ => format!("def f():\n    g({literal})\n"),
+                };
+                let graph = extract::extract_targets(vec![source(path, &text)], &BTreeSet::new());
+                let strings: Vec<_> = graph.unwrap().features.code_strings.into_keys().collect();
+                assert_eq!(strings, expected, "{literal}");
+            }
+        }
+    }
+
+    #[test]
+    fn structure_hash_ignores_comments_and_string_text() {
+        let body = |comment: &str, string: &str| {
+            format!("  {comment}\n  if (a) {{ log({string}); }}\n  return a.b(a.c, a.d);\n")
+        };
+        let text = format!(
+            "export function f(a) {{\n{}}}\nexport function g(a) {{\n{}}}\n",
+            body("", "''"),
+            body("// why", "\"two\\nlines\"")
+        );
+        let result = scan_targets(&[("a.js", &text)]);
+        assert_eq!(flagged(&result, "dry_duplicate_structure"), ["f", "g"]);
+    }
+
+    #[test]
+    fn structure_size_does_not_depend_on_string_text() {
+        let python = |text: &str| format!("def f(a):\n    g({text}, {text}, {text}, {text})\n");
+        let jsx =
+            |text: &str| format!("function f() {{ return <a b=\"{text}\" c=\"{text}\" />; }}");
+        for (path, plain, escaped) in [
+            ("a.py", python("f'a'"), python("f'{{a}}\\n{{b}}'")),
+            ("a.jsx", jsx("a"), jsx("a&amp;b&amp;c&amp;d&amp;e")),
+            (
+                "a.jsx",
+                "function f() { g(''); }".into(),
+                r"function f() { g('\n\n\n\n\n\n\n\n\n\n\n\n'); }".into(),
+            ),
+        ] {
+            let hashes = |text: &str| {
+                let graph = extract::extract_targets(vec![source(path, text)], &BTreeSet::new());
+                graph.unwrap().features.code_structure_hashes
+            };
+            assert_eq!(hashes(&plain), hashes(&escaped), "{escaped}");
+        }
+    }
+
+    #[test]
+    fn kiss_metrics_follow_the_control_flow_of_each_language() {
+        let chain = "if (a) {} else if (b) {} else if (c) {} else if (d) {} else if (e) {}";
+        let nested = "if (a) { if (b) { if (c) { if (d) { if (e) {} } } } }";
+        let loops =
+            "do { do { do { do { do {} while (a) } while (a) } while (a) } while (a) } while (a)";
+        let cases: String = (0..15)
+            .map(|n| format!("        case {n}: pass\n"))
             .collect();
-        assert_eq!(yagni.len(), 1);
-        assert_eq!(result.sites[&yagni[0].sites[0]].name, "unused_private");
+        for (path, text, branches, nesting) in [
+            ("a.rs", format!("pub fn f() {{ {chain} }}"), 5, 1),
+            ("a.rs", format!("pub fn f() {{ {nested} }}"), 5, 5),
+            (
+                "a.rs",
+                "pub fn f() { if a {} else { if b {} } }".into(),
+                2,
+                2,
+            ),
+            ("a.js", format!("function f() {{ {chain} }}"), 5, 1),
+            ("a.js", format!("function f() {{ {nested} }}"), 5, 5),
+            ("a.js", format!("function f() {{ {loops} }}"), 5, 5),
+            ("a.py", format!("def f(a):\n    match a:\n{cases}"), 15, 1),
+        ] {
+            let graph = extract::extract_targets(vec![source(path, &text)], &BTreeSet::new());
+            let metrics = graph.unwrap().features.function_metrics[&0];
+            assert_eq!(
+                (metrics.cyclomatic, metrics.max_nesting),
+                (1 + branches, nesting),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unconditional_default_adds_no_complexity() {
+        let arms = |arm: &dyn Fn(usize) -> String| (0..9).map(arm).collect::<String>();
+        let rust = |default: &str| {
+            let arms = arms(&|n| format!("{n} => {{}} "));
+            format!("pub fn f(a: u8) {{ match a {{ {arms} {default} => {{}} }} }}")
+        };
+        let python = |default: &str| {
+            let arms = arms(&|n| format!("        case {n}: pass\n"));
+            format!("def f(a):\n    match a:\n{arms}        case {default}: pass\n")
+        };
+        let js = |default: &str| {
+            let arms = arms(&|n| format!("case {n}: break; "));
+            format!("export function f(a) {{ switch (a) {{ {arms} {default}: }} }}")
+        };
+        for (path, text, expected) in [
+            ("a.rs", rust("_"), 10),
+            ("a.rs", rust("_ if g()"), 11),
+            ("a.py", python("_"), 10),
+            ("a.py", python("_ if g()"), 11),
+            ("a.js", js("default"), 10),
+            ("a.js", js("case 9"), 11),
+        ] {
+            let result = scan_targets(&[(path, &text)]);
+            let flagged = !flagged(&result, "kiss_complexity").is_empty();
+            assert_eq!(flagged, expected > 10, "{text}");
+            let graph = extract::extract_targets(vec![source(path, &text)], &BTreeSet::new());
+            let metrics = graph.unwrap().features.function_metrics[&0];
+            assert_eq!(metrics.cyclomatic, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn receivers_and_separators_are_not_parameters() {
+        for (path, text, expected) in [
+            ("a.py", "def m(self: Self, a, b, c, d, e): pass\n", 5),
+            ("a.py", "def m(cls, a, /, b, *, c=1): pass\n", 3),
+            ("a.py", "def m(a, self): pass\n", 2),
+            ("a.py", "def m(  # noqa\n    self, a, b): pass\n", 2),
+            ("a.py", "def m(\n    # why\n    self: S, a): pass\n", 1),
+            ("a.ts", "function m(this: T, a: A, b?: B) {}", 2),
+            ("a.js", "function m(self, a) {}", 2),
+            ("a.rs", "fn m(&mut self, a: A) {}", 1),
+            ("a.rs", "fn m(self: Box<Self>, #[cfg(x)] a: A) {}", 1),
+            ("a.rs", "fn m(this: A) {}", 1),
+        ] {
+            let graph = extract::extract_targets(vec![source(path, text)], &BTreeSet::new());
+            let metrics = graph.unwrap().features.function_metrics[&0];
+            assert_eq!(metrics.params, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_code_uses_only_in_tests_is_not_scattered() {
+        let doc = "#### PR-A-01 期限\n期限は 30 日。\n";
+        let other = "#### PR-B-01 期限\n期限は 30 日。\n";
+        let code = "export function f() { return 30; }\n";
+        for (path, expected) in [("a.test.ts", false), ("a.ts", true)] {
+            let result = scan_targets(&[("a.md", doc), ("b.md", other), (path, code)]);
+            let found = !flagged(&result, "ssot_scattered_value").is_empty();
+            assert_eq!(found, expected, "{path}");
+        }
     }
 }

@@ -2,11 +2,13 @@
 
 use crate::{
     extract::code::{
-        CodeExtractor, FileContext, Function, Syntax, default_layer, node_text, parse_tree,
+        CodeExtractor, FileContext, Function, Syntax, default_layer, is_comment, node_text,
+        parse_tree,
     },
     ir::{GraphIr, ImportCandidate, Layer, Source},
     path,
 };
+use std::collections::BTreeSet;
 use tree_sitter::{Language, Node as TsNode};
 
 pub struct JavaScriptExtractor;
@@ -45,17 +47,123 @@ const SYNTAX: Syntax = Syntax {
     },
     callee,
     is_public: is_js_ts_public,
+    truncating_division: false,
+    is_receiver: |parameter, _| {
+        parameter
+            .child_by_field_name("pattern")
+            .is_some_and(|pattern| pattern.kind() == "this")
+    },
+    names_in_string: |_, _| Vec::new(),
 };
 
-fn is_js_ts_public(node: TsNode<'_>, _src: &str) -> bool {
-    let mut cur = Some(node);
-    while let Some(n) = cur {
-        if n.kind() == "export_statement" {
-            return true;
-        }
-        cur = n.parent();
+/// Whether a definition is written in an export, or is a method that is called without its name
+/// appearing: a constructor, or a method that leaves with the object literal holding it.
+fn is_js_ts_public(node: TsNode<'_>, src: &str) -> bool {
+    if node.kind() == "method_definition"
+        && (node.parent().is_some_and(|p| p.kind() == "object")
+            || node
+                .child_by_field_name("name")
+                .is_some_and(|name| node_text(name, src) == "constructor"))
+    {
+        return true;
     }
-    false
+    std::iter::successors(Some(node), TsNode::parent)
+        .any(|n| n.kind() == "export_statement" || commonjs_exported(n, src).is_some())
+}
+
+/// Value that an assignment to `module.exports` / `exports` (or a member of them) exports.
+fn commonjs_exported<'t>(node: TsNode<'t>, src: &str) -> Option<TsNode<'t>> {
+    let is_export = node.kind() == "assignment_expression"
+        && is_commonjs_exports(node_text(node.child_by_field_name("left")?, src));
+    is_export
+        .then(|| node.child_by_field_name("right"))
+        .flatten()
+}
+
+/// Names of module-level definitions that are exported apart from the definition itself: by
+/// another statement, or as part of an exported value.
+fn exported_names(program: TsNode<'_>, src: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut variables = Vec::new();
+    let mut cursor = program.walk();
+    for statement in program.named_children(&mut cursor) {
+        match statement.kind() {
+            // `export { a } from` exports a name of the other file.
+            "export_statement" if statement.child_by_field_name("source").is_none() => {
+                collect_exported(statement, src, &mut names);
+            }
+            "expression_statement" => {
+                let assignments = std::iter::successors(statement.named_child(0), |assignment| {
+                    assignment.child_by_field_name("right")
+                });
+                for value in assignments.filter_map(|n| commonjs_exported(n, src)) {
+                    collect_exported(value, src, &mut names);
+                }
+            }
+            "lexical_declaration" | "variable_declaration" => {
+                let mut cursor = statement.walk();
+                variables.extend(statement.named_children(&mut cursor));
+            }
+            _ => {}
+        }
+    }
+    // An exported variable exports what it holds, which may be another variable.
+    loop {
+        let known = names.len();
+        for variable in &variables {
+            let name = variable.child_by_field_name("name");
+            if name.is_some_and(|name| names.contains(node_text(name, src))) {
+                collect_exported(*variable, src, &mut names);
+            }
+        }
+        if names.len() == known {
+            return names;
+        }
+    }
+}
+
+fn is_commonjs_exports(target: &str) -> bool {
+    ["module.exports", "exports"].iter().any(|exports| {
+        target
+            .strip_prefix(exports)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+    })
+}
+
+/// Names that something exported refers to: itself, the members of an object literal, or the
+/// class of an instance.
+fn collect_exported(node: TsNode<'_>, src: &str, names: &mut BTreeSet<String>) {
+    let part = match node.kind() {
+        "identifier" | "shorthand_property_identifier" => {
+            names.insert(node_text(node, src).to_owned());
+            None
+        }
+        "export_specifier" => node.child_by_field_name("name"),
+        "pair" | "variable_declarator" => node.child_by_field_name("value"),
+        "new_expression" => node.child_by_field_name("constructor"),
+        "parenthesized_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "non_null_expression" => {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor).find(|n| !is_comment(*n))
+        }
+        "export_statement"
+        | "export_clause"
+        | "lexical_declaration"
+        | "variable_declaration"
+        | "object" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                collect_exported(child, src, names);
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(part) = part {
+        collect_exported(part, src, names);
+    }
 }
 
 impl CodeExtractor for JavaScriptExtractor {
@@ -109,6 +217,7 @@ fn extract_js_ts(
         file,
         src: &source.text,
         syntax: &SYNTAX,
+        exported: exported_names(tree.root_node(), &source.text),
     };
     walk_js_ts(
         tree.root_node(),
@@ -117,6 +226,7 @@ fn extract_js_ts(
         default_layer(&source.path),
         ir,
     );
+    context.record_name_uses(ir, tree.root_node());
     Ok(())
 }
 

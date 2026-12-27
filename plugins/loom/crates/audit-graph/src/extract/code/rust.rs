@@ -8,6 +8,7 @@ use crate::{
     ir::{GraphIr, ImportCandidate, Layer, NodeKind, Source},
     path,
 };
+use std::collections::BTreeSet;
 use tree_sitter::Node as TsNode;
 
 pub struct RustExtractor;
@@ -34,7 +35,49 @@ const SYNTAX: Syntax = Syntax {
     },
     callee,
     is_public: is_rust_public,
+    truncating_division: true,
+    is_receiver: |parameter, _| {
+        parameter.kind() == "self_parameter"
+            || parameter
+                .child_by_field_name("pattern")
+                .is_some_and(|pattern| pattern.kind() == "self")
+    },
+    names_in_string,
 };
+
+/// Names in a string passed to a macro or an attribute: captured by a format string (`"{LIMIT:WIDTH$}"`),
+/// or given as a path (`#[serde(default = "limit")]`).
+fn names_in_string<'s>(node: TsNode<'_>, src: &'s str) -> Vec<&'s str> {
+    if node.kind() != "string_content" {
+        return Vec::new();
+    }
+    let in_macro = std::iter::successors(node.parent(), TsNode::parent)
+        .nth(1)
+        .is_some_and(|n| n.kind() == "token_tree");
+    if !in_macro {
+        return Vec::new();
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let text = node_text(node, src);
+    if text.chars().all(|c| is_word(c) || c == ':') {
+        return text.rsplit(':').take(1).collect();
+    }
+    text.split('{')
+        .skip(1)
+        .flat_map(|rest| {
+            let field = rest.split('}').next().unwrap_or_default();
+            let (name, spec) = field.split_once(':').unwrap_or((field, ""));
+            // In the format spec, a name followed by `$` gives the width or the precision, which
+            // may follow the flag `0`.
+            let counts = spec.rsplit('$').skip(1).map(move |before| {
+                let count = before.rsplit(|c| !is_word(c)).next().unwrap_or_default();
+                count.trim_start_matches(|c: char| c.is_ascii_digit())
+            });
+            counts.chain([name])
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
 
 fn is_rust_public(node: TsNode<'_>, _src: &str) -> bool {
     let mut cursor = node.walk();
@@ -69,6 +112,7 @@ impl CodeExtractor for RustExtractor {
             file,
             src: &source.text,
             syntax: &SYNTAX,
+            exported: BTreeSet::new(),
         };
         let importer = path::normalize(&source.path);
         let (krate, module) = Crate::locate(&importer);
@@ -96,6 +140,7 @@ impl CodeExtractor for RustExtractor {
                 context.define_type(ir, node, name, layer);
             }
         }
+        context.record_name_uses(ir, tree.root_node());
         Ok(())
     }
 }

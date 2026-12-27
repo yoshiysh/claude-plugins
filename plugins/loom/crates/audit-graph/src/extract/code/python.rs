@@ -2,11 +2,13 @@
 
 use crate::{
     extract::code::{
-        CodeExtractor, FileContext, Function, Syntax, default_layer, node_text, parse_tree,
+        CodeExtractor, FileContext, Function, Syntax, default_layer, is_comment, node_text,
+        parse_tree,
     },
     ir::{GraphIr, ImportCandidate, Layer, Source},
     path,
 };
+use std::collections::BTreeSet;
 use tree_sitter::Node as TsNode;
 
 pub struct PythonExtractor;
@@ -21,10 +23,27 @@ const SYNTAX: Syntax = Syntax {
     is_definition: |node, _| matches!(node.kind(), "function_definition" | "class_definition"),
     callee,
     is_public: is_python_public,
+    truncating_division: false,
+    is_receiver: is_python_receiver,
+    names_in_string: |_, _| Vec::new(),
 };
 
+/// Whether `parameter` is the leading `self` / `cls`, annotated or not.
+fn is_python_receiver(parameter: TsNode<'_>, src: &str) -> bool {
+    let name = match parameter.kind() {
+        "typed_parameter" => parameter.named_child(0),
+        _ => Some(parameter),
+    };
+    std::iter::successors(parameter.prev_named_sibling(), TsNode::prev_named_sibling)
+        .all(is_comment)
+        && name.is_some_and(|name| matches!(node_text(name, src), "self" | "cls"))
+}
+
 fn is_python_public(node: TsNode<'_>, src: &str) -> bool {
-    let Some(name_node) = node.child_by_field_name("name") else {
+    let name = node
+        .child_by_field_name("name")
+        .or_else(|| node.child_by_field_name("left"));
+    let Some(name_node) = name else {
         return false;
     };
     let name = node_text(name_node, src);
@@ -43,6 +62,7 @@ impl CodeExtractor for PythonExtractor {
             file,
             src: &source.text,
             syntax: &SYNTAX,
+            exported: BTreeSet::new(),
         };
         let importer = path::normalize(&source.path);
         walk_python(
@@ -52,6 +72,7 @@ impl CodeExtractor for PythonExtractor {
             default_layer(&source.path),
             ir,
         );
+        context.record_name_uses(ir, tree.root_node());
         Ok(())
     }
 }

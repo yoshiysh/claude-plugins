@@ -14,7 +14,10 @@ use crate::{
         PendingDocRef, PendingImport, Source,
     },
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
 /// Trait implemented by each language-specific code extractor.
@@ -62,6 +65,12 @@ pub struct Syntax {
     callee: fn(TsNode<'_>, &str) -> Option<String>,
     /// Whether a top-level or member definition is publicly exported/visible.
     is_public: fn(TsNode<'_>, &str) -> bool,
+    /// Whether `/` on integers drops the remainder.
+    truncating_division: bool,
+    /// Whether a parameter is the receiver (`self`), which callers do not pass as an argument.
+    is_receiver: fn(TsNode<'_>, &str) -> bool,
+    /// Definitions that the text of a string literal names, as in Rust's `"{LIMIT}"`.
+    names_in_string: for<'s> fn(TsNode<'_>, &'s str) -> Vec<&'s str>,
 }
 
 /// One file being extracted.
@@ -69,6 +78,8 @@ struct FileContext<'a> {
     file: usize,
     src: &'a str,
     syntax: &'static Syntax,
+    /// Module-level names exported by a statement other than their definition.
+    exported: BTreeSet<String>,
 }
 
 /// How the body of a function-like node is registered.
@@ -106,9 +117,21 @@ impl FileContext<'_> {
             kind,
             layer,
             occurrence,
-            is_public: (self.syntax.is_public)(node, self.src),
+            is_public: (self.syntax.is_public)(node, self.src) || self.is_exported(node),
             body: Some(self.text(node).to_owned()),
         }
+    }
+
+    /// Whether `node` is, or is inside, a module-level definition of an exported name.
+    fn is_exported(&self, node: TsNode<'_>) -> bool {
+        !self.exported.is_empty()
+            && std::iter::successors(Some(node), TsNode::parent).any(|n| {
+                n.child_by_field_name("name")
+                    .is_some_and(|name| self.exported.contains(self.text(name)))
+                    && std::iter::successors(n.parent(), TsNode::parent)
+                        .find(|p| !self.syntax.wrappers.contains(&p.kind()))
+                        .is_some_and(|scope| scope.parent().is_none())
+            })
     }
 
     /// Record item IDs referenced in the definition itself or in the comments above it.
@@ -146,22 +169,14 @@ impl FileContext<'_> {
     ) {
         let symbol = self.node(ir, node, name, NodeKind::ConstDef, layer);
         let index = ir.push_node(symbol);
+        ir.name_uses.spans.insert(index, node.byte_range());
         self.record_doc_refs(ir, index, node);
         let mut collected = BodyFeatures::default();
         if let Some(value) = value {
-            self.collect_body(value, Function::Named, 0, &mut collected);
+            self.collect_body(value, Function::Named, 0, false, &mut collected);
         }
         record_calls(ir, index, collected.calls);
-        for number in collected.magic_numbers {
-            ir.features
-                .code_magic_integers
-                .entry(number.to_string())
-                .or_default()
-                .push(index);
-        }
-        for s in collected.strings {
-            ir.features.code_strings.entry(s).or_default().push(index);
-        }
+        record_literals(ir, index, collected.magic_numbers, collected.strings);
     }
 
     /// Index a function-like definition with literals, calls, structure hash, and KISS metrics.
@@ -176,15 +191,19 @@ impl FileContext<'_> {
     ) {
         let symbol = self.node(ir, node, name, NodeKind::Symbol, layer);
         let lines = symbol.end.saturating_sub(symbol.start) + 1;
-        let params = count_parameters(node, self.src);
+        let params = count_parameters(node, self.src, self.syntax);
         let index = match function {
-            Function::Named => ir.push_node(symbol),
+            Function::Named => {
+                let index = ir.push_node(symbol);
+                ir.name_uses.spans.insert(index, node.byte_range());
+                index
+            }
             Function::Titled => ir.push_uncallable_node(symbol),
         };
         self.record_doc_refs(ir, index, node);
 
         let mut collected = BodyFeatures::default();
-        self.collect_body(body, function, 0, &mut collected);
+        self.collect_body(body, function, 0, false, &mut collected);
         for number in collected.numbers {
             ir.features
                 .code_integers
@@ -192,16 +211,7 @@ impl FileContext<'_> {
                 .or_default()
                 .push(index);
         }
-        for number in collected.magic_numbers {
-            ir.features
-                .code_magic_integers
-                .entry(number.to_string())
-                .or_default()
-                .push(index);
-        }
-        for s in collected.strings {
-            ir.features.code_strings.entry(s).or_default().push(index);
-        }
+        record_literals(ir, index, collected.magic_numbers, collected.strings);
         if collected.ast_nodes >= 20 {
             ir.features
                 .code_structure_hashes
@@ -221,37 +231,31 @@ impl FileContext<'_> {
         record_calls(ir, index, collected.calls);
     }
 
+    /// Collect the features of `node`, nested `depth` levels deep. `folded` tells that it is part
+    /// of a constant expression whose value is already recorded.
     fn collect_body(
         &self,
         node: TsNode<'_>,
         function: Function,
         depth: usize,
+        mut folded: bool,
         out: &mut BodyFeatures,
     ) {
-        if function == Function::Named && (self.syntax.is_definition)(node, self.src) {
+        if is_comment(node) || (function == Function::Named && self.is_definition(node)) {
             return;
         }
         let kind = node.kind();
-        if !is_comment(node) {
+        if !is_string_part(kind) {
             out.ast_nodes += 1;
             out.mix_hash(normalized_token_kind(kind));
         }
-        if let Some(n) = self.integer(node) {
-            out.numbers.insert(n);
+        out.numbers
+            .extend(self.integer(node).or_else(|| self.sum_or_difference(node)));
+        if !folded && let Some(n) = self.constant_integer(node) {
+            folded = true;
             if !is_trivial_integer(n) {
                 out.magic_numbers.insert(n);
             }
-        }
-        if let Some(n) = self.sum_or_difference(node) {
-            out.numbers.insert(n);
-            if !is_trivial_integer(n) {
-                out.magic_numbers.insert(n);
-            }
-        }
-        if let Some(n) = self.product_or_quotient(node)
-            && !is_trivial_integer(n)
-        {
-            out.magic_numbers.insert(n);
         }
         if let Some(s) = self.string_literal(node) {
             out.strings.insert(s);
@@ -261,19 +265,117 @@ impl FileContext<'_> {
         if is_branch_node(node, self.src) {
             out.branches += 1;
         }
-        let next_depth = if is_nesting_node(kind) {
-            let d = depth + 1;
-            if d > out.max_nesting {
-                out.max_nesting = d;
-            }
-            d
-        } else {
-            depth
-        };
+        // `else if` continues the chain of its `if` instead of nesting deeper.
+        let continues_chain = matches!(kind, "if_expression" | "if_statement")
+            && node.parent().is_some_and(|p| p.kind() == "else_clause");
+        let depth = depth + usize::from(is_nesting_node(kind) && !continues_chain);
+        out.max_nesting = out.max_nesting.max(depth);
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            self.collect_body(child, function, next_depth, out);
+            self.collect_body(child, function, depth, folded, out);
+        }
+    }
+
+    fn is_definition(&self, node: TsNode<'_>) -> bool {
+        (self.syntax.is_definition)(node, self.src)
+    }
+
+    /// Record which definitions of this file are used by name, once all of them are indexed.
+    /// Scopes are not resolved: a local variable of the same name counts as a use.
+    fn record_name_uses(&self, ir: &mut GraphIr, root: TsNode<'_>) {
+        let mut uses: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        self.collect_names(root, &mut uses, &mut ir.name_uses.qualified);
+        let own: Vec<(usize, &Range<usize>, &[usize])> = ir
+            .name_uses
+            .spans
+            .iter()
+            .filter(|(index, _)| ir.nodes[**index].file == self.file)
+            .filter_map(|(&index, span)| {
+                let uses = uses.get(ir.nodes[index].name.as_str())?;
+                Some((index, span, uses.as_slice()))
+            })
+            .collect();
+        // The first appearance of a definition's name inside it is where it is declared.
+        let declared: BTreeSet<usize> = own
+            .iter()
+            .filter_map(|(_, span, uses)| uses.iter().copied().find(|at| span.contains(at)))
+            .collect();
+        let used: Vec<usize> = own
+            .iter()
+            .filter(|(_, span, uses)| {
+                uses.iter()
+                    .any(|at| !span.contains(at) && !declared.contains(at))
+            })
+            .map(|&(index, ..)| index)
+            .collect();
+        ir.name_uses.used.extend(used);
+        for (name, uses) in uses {
+            if uses.iter().any(|at| !declared.contains(at)) {
+                let files = ir.name_uses.files.entry(name.to_owned()).or_default();
+                files.insert(self.file);
+            }
+        }
+    }
+
+    /// Collect the byte offsets where each name is used, and the names used through a path.
+    fn collect_names<'s>(
+        &'s self,
+        node: TsNode<'_>,
+        uses: &mut BTreeMap<&'s str, Vec<usize>>,
+        qualified: &mut BTreeMap<String, BTreeSet<usize>>,
+    ) {
+        let parent = node.parent().map_or("", |p| p.kind());
+        // Fields and keys declare names of their own unless they are read from a value.
+        let is_name = match node.kind() {
+            "property_identifier" | "private_property_identifier" => {
+                matches!(
+                    parent,
+                    "member_expression"
+                        | "method_definition"
+                        | "field_definition"
+                        | "public_field_definition"
+                )
+            }
+            "field_identifier" => parent == "field_expression",
+            kind => kind.ends_with("identifier") && node.child_count() == 0,
+        };
+        if is_name {
+            let name = self.text(node);
+            uses.entry(name).or_default().push(node.start_byte());
+            let ends_path = match parent {
+                "scoped_identifier" | "attribute" => node.next_named_sibling().is_none(),
+                // The arguments of a Rust macro are tokens without structure.
+                "token_tree" => {
+                    let is_separator = |n: Option<TsNode<'_>>| n.is_some_and(|n| n.kind() == "::");
+                    let next = node.next_sibling();
+                    let has_type_arguments = next
+                        .and_then(|separator| separator.next_sibling())
+                        .is_some_and(|n| n.kind() == "<");
+                    is_separator(node.prev_sibling()) && (!is_separator(next) || has_type_arguments)
+                }
+                _ => false,
+            };
+            if ends_path {
+                qualified
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(self.file);
+            }
+        }
+        for name in (self.syntax.names_in_string)(node, self.src) {
+            uses.entry(name).or_default().push(node.start_byte());
+            let path = self.text(node).strip_suffix(name);
+            if path.is_some_and(|path| path.ends_with("::")) {
+                qualified
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(self.file);
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            self.collect_names(child, uses, qualified);
         }
     }
 
@@ -283,28 +385,47 @@ impl FileContext<'_> {
             .flatten()
     }
 
-    fn sum_or_difference(&self, node: TsNode<'_>) -> Option<u128> {
+    /// Operands and operator of a binary expression.
+    fn binary_parts<'t>(&self, node: TsNode<'t>) -> Option<(TsNode<'t>, &str, TsNode<'t>)> {
         if node.kind() != self.syntax.binary {
             return None;
         }
-        let left = self.integer(node.child_by_field_name("left")?)?;
-        let right = self.integer(node.child_by_field_name("right")?)?;
-        match self.text(node.child_by_field_name("operator")?) {
+        Some((
+            node.child_by_field_name("left")?,
+            self.text(node.child_by_field_name("operator")?),
+            node.child_by_field_name("right")?,
+        ))
+    }
+
+    fn sum_or_difference(&self, node: TsNode<'_>) -> Option<u128> {
+        let (left, operator, right) = self.binary_parts(node)?;
+        let (left, right) = (self.integer(left)?, self.integer(right)?);
+        match operator {
             "+" => left.checked_add(right),
             "-" => left.checked_sub(right),
             _ => None,
         }
     }
 
-    fn product_or_quotient(&self, node: TsNode<'_>) -> Option<u128> {
-        if node.kind() != self.syntax.binary {
-            return None;
+    /// Value of an expression made only of integer literals, parentheses and `+` `-` `*` `/`.
+    fn constant_integer(&self, node: TsNode<'_>) -> Option<u128> {
+        if node.kind() == "parenthesized_expression" {
+            let mut cursor = node.walk();
+            let mut inner = node.named_children(&mut cursor).filter(|n| !is_comment(*n));
+            return self.constant_integer(inner.next()?);
         }
-        let left = self.integer(node.child_by_field_name("left")?)?;
-        let right = self.integer(node.child_by_field_name("right")?)?;
-        match self.text(node.child_by_field_name("operator")?) {
+        let Some((left, operator, right)) = self.binary_parts(node) else {
+            return self.integer(node);
+        };
+        let (left, right) = (self.constant_integer(left)?, self.constant_integer(right)?);
+        match operator {
+            "+" => left.checked_add(right),
+            "-" => left.checked_sub(right),
             "*" => left.checked_mul(right),
-            "/" | "//" if right != 0 => left.checked_div(right),
+            "//" => left.checked_div(right),
+            "/" if self.syntax.truncating_division || left.checked_rem(right) == Some(0) => {
+                left.checked_div(right)
+            }
             _ => None,
         }
     }
@@ -420,6 +541,28 @@ fn record_calls(ir: &mut GraphIr, caller_node: usize, calls: BTreeSet<String>) {
     }
 }
 
+fn record_literals(
+    ir: &mut GraphIr,
+    index: usize,
+    integers: BTreeSet<u128>,
+    strings: BTreeSet<String>,
+) {
+    for integer in integers {
+        ir.features
+            .code_magic_integers
+            .entry(integer.to_string())
+            .or_default()
+            .push(index);
+    }
+    for string in strings {
+        ir.features
+            .code_strings
+            .entry(string)
+            .or_default()
+            .push(index);
+    }
+}
+
 fn default_layer(path: &str) -> Layer {
     if is_test_path(path) {
         Layer::Test
@@ -523,15 +666,30 @@ fn normalized_token_kind(kind: &str) -> &str {
     }
 }
 
+/// Parts of a string literal, which depend on its text and quotes and not on its structure.
+fn is_string_part(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string_start"
+            | "string_content"
+            | "string_fragment"
+            | "string_end"
+            | "escape_sequence"
+            | "escape_interpolation"
+            | "html_character_reference"
+            | "\""
+            | "'"
+            | "`"
+    )
+}
+
 fn strip_string_delimiters(raw: &str) -> &str {
-    // Handle Rust raw strings (`r#"..."#`) and Python triple-quoted strings (`"""..."""`).
-    if let Some(rest) = raw.strip_prefix("r#")
-        && let Some(inner) = rest.strip_suffix('#')
-    {
-        return strip_string_delimiters(inner.trim_matches('#'));
-    }
+    // Literal prefixes (Rust `r` / `b`, Python `f` / `rb`) and the hashes of raw strings.
+    let quoted = raw
+        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+        .trim_matches('#');
     for delim in ["\"\"\"", "'''", "\"", "'", "`"] {
-        if let Some(rest) = raw.strip_prefix(delim)
+        if let Some(rest) = quoted.strip_prefix(delim)
             && let Some(inner) = rest.strip_suffix(delim)
         {
             return inner;
@@ -540,23 +698,35 @@ fn strip_string_delimiters(raw: &str) -> &str {
     raw
 }
 
+/// Whether an arm is an unconditional `_`, which like `else` and `default` adds no decision.
+fn is_default_arm(arm: TsNode<'_>, src: &str) -> bool {
+    let mut cursor = arm.walk();
+    // Rust keeps the guard inside the pattern, Python next to it.
+    arm.child_by_field_name("guard").is_none()
+        && arm
+            .named_children(&mut cursor)
+            .find(|n| matches!(n.kind(), "match_pattern" | "case_pattern"))
+            .is_some_and(|pattern| node_text(pattern, src) == "_")
+}
+
 fn is_branch_node(node: TsNode<'_>, src: &str) -> bool {
     match node.kind() {
         "if_expression"
         | "if_statement"
         | "elif_clause"
-        | "match_arm"
         | "switch_case"
         | "for_expression"
         | "for_statement"
         | "for_in_statement"
         | "while_expression"
         | "while_statement"
+        | "do_statement"
         | "loop_expression"
         | "conditional_expression"
         | "ternary_expression"
         | "catch_clause"
         | "except_clause" => true,
+        "match_arm" | "case_clause" => !is_default_arm(node, src),
         "binary_expression" | "boolean_operator" => node
             .child_by_field_name("operator")
             .is_some_and(|op| matches!(node_text(op, src), "&&" | "||" | "and" | "or")),
@@ -570,18 +740,20 @@ fn is_nesting_node(kind: &str) -> bool {
         "if_expression"
             | "if_statement"
             | "match_expression"
+            | "match_statement"
             | "switch_statement"
             | "for_expression"
             | "for_statement"
             | "for_in_statement"
             | "while_expression"
             | "while_statement"
+            | "do_statement"
             | "loop_expression"
             | "try_statement"
     )
 }
 
-fn count_parameters(node: TsNode<'_>, src: &str) -> usize {
+fn count_parameters(node: TsNode<'_>, src: &str, syntax: &Syntax) -> usize {
     let params_node = node.child_by_field_name("parameters").or_else(|| {
         node.child_by_field_name("value")
             .and_then(|v| v.child_by_field_name("parameters"))
@@ -589,21 +761,15 @@ fn count_parameters(node: TsNode<'_>, src: &str) -> usize {
     let Some(list) = params_node else {
         return 0;
     };
-    let mut count = 0;
     let mut cursor = list.walk();
-    for child in list.named_children(&mut cursor) {
-        if is_comment(child) {
-            continue;
-        }
-        let kind = child.kind();
-        if kind == "self_parameter" {
-            continue;
-        }
-        let text = node_text(child, src).trim();
-        if matches!(text, "self" | "cls" | "&self" | "&mut self" | "mut self") {
-            continue;
-        }
-        count += 1;
-    }
-    count
+    list.named_children(&mut cursor)
+        .filter(|n| {
+            !is_comment(*n)
+                && !matches!(
+                    n.kind(),
+                    "attribute_item" | "positional_separator" | "keyword_separator"
+                )
+                && !(syntax.is_receiver)(*n, src)
+        })
+        .count()
 }

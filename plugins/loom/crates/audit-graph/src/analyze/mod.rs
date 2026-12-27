@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 const MAX_COMPARISONS: usize = 1_000_000;
 const MAX_CANDIDATES: usize = 10_000;
+/// Occurrences that never make a feature too common, however few the compared nodes are.
+const RARE_FEATURE: usize = 4;
 
 /// Public location record in `candidates_only` output.
 #[derive(Debug, Serialize)]
@@ -111,8 +113,8 @@ fn check_candidates(count: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn too_common(shared: usize, total: usize) -> bool {
-    shared > (total / 2).clamp(4, 32)
+fn too_common(shared: usize, total: usize, floor: usize) -> bool {
+    shared > (total / 2).clamp(floor, 32)
 }
 
 fn resolve_file_index(files: &[String], from_file: usize, file_part: &str) -> Option<usize> {
@@ -410,9 +412,19 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 2. Imports (`imported definition or file entry -> importing definition`).
     let imports = Imports::new(ir, files);
     let mut import_edges = Vec::new();
+    let mut used = BTreeSet::new();
+    let mut importing_files: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for import in &ir.pending_imports {
         let importers = imports.importers(import);
         let imported = imports.imported(import);
+        used.extend(&imported.definitions);
+        let defining = imported.definitions.iter().map(|&n| ir.nodes[n].file);
+        for file in defining.chain(imported.files.iter().copied()) {
+            importing_files
+                .entry(file)
+                .or_default()
+                .insert(import.importer_file);
+        }
         let mut sources = imported.definitions;
         for file in imported.files {
             let scope = ir.file_scope(file);
@@ -429,6 +441,17 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     }
     let files = imports.files;
     ir.edges.extend(import_edges);
+    // An import of a whole file (`use m::*`, `import * as m`) does not tell what it is for, so
+    // the names used by the importing file do.
+    for (index, node) in ir.nodes.iter().enumerate() {
+        if let Some(importers) = importing_files.get(&node.file)
+            && let Some(users) = ir.name_uses.files.get(&node.name)
+            && !importers.is_disjoint(users)
+        {
+            used.insert(index);
+        }
+    }
+    ir.name_uses.used.extend(used);
     ir.pending_imports.clear();
 
     // 3. Cross-layer bridges from code comments referencing doc IDs (`doc_node -> code_node`).
@@ -634,7 +657,7 @@ fn share<'a>(
 ) -> Result<usize, String> {
     let mut ignored = 0;
     for group in groups {
-        if too_common(group.len(), total) {
+        if too_common(group.len(), total, RARE_FEATURE) {
             ignored += 1;
             continue;
         }
@@ -736,7 +759,7 @@ pub fn candidates(
         .count();
     let mut ignored_common_grams = 0;
     for group in current.features.doc_grams.values() {
-        if too_common(group.len(), requirements) {
+        if too_common(group.len(), requirements, RARE_FEATURE) {
             ignored_common_grams += 1;
             continue;
         }
@@ -756,7 +779,7 @@ pub fn candidates(
         .count();
     let mut ignored_common_integers = 0;
     for group in current.features.code_integers.values() {
-        if too_common(group.len(), functions) {
+        if too_common(group.len(), functions, RARE_FEATURE) {
             ignored_common_integers += 1;
             continue;
         }
