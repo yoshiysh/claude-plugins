@@ -427,3 +427,57 @@ test('未確認の前提 6: 問いを書いたスキル自身の stateDir（<sta
   assert.equal(ans.judgments.length, 1)
   assert.equal(ans.undecided.length, 0)
 })
+
+test('判定・確認のページを単件に戻すと根拠・手引き・範囲が全て元の順で一致する', async (t) => {
+  const s = setup(t, {
+    standalone: true,
+    query: (doc) => {
+      const q = seededQuery(doc, { group: noGroup })
+      const base = q.intents[0]
+      q.intents = Array.from({ length: 6 }, (_, i) => ({
+        ...base, id: `I${i}`, key: `k${i}`,
+        guide: i === 2 ? '別の手引き' : base.guide,
+        verify: { ...base.verify, confirm_guide: i === 2 ? '別の確認' : '確認' },
+        readable_files: i % 2 ? [] : base.readable_files,
+        related: i === 4 ? ['F1'] : [],
+        omitted_ids: i === 3 ? ['あ'.repeat(5000)] : [],
+      }))
+      return q
+    },
+  })
+  const n = cli('next', '--state', s.state)
+  const query = (...args) => cli('query', '--state', s.state, '--call', n.call_id, '--worker', n.args.wave.rows[0].id, ...args)
+  assert.equal(query('--from', '1').code, 2) // claim 前
+  const seen = new Set()
+  const check = ({ task, claim }) => {
+    if (!seen.has(task.kind)) {
+      seen.add(task.kind)
+      assert.equal(query('--from', '1', '--task', task.id).code, 2)
+      for (const bad of ['0', '-1', 'x', '7']) assert.equal(query('--from', bad).code, 2)
+      const expanded = []
+      let next = 1
+      while (next !== null) {
+        const page = query('--from', String(next))
+        assert.equal(page.code, 0, page.error)
+        assert.ok(page.items.length > 0)
+        if (next === 1) assert.equal(page.next, 3) // 手引きの境界
+        if (next === 4 && task.kind === 'exam') assert.equal(page.next, 5) // 1 件だけで目安を超える
+        for (const item of page.items) {
+          if (task.kind === 'exam') {
+            item.intent.guide = page.guide
+            item.units = page.units
+          } else item.confirm_guide = page.guide
+          expanded.push(item)
+        }
+        next = page.next
+        assert.ok(next === null || next === expanded.length + 1)
+      }
+      assert.deepEqual(expanded, claim.tasks.map(({ id }) => query('--task', id).inputs))
+    }
+    const quote = s.query.facts[0].quote
+    return task.kind === 'exam' ? { verdict: 'keep', summary: '確認', quote, support: ['F1'], added_findings: [] } : { verdict: 'agree', quote, reason: '一致' }
+  }
+  const r = await s.drive({ exam: check, confirm: check })
+  assert.equal(r.stop.stop, 'complete')
+  assert.deepEqual([...seen], ['exam', 'confirm'])
+})

@@ -19,7 +19,7 @@ const FLAGS = {
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
-  query: ['state', 'call', 'worker', 'task'],
+  query: ['state', 'call', 'worker', 'task', 'from'],
   submit: ['state', 'call', 'worker', 'task'],
   config: ['state', 'max-agents-total'],
   hint: ['state', 'text'],
@@ -363,59 +363,93 @@ function cmdClaim(o) {
 }
 
 // ---------------- query ----------------
+// 単件とページで根拠・読める範囲を同じ経路から作る。
+function taskQuery(L, P, factMap, taskId) {
+  if (P.step === 'plan') {
+    return { ok: true, inputs: { plan_guide: L.plan_guide || '', facts: L.facts, units: L.units, prior_intents: L.intents.map((i) => ({ id: i.id, basis: i.basis, state: i.state })) } }
+  }
+  if (P.step === 'exam') {
+    const it = L.intents.find((x) => x.id === taskId)
+    if (!it) throw fail(`存在しない意図の task: ${taskId}`)
+    return {
+      ok: true,
+      inputs: {
+        intent: { id: it.id, kind: it.kind, guide: it.guide, verdicts: it.verdicts, obligation: it.obligation },
+        basis: it.basis.map((id) => factMap.get(id)).filter(Boolean),
+        related: (it.related || []).map((id) => factMap.get(id)).filter(Boolean),
+        omitted: it.omitted,
+        omitted_ids: it.omitted_ids,
+        same_location: it.same_location,
+        readable_files: it.readable_files,
+        units: L.units,
+      },
+    }
+  }
+  if (P.step === 'judge') {
+    if (taskId === 'group') {
+      const keys = groupTargetKeys(L)
+      return {
+        ok: true,
+        inputs: {
+          guide: L.group_cfg.guide,
+          keys,
+          facts: keys.map((id) => factMap.get(id)).filter(Boolean),
+        },
+      }
+    }
+    const it = L.intents.find((x) => x.id === taskId)
+    if (!it) throw fail(`存在しない意図の task: ${taskId}`)
+    return {
+      ok: true,
+      inputs: {
+        confirm_guide: it.verify.confirm_guide || '',
+        intent: { id: it.id, kind: it.kind, obligation: it.obligation },
+        exam: it.exam,
+        basis: it.basis.map((id) => factMap.get(id)).filter(Boolean),
+        readable_files: it.readable_files,
+      },
+    }
+  }
+  throw fail(`query に対応していない段: ${P.step}`)
+}
+
+// 同じ手引きが続く間だけ、単位一覧と手引きを一度にまとめる。
+// 1 件だけで目安を超える場合も切り捨てない。
+const PAGE_BYTES = 12 * 1024
+function queryPage(ids, from, get) {
+  const start = posInt(from, '--from') - 1
+  if (start >= ids.length) throw fail(`claim の担当数を超える --from: ${from}`)
+  const page = { ok: true, items: [], next: null }
+  for (let i = start; i < ids.length; i++) {
+    const { units, ...item } = get(ids[i]).inputs
+    if (!item.intent) throw fail('--from は exam と confirm の担当に使う')
+    const guide = units ? item.intent.guide : item.confirm_guide
+    if (i === start) {
+      page.guide = guide
+      if (units) page.units = units
+    } else if (page.guide !== guide) break
+    delete item.intent.guide
+    delete item.confirm_guide
+    page.items.push(item)
+    page.next = i + 1 < ids.length ? i + 2 : null
+    if (i > start && Buffer.byteLength(JSON.stringify(page)) > PAGE_BYTES) {
+      page.items.pop()
+      page.next = i + 1
+      break
+    }
+  }
+  return page
+}
+
 function cmdQuery(o) {
   const H = ledgerOf(o)
-  const taskId = need(o, 'task')
+  if (o.from !== undefined && o.task !== undefined) throw fail('--task と --from はどちらか 1 つだけ指定する')
   return H.query(o, {
     validate,
-    inputs: (L, P) => {
+    inputs: (L, P, w) => {
       const factMap = new Map(L.facts.map((f) => [f.id, f]))
-      if (P.step === 'plan') {
-        return { ok: true, inputs: { plan_guide: L.plan_guide || '', facts: L.facts, units: L.units, prior_intents: L.intents.map((i) => ({ id: i.id, basis: i.basis, state: i.state })) } }
-      }
-      if (P.step === 'exam') {
-        const it = L.intents.find((x) => x.id === taskId)
-        if (!it) throw fail(`存在しない意図の task: ${taskId}`)
-        return {
-          ok: true,
-          inputs: {
-            intent: { id: it.id, kind: it.kind, guide: it.guide, verdicts: it.verdicts, obligation: it.obligation },
-            basis: it.basis.map((id) => factMap.get(id)).filter(Boolean),
-            related: (it.related || []).map((id) => factMap.get(id)).filter(Boolean),
-            omitted: it.omitted,
-            omitted_ids: it.omitted_ids,
-            same_location: it.same_location,
-            readable_files: it.readable_files,
-            units: L.units,
-          },
-        }
-      }
-      if (P.step === 'judge') {
-        if (taskId === 'group') {
-          const keys = groupTargetKeys(L)
-          return {
-            ok: true,
-            inputs: {
-              guide: L.group_cfg.guide,
-              keys,
-              facts: keys.map((id) => factMap.get(id)).filter(Boolean),
-            },
-          }
-        }
-        const it = L.intents.find((x) => x.id === taskId)
-        if (!it) throw fail(`存在しない意図の task: ${taskId}`)
-        return {
-          ok: true,
-          inputs: {
-            confirm_guide: it.verify.confirm_guide || '',
-            intent: { id: it.id, kind: it.kind, obligation: it.obligation },
-            exam: it.exam,
-            basis: it.basis.map((id) => factMap.get(id)).filter(Boolean),
-            readable_files: it.readable_files,
-          },
-        }
-      }
-      throw fail(`query に対応していない段: ${P.step}`)
+      const get = (id) => taskQuery(L, P, factMap, id)
+      return o.from === undefined ? get(need(o, 'task')) : queryPage(P.taken[w.id] || [], need(o, 'from'), get)
     },
   })
 }
@@ -571,7 +605,7 @@ export function main(argv) {
 
 export function runMain(argv = process.argv.slice(2)) {
   const { code, output } = main(argv)
-  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+  process.stdout.write(`${JSON.stringify(output, null, argv[0] === 'query' ? 0 : 2)}\n`)
   process.exitCode = code
 }
 

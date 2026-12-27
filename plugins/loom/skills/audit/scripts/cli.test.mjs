@@ -154,3 +154,20 @@ test('init --seeds: 不正な要素（null・空 object・非文字列）は台�
   assert.equal(st.calibration.total, 1)
   assert.deepEqual(st.calibration.missed, ['S1'])
 })
+
+test('candidates は比較位置だけを返し、台帳・判定を持たず、解析失敗を空の成功にしない', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const pr = putFile(repo, 'pr.md', 'PR-A01 保管期間は90日')
+  const sp = putFile(repo, 'sp.md', 'SP-B01 PR-A01 60日')
+  const old = putFile(repo, 'old.md', 'PR-A01 保管期間は60日\nSP-B01 PR-A01 60日')
+  const args = ['candidates', '--target', pr, '--target', sp, '--previous', old]
+  const r = cli(...args)
+  assert.equal(r.code, 0, r.error)
+  assert.equal(r.mode, 'candidates_only')
+  assert.deepEqual(r.pairs, [['changed_pr_unchanged_sp', 0, 1]])
+  assert.equal(r.sites[1].name, 'SP-B01')
+  for (const k of ['stop', 'findings', 'coverage']) assert.equal(Object.hasOwn(r, k), false)
+  assert.equal(cli(...args, '--state', repo).code, 2)
+  assert.equal(cli('candidates').code, 2)
+  assert.notEqual(cli('candidates', '--target', putFile(repo, 'bad.rs', 'fn bad(')).code, 0)
+})

@@ -41,3 +41,7 @@ loom の S4（Issue #279）のうち、探索グラフを担うスキル `probe`
 ### 問いの `units`・`readable_files` の置き場（未確認の前提 6）
 
 `readable_files[].file` は絶対 path をそのまま `existsSync` で開き（`readReadableFile`）、`units[].path` は表示の名前で読みには使わない。問いを書いたスキル自身の `stateDir` の写し（audit の `writeSnap`、settle の `<stateDir>/settle/` の写し）を絶対 path で指せば読める。`stateDir` の内か外かを probe は制限しない。他のスキルの `stateDir` を指さない規則は書く側の規則（`loom.md` の「台帳の置き場と契約ファイル」）で、probe は検査しない。`flow.test.mjs` の「未確認の前提 6」が `<state>/settle/snap/` の写しを指す問いで固定する。
+
+### 判定・確認の入力をまとめて読む
+
+複数の担当を取った役は `query --from 1` で、その役が直近の `claim` で取った順に入力を読む。`next` は次の先頭の通し番号（1 始まり、末尾なら null）。手引きが逐語で同じ範囲で、`guide`（判定は `intent.guide`、確認は `confirm_guide`）と判定の `units` をページに一度だけ載せる。`items` は各担当の残りの入力。根拠や引用できる範囲は担当をまたいで混ぜない。ツール出力の肥大を避けるため 12 KiB を目安に区切るが、1 件だけで超えても省略しない。単件の `query --task` でも全欄を取り直せる。束の上限・提出・照合・再試行は従来どおり。
