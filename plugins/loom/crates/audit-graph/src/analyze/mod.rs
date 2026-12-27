@@ -2,11 +2,17 @@
 //! Edges and pairs emitted here are leads for a reader, never audit verdicts.
 
 pub mod principles;
+pub mod structure;
 
 use crate::{
-    analyze::principles::{PrincipleFinding, analyze_principles},
+    analyze::{
+        principles::{PrincipleFinding, analyze_principles},
+        structure::{StructureReport, analyze_structure},
+    },
     extract::markdown::slugify,
-    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds},
+    ir::{
+        BoundaryRule, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds,
+    },
     path,
 };
 use serde::Serialize;
@@ -87,6 +93,8 @@ pub struct Scan {
     pub uncompared_files: Vec<usize>,
     /// Deterministic DRY / SSoT / KISS / YAGNI principle findings (facts and leads).
     pub principles: Vec<PrincipleFinding>,
+    /// Structural and dependency diagnostics (cycles, boundary violations, bottlenecks, layer orphans).
+    pub structure: StructureReport,
 }
 
 /// Bounds the work of one analysis so that oversized input fails with advice, not silently.
@@ -595,6 +603,11 @@ fn compute_drift(
     let mut adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for edge in &current.edges {
         adj.entry(edge.from).or_default().insert(edge.to);
+        // General docs (design docs, READMEs) describe code, so code changes also
+        // reach unchanged `Layer::Doc` nodes bridged to them (PR/Spec stay upstream-only).
+        if edge.kind == EdgeKind::CrossLayerBridge && current.nodes[edge.from].layer == Layer::Doc {
+            adj.entry(edge.to).or_default().insert(edge.from);
+        }
     }
     for Dependency { scope, from } in dependencies {
         for (idx, node) in current.nodes.iter().enumerate() {
@@ -735,11 +748,12 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
 }
 
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
-/// N-hop drift paths, and coding-principle findings.
+/// N-hop drift paths, coding-principle findings, and structural diagnostics.
 pub fn candidates(
     mut current: GraphIr,
     previous: &GraphIr,
     thresholds: &Thresholds,
+    boundary_rules: &[BoundaryRule],
 ) -> Result<Scan, String> {
     let mut unresolved = current.resolve_refs();
     let (mut dependencies, unresolved_links) = resolve_markdown_links(&mut current);
@@ -796,6 +810,7 @@ pub fn candidates(
     let documents = compare_documents(&current)?;
     let drift = compute_drift(&current, previous, &dependencies)?;
     let principle_report = analyze_principles(&current, thresholds)?;
+    let structure = analyze_structure(&current, boundary_rules);
     let stale_pairs: BTreeSet<(usize, usize)> =
         drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
@@ -861,6 +876,23 @@ pub fn candidates(
             used.insert(n);
         }
     }
+    for c in &structure.cycles {
+        if c.scope == "node" {
+            for &n in &c.members {
+                used.insert(n);
+            }
+        }
+    }
+    for v in &structure.boundary_violations {
+        used.insert(v.dependent);
+        used.insert(v.dependency);
+    }
+    for b in &structure.bottlenecks {
+        used.insert(b.node);
+    }
+    for o in &structure.layer_orphans {
+        used.insert(o.node);
+    }
 
     let indexed = current.nodes.len();
     let sites = current
@@ -899,5 +931,6 @@ pub fn candidates(
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
         principles: principle_report.findings,
+        structure,
     })
 }

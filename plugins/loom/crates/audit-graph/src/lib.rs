@@ -11,19 +11,28 @@ pub mod ir;
 mod path;
 
 use analyze::Scan;
-use ir::{Input, Thresholds};
+use ir::{BoundaryRule, Input, Thresholds};
 
 /// Run the `candidates_only` pipeline from raw snapshot input with default thresholds.
 pub fn scan(input: Input) -> Result<Scan, String> {
-    scan_with_thresholds(input, &Thresholds::default())
+    scan_with_options(input, &Thresholds::default(), &[])
 }
 
 /// Run the `candidates_only` pipeline with explicit KISS thresholds.
 pub fn scan_with_thresholds(input: Input, thresholds: &Thresholds) -> Result<Scan, String> {
+    scan_with_options(input, thresholds, &[])
+}
+
+/// Run the `candidates_only` pipeline with explicit KISS thresholds and boundary rules.
+pub fn scan_with_options(
+    input: Input,
+    thresholds: &Thresholds,
+    boundary_rules: &[BoundaryRule],
+) -> Result<Scan, String> {
     let headed = extract::markdown::heading_items(input.previous.iter().chain(&input.targets));
     let previous = extract::extract_previous(input.previous, &headed)?;
     let current = extract::extract_targets(input.targets, &headed)?;
-    analyze::candidates(current, &previous, thresholds)
+    analyze::candidates(current, &previous, thresholds, boundary_rules)
 }
 
 #[cfg(test)]
@@ -2565,5 +2574,133 @@ fn test_something() {}
             let found = !flagged(&result, "ssot_scattered_value").is_empty();
             assert_eq!(found, expected, "{path}");
         }
+    }
+
+    #[test]
+    fn structure_detects_cycles_and_reports_none_for_dag() {
+        let dag = scan_targets(&[
+            ("src/a.ts", "export function a() { return 1; }\n"),
+            (
+                "src/b.ts",
+                "import { a } from './a';\nexport function b() { return a(); }\n",
+            ),
+        ]);
+        assert!(dag.structure.cycles.is_empty());
+
+        let cyc = scan_targets(&[
+            (
+                "src/a.ts",
+                "import { b } from './b';\nexport function a() { return b(); }\n",
+            ),
+            (
+                "src/b.ts",
+                "import { a } from './a';\nexport function b() { return a(); }\n",
+            ),
+        ]);
+        assert!(
+            cyc.structure
+                .cycles
+                .iter()
+                .any(|c| c.scope == "node" && c.members == vec![0, 1])
+        );
+        assert!(
+            cyc.structure
+                .cycles
+                .iter()
+                .any(|c| c.scope == "file" && c.members == vec![0, 1])
+        );
+    }
+
+    #[test]
+    fn structure_detects_boundary_violations_for_configured_rules_and_impl_to_test() {
+        let rules = vec![BoundaryRule {
+            from_prefix: "src/domain".into(),
+            forbidden_target_prefix: "src/infra".into(),
+            reason: Some("domain must not depend on infra".into()),
+        }];
+        let result = scan_with_options(
+            Input {
+                previous: vec![],
+                targets: vec![
+                    source("src/infra/db.ts", "export function queryDb() { return 1; }\n"),
+                    source(
+                        "src/domain/order.ts",
+                        "import { queryDb } from '../infra/db';\nimport { makeFixture } from '../order.test';\nexport function createOrder() { queryDb(); makeFixture(); }\n",
+                    ),
+                    source("src/order.test.ts", "export function makeFixture() { return 1; }\n"),
+                ],
+            },
+            &Thresholds::default(),
+            &rules,
+        )
+        .unwrap();
+        assert!(
+            result
+                .structure
+                .boundary_violations
+                .iter()
+                .any(|v| v.rule == "src/domain -> src/infra")
+        );
+        assert!(
+            result
+                .structure
+                .boundary_violations
+                .iter()
+                .any(|v| v.rule == "builtin:impl_depends_on_test")
+        );
+    }
+
+    #[test]
+    fn structure_ranks_bottlenecks_and_reports_layer_orphans_and_code_to_doc_drift() {
+        let pr = "#### PR-AUTH-01 認証\nトークンを検証する。\n";
+        let sp = "#### SP-AUTH-01 認証仕様\nPR-AUTH-01 を `verify_token` で満たす。\n#### SP-ORPHAN-01 未実装仕様\nPR-AUTH-01 の補足。\n";
+        let design = "## 認証設計\n`verify_token` がトークンを検証する。\n";
+        let auth_old = "export function verify_token() { return 30; }\nexport function undocumented_api() { return 1; }\n";
+        let auth_new = "export function verify_token() { return 7; }\nexport function undocumented_api() { return 1; }\n";
+        let test_ts =
+            "import { verify_token } from './auth';\ntest('verify', () => { verify_token(); });\n";
+
+        let result = scan(Input {
+            previous: vec![
+                source("docs/prd.md", pr),
+                source("docs/spec.md", sp),
+                source("docs/design.md", design),
+                source("src/auth.ts", auth_old),
+                source("src/auth.test.ts", test_ts),
+            ],
+            targets: vec![
+                source("docs/prd.md", pr),
+                source("docs/spec.md", sp),
+                source("docs/design.md", design),
+                source("src/auth.ts", auth_new),
+                source("src/auth.test.ts", test_ts),
+            ],
+        })
+        .unwrap();
+
+        // Top bottleneck reaches across Prd -> Spec -> Impl -> Test (4 layers).
+        assert!(!result.structure.bottlenecks.is_empty());
+        assert!(result.structure.bottlenecks[0].downstream_layers >= 3);
+
+        // Layer orphans: SP-ORPHAN-01 has no impl/test; undocumented_api has no doc & no test.
+        let orphan_pairs: BTreeSet<_> = result
+            .structure
+            .layer_orphans
+            .iter()
+            .map(|o| (o.kind, result.sites[&o.node].name.as_str()))
+            .collect();
+        assert!(orphan_pairs.contains(&("spec_without_impl_or_test", "SP-ORPHAN-01")));
+        assert!(orphan_pairs.contains(&("impl_without_doc", "undocumented_api")));
+        assert!(orphan_pairs.contains(&("impl_without_test", "undocumented_api")));
+
+        // Code change in `verify_token` (node 4) must drift into unchanged design (node 3) and test (node 6).
+        let drift_targets: BTreeSet<_> = result
+            .drift_paths
+            .iter()
+            .filter(|d| result.sites[&d.from].name == "verify_token")
+            .map(|d| result.sites[&d.to].name.as_str())
+            .collect();
+        assert!(drift_targets.contains("認証設計"));
+        assert!(drift_targets.contains("verify"));
     }
 }

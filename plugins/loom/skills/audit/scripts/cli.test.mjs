@@ -317,3 +317,13 @@ test('candidates は文書に書いたリポジトリ相対のコードパスと
   assert.equal(r.code, 0, r.error)
   assert.deepEqual(r.pairs, [['bridge', 0, 2], ['bridge', 1, 2]])
 })
+
+test('candidates は循環依存・ボトルネック・層間孤立の構造診断（structure）を返す', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const a = putFile(repo, 'src/a.ts', "import { b } from './b';\nexport function a() { return b(); }\n")
+  const b = putFile(repo, 'src/b.ts', "import { a } from './a';\nexport function b() { return a(); }\n")
+  const r = cli('candidates', '--target', a, '--target', b)
+  assert.equal(r.code, 0, r.error)
+  assert.ok(r.structure.cycles.some((c) => c.scope === 'node'))
+  assert.ok(r.structure.cycles.some((c) => c.scope === 'file'))
+})

@@ -30,6 +30,18 @@ impl Default for Thresholds {
     }
 }
 
+/// Configurable forbidden dependency rule between normalized file path prefixes.
+/// A violation occurs when a file matching `from_prefix` depends on a file matching
+/// `forbidden_target_prefix`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundaryRule {
+    pub from_prefix: String,
+    pub forbidden_target_prefix: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// Snapshot input fed on stdin by `audit-cli.mjs`.
 #[derive(Debug, Deserialize)]
 pub struct Input {

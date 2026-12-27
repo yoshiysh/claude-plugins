@@ -2,8 +2,8 @@
 //! Reads source snapshots (and optional KISS thresholds) on stdin and writes candidate leads JSON on stdout.
 
 use audit_graph::{
-    ir::{Input, Thresholds},
-    scan_with_thresholds,
+    ir::{BoundaryRule, Input, Thresholds},
+    scan_with_options,
 };
 use serde::Deserialize;
 use std::io::{self, Read, Write};
@@ -14,11 +14,13 @@ struct CliInput {
     input: Input,
     #[serde(default)]
     thresholds: Thresholds,
+    #[serde(default)]
+    boundary_rules: Vec<BoundaryRule>,
 }
 
 fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let cli: CliInput = serde_json::from_reader(input)?;
-    let scan = scan_with_thresholds(cli.input, &cli.thresholds)?;
+    let scan = scan_with_options(cli.input, &cli.thresholds, &cli.boundary_rules)?;
     serde_json::to_writer(output, &scan)?;
     Ok(())
 }
