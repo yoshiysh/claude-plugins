@@ -138,5 +138,13 @@
   {
     "query": "要求どうしの重複や、仕様の更新漏れの候補だけ挙げて。合否は要らない",
     "should_trigger": true
+  },
+  {
+    "query": "loom の audit で、この設計書を観点ごとに漏れなく検査して",
+    "should_trigger": true
+  },
+  {
+    "query": "この crate で DRY 違反の疑いがある箇所の候補だけ挙げて",
+    "should_trigger": true
   }
 ]
