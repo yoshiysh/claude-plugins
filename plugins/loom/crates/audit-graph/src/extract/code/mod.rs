@@ -344,7 +344,13 @@ impl FileContext<'_> {
             let name = self.text(node);
             uses.entry(name).or_default().push(node.start_byte());
             let ends_path = match parent {
-                "scoped_identifier" | "attribute" => node.next_named_sibling().is_none(),
+                "scoped_identifier" => node.next_named_sibling().is_none(),
+                // Python's `module.name`; what Rust calls an attribute has no such field.
+                "attribute" => {
+                    node.parent()
+                        .and_then(|p| p.child_by_field_name("attribute"))
+                        == Some(node)
+                }
                 // The arguments of a Rust macro are tokens without structure.
                 "token_tree" => {
                     let is_separator = |n: Option<TsNode<'_>>| n.is_some_and(|n| n.kind() == "::");

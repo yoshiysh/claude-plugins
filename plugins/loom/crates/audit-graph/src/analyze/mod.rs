@@ -462,6 +462,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
                 from: doc_node,
                 to: r.code_node,
             });
+            ir.name_uses.used.insert(r.code_node);
         } else {
             unresolved.insert(r.doc_id);
         }
@@ -470,6 +471,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 4. Cross-layer bridges from doc backtick identifiers matching code symbols.
     for (ident, doc_nodes) in &ir.features.doc_identifiers {
         for &symbol in ir.symbol_defs.get(ident).into_iter().flatten() {
+            ir.name_uses.used.insert(symbol);
             for &doc_node in doc_nodes {
                 ir.edges.insert(Edge {
                     kind: EdgeKind::CrossLayerBridge,
@@ -480,7 +482,8 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
         }
     }
 
-    // 5. Cross-layer bridges from code file paths quoted in documents.
+    // 5. Cross-layer bridges from code file paths quoted in documents. The definition standing for
+    // the file is not itself referred to.
     for quoted in std::mem::take(&mut ir.pending_code_paths) {
         let from_file = &ir.files[ir.nodes[quoted.doc_node].file];
         if let Some(file) = resolve_code_path(&files, from_file, &quoted.raw_path)

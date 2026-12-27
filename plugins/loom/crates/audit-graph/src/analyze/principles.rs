@@ -51,12 +51,10 @@ fn non_test_sites(ir: &GraphIr, raw_sites: &[usize]) -> Vec<usize> {
 fn referenced_definitions(ir: &GraphIr) -> BTreeSet<usize> {
     let mut referenced = ir.name_uses.used.clone();
     for edge in &ir.edges {
-        match edge.kind {
-            // Calls point from callee to caller, bridges from doc to code.
-            EdgeKind::Call => referenced.insert(edge.from),
-            EdgeKind::CrossLayerBridge => referenced.insert(edge.to),
-            _ => false,
-        };
+        // Calls point from callee to caller.
+        if edge.kind == EdgeKind::Call {
+            referenced.insert(edge.from);
+        }
     }
     for (name, files) in &ir.name_uses.qualified {
         for &definition in ir.symbol_defs.get(name).into_iter().flatten() {

@@ -2005,6 +2005,33 @@ fn test_something() {}
             ("a.rs", "const _: () = ();", &[]),
             (
                 "a.rs",
+                "#[cfg_attr(a, serde(default = \"g\"))]\nstruct S;\nfn g() {}",
+                &[],
+            ),
+            ("a.rs", "fn g() {}\npub fn f() { println!(\"g\"); }", &["g"]),
+            ("a.rs", "fn g() {}\npub fn f() { vec![\"g\"]; }", &["g"]),
+            (
+                "a.rs",
+                "fn g() {}\npub fn f() { assert_eq!(x, \"g\"); }",
+                &["g"],
+            ),
+            (
+                "a.rs",
+                "const MAX: u8 = 9;\npub fn f() { p!(\"{{MAX}}\"); }",
+                &["MAX"],
+            ),
+            (
+                "a.rs",
+                "const MAX: u8 = 9;\npub fn f() { p!(\"{{{MAX}}}\"); }",
+                &[],
+            ),
+            (
+                "a.rs",
+                "const MAX: u8 = 9;\npub fn f() { p!(\"{} {MAX}\", 1); }",
+                &[],
+            ),
+            (
+                "a.rs",
                 "// MAX\nconst MAX: u8 = 9;\npub fn f() { g(\"MAX\"); }",
                 &["MAX"],
             ),
@@ -2226,6 +2253,32 @@ fn test_something() {}
         ] {
             let result = scan_targets(&[(defining, text), (using, user)]);
             assert_eq!(flagged(&result, "yagni_unreferenced").len(), 1, "{user}");
+        }
+    }
+
+    #[test]
+    fn a_rust_attribute_is_not_a_path_to_a_definition() {
+        let result = scan_targets(&[
+            ("a.rs", "fn inline() {}"),
+            ("b.rs", "#[inline]\npub fn f() {}"),
+        ]);
+        assert_eq!(flagged(&result, "yagni_unreferenced"), ["inline"]);
+    }
+
+    #[test]
+    fn yagni_counts_documents_naming_a_definition_but_not_its_file() {
+        let code = "fn verify_token() {}\n";
+        let commented = "// PR-A-01\nfn verify_token() {}\n";
+        for (doc, code, expected) in [
+            ("`a.rs` に置く。", code, &["verify_token"][..]),
+            ("`verify_token` で確かめる。", code, &[]),
+            ("期限を確かめる。", commented, &[]),
+        ] {
+            let doc = format!("#### PR-A-01 期限\n{doc}\n");
+            let result = scan_targets(&[("a.md", &doc), ("a.rs", code)]);
+            assert_eq!(flagged(&result, "yagni_unreferenced"), expected, "{doc}");
+            // The bridge itself is reported either way.
+            assert_eq!(result.pairs, BTreeSet::from([("bridge", 0, 1)]), "{doc}");
         }
     }
 

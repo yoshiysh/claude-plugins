@@ -45,38 +45,42 @@ const SYNTAX: Syntax = Syntax {
     names_in_string,
 };
 
-/// Names in a string passed to a macro or an attribute: captured by a format string (`"{LIMIT:WIDTH$}"`),
-/// or given as a path (`#[serde(default = "limit")]`).
+/// Names in a string passed to a macro or an attribute: captured by a format string
+/// (`"{LIMIT:WIDTH$}"`), or given to an attribute as a path (`#[serde(default = "limit")]`).
 fn names_in_string<'s>(node: TsNode<'_>, src: &'s str) -> Vec<&'s str> {
     if node.kind() != "string_content" {
         return Vec::new();
     }
-    let in_macro = std::iter::successors(node.parent(), TsNode::parent)
-        .nth(1)
-        .is_some_and(|n| n.kind() == "token_tree");
-    if !in_macro {
+    let mut ancestors = std::iter::successors(node.parent(), TsNode::parent).skip(1);
+    if ancestors.next().is_none_or(|n| n.kind() != "token_tree") {
         return Vec::new();
     }
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let text = node_text(node, src);
-    if text.chars().all(|c| is_word(c) || c == ':') {
+    if text.chars().all(|c| is_word(c) || c == ':') && ancestors.any(|n| n.kind() == "attribute") {
         return text.rsplit(':').take(1).collect();
     }
-    text.split('{')
-        .skip(1)
-        .flat_map(|rest| {
-            let field = rest.split('}').next().unwrap_or_default();
-            let (name, spec) = field.split_once(':').unwrap_or((field, ""));
-            // In the format spec, a name followed by `$` gives the width or the precision, which
-            // may follow the flag `0`.
-            let counts = spec.rsplit('$').skip(1).map(move |before| {
-                let count = before.rsplit(|c| !is_word(c)).next().unwrap_or_default();
-                count.trim_start_matches(|c: char| c.is_ascii_digit())
-            });
-            counts.chain([name])
-        })
-        .filter(|name| !name.is_empty())
-        .collect()
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once('{') {
+        // `{{` is a literal brace.
+        if let Some(after) = after.strip_prefix('{') {
+            rest = after;
+            continue;
+        }
+        let (field, after) = after.split_once('}').unwrap_or((after, ""));
+        rest = after;
+        let (name, spec) = field.split_once(':').unwrap_or((field, ""));
+        names.push(name);
+        // In the format spec, a name followed by `$` gives the width or the precision, which may
+        // follow the flag `0`.
+        names.extend(spec.rsplit('$').skip(1).map(|before| {
+            let count = before.rsplit(|c| !is_word(c)).next().unwrap_or_default();
+            count.trim_start_matches(|c: char| c.is_ascii_digit())
+        }));
+    }
+    names.retain(|name| !name.is_empty());
+    names
 }
 
 fn is_rust_public(node: TsNode<'_>, _src: &str) -> bool {

@@ -204,7 +204,8 @@ pub struct FunctionMetrics {
 pub struct NameUses {
     /// Bytes of each named function-like or constant definition in its file.
     pub spans: BTreeMap<usize, Range<usize>>,
-    /// Definitions used by name in their own file, or in a file that imports it.
+    /// Definitions used by name in their own file or in a file that imports it, or tied to a
+    /// document by an ID or by their name.
     pub used: BTreeSet<usize>,
     /// Files using a name in any way other than declaring it.
     pub files: BTreeMap<String, BTreeSet<usize>>,
