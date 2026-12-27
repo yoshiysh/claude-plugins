@@ -30,9 +30,10 @@ impl Default for Thresholds {
     }
 }
 
-/// Configurable forbidden dependency rule between normalized file path prefixes.
-/// A violation occurs when a file matching `from_prefix` depends on a file matching
-/// `forbidden_target_prefix`.
+/// Configurable forbidden dependency rule between file path prefixes.
+/// A violation occurs when a file under `from_prefix` depends on a file under
+/// `forbidden_target_prefix`. A prefix names a file or directory from the start of the path, so it
+/// must be written in the same form (absolute or relative) as `Source::path`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryRule {
