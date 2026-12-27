@@ -12,11 +12,13 @@ const FLOW_CLI = pathToFileURL(path.join(ROOT, '.agents/skills/flow/scripts/flow
 const PROBE_CLI = pathToFileURL(path.join(ROOT, 'plugins/loom/skills/probe/scripts/probe-cli.mjs')).href
 const base = { schema: 1, cycle: 1, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [] }
 
-// triage（open 付き）と flow を complete で置く。flow の open は flowOpen で足す。
-export function seedSettleInputs(state, { open = [], flowOpen = [], decisions } = {}) {
-  seedTriageContracts(state, { open, decisions: decisions || [{ id: 'D-1', topic: 't', value: 'v', why: 'w', source: 'default' }] })
+// triage（open 付き）と flow を complete で置く。flow の open は flowOpen で足し、flowEdit(flow) で要素を書き換える。
+// docs を要求文書だけにすると PRD の段（flow を通らない）になる。request は依頼文の中身。
+export function seedSettleInputs(state, { open = [], flowOpen = [], decisions, docs, request, flowEdit = () => {} } = {}) {
+  seedTriageContracts(state, { open, docs, request, decisions: decisions || [{ id: 'D-1', topic: 't', value: 'v', why: 'w', source: 'default' }] })
   const F = openLedger(FLOW_CLI, state)
   const flow = { ...baseFlow(), open: flowOpen }
+  flowEdit(flow)
   F.writeContract('flow.json', flow)
   F.writeContract('status.json', {
     ...base, stopped: { stop: 'complete', reasons: ['ok'] }, flow_digest: 'x', decisions_digest: 'x', resolutions_digest: null, rewritten: [], restored: false, notices: [],

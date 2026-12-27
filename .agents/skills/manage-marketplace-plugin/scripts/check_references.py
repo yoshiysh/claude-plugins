@@ -98,7 +98,7 @@ def check_skill(skill: str) -> dict:
     siblings_dir = owning_plugin_skills_dir(skill)
     findings = []
 
-    # 配布される .md だけを見る: gitignore した実行時の作業物（prd-spec の W など）は install 先に届かない。
+    # 配布される .md だけを見る: gitignore した実行時の作業物は install 先に届かない。
     shipped = distribution(skill_root).files
     for md in sorted(skill_root.rglob("*.md")):
         if md.relative_to(skill_root).as_posix() not in shipped:

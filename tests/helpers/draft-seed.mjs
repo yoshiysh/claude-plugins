@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openLedger } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { baseFlow } from '../../.agents/skills/flow/scripts/flow-fixture.mjs'
+import { putRequestSource, withSources } from './triage-sources.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const cli = (name) => pathToFileURL(path.join(ROOT, `.agents/skills/${name}/scripts/${name}-cli.mjs`)).href
@@ -21,7 +22,7 @@ export function seedDraftInputs(state, { docs = [{ key: 'requirements/a' }], uni
   const us = units || docs.map((d, i) => ({ id: `U-${i + 1}`, docs: [d.key], depends_on: [] }))
   const plan = { targets: ['requirements'], docs: docs.map((d) => ({ key: d.key, concern: 'c', covers: [], ...(d.fixed ? { fixed: true } : {}) })), units: us, domain: [], required_categories: [], self_containment: { inline: ['本文'], reference: [] } }
   const shas = fixedSha || docs.filter((d) => d.fixed).map((d) => ({ key: d.key, sha256: createHash('sha256').update(readFileSync(d.file)).digest('hex') }))
-  T.writeContract('triage.json', { schema: 1, plan, open: [], precedent: [], units: us, covers: [], plan_sha256: 'x' })
+  T.writeContract('triage.json', withSources({ schema: 1, plan, open: [], precedent: [], units: us, covers: [], plan_sha256: 'x' }, putRequestSource(state)))
   T.writeContract('decisions.json', { schema: 1, decisions: decisions || [{ id: 'D-1', topic: 't', value: 'v', why: 'w', source: 'input', quote: 'q' }] })
   T.writeContract('status.json', { ...base, stopped: complete.triage === false ? null : done, units: us, covers: [], plan_sha256: 'x', fixed_sha: shas, entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0 })
   if (flow) {

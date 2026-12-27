@@ -44,7 +44,7 @@ CLI は `[SKILL_DIR]/scripts/draft-cli.mjs`。出力は JSON 1 行（拒否は�
    - `undeclared` と `no_progress` が意味を持つのは、1 つの run を `rework` で続けたときだけ。loom の `create` は周ごとに `init` から始め、`init` が比べる前の周の控えを消すので、`undeclared` は空、`no_progress` は `false` のままになる。loom の driver はどちらも読まない。改善しない周を止めるのは loom の段の周の上限で、1 つの手段の周を `MAX_STAGE_ROUNDS` で打ち切って次の手段へ移り、手段が尽きれば `failed`（`means_exhausted`）で止まる。
 6. loom が audit を流す。audit が complete を返したら段の driver が `mark-audited --state <stateDir>` で監査した木を控える。口: 引数は `--state` だけ。`phase` が `audit` で、今の木の digest が `DRAFT_STATUS.tree_digest` と一致するときだけ通り、`audited_digest` を書いて `{ ok, audited_digest }` を返す。違えば終了コード 2 で拒む。
 7. 控えた後に `put --state <stateDir>` で保存する。`phase` が `audit` で、`audited_digest` があり、それが `tree_digest` と今の木の digest の両方に一致するときだけ、`init` の repo に書く（違えば何も書かずに終了コード 2）。書くのは文書の隣の `.tbd.json`（開いている TBD。無ければ消す）・`docs/<kind>/INDEX.md`・仕様書の状態遷移図から導出した形式モデル（`tests/formal/<topic>/` の `<Model>.tla`・`.cfg`・`README.md`・`check.test.mjs`）。モデルが確かめていないことは、出力の `formal_models[].warnings` と形式モデルの `README.md` に出る（保存は止めない）。文書は writer が書いたままで、put は書き換えない。put の出力は木に入らないので、続けて流しても監査した版は変わらない。
-8. `report --state <stateDir>` で事後報告（裁定の台帳の method・answered_by・measured・hold・upstream_revision）を自分の台帳の `report.md` に書き、その path を返す。
+8. `report --state <stateDir>` で事後報告（裁定の台帳の method・answered_by・measured・hold・upstream_revision）を自分の台帳の `report.md` に書き、その path を返す。triage の決定は載らない。次の `init` が `report.md` を消すので、その前に写しを控える。
 
 文書の層へ差し戻されたら（6 の後、7 の前）`rework --state <stateDir> --unit <単位>… [--cause <原因>]…`（または `--file <{ units, causes }>`）で受け、2 に戻る。差し戻しは `phase` が `audit` のときだけ受け、1 回の `rework` に全ての単位を渡す（単位は TRIAGE の単位の ID か、文書の単位の名前 `<kind>-<topic>`）。
 

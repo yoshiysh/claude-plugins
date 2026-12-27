@@ -197,12 +197,11 @@ test('loom の CLI は判断を H.log で直に書かず decide で出来事と�
   assert.deepEqual(count, { answer: 1, limit: 1, mode: 3 })
 })
 
-// prd-spec の routes.json は別の契約なので、prd-spec は照らさない。
 test('旧い振り返りの経路と旧い層の定数の名前が、loom の scripts・workflows・契約の表に無い', () => {
   const plugin = path.join(ROOT, 'plugins', 'loom')
   const under = (dir) => readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f))
-  const files = [...readdirSync(path.join(plugin, 'skills')).filter((s) => s !== 'prd-spec').map((s) => path.join(plugin, 'skills', s, 'scripts')).filter((d) => existsSync(d)), path.join(plugin, 'workflows')]
-    .flatMap(under).filter((f) => /\.m?js$/.test(f) && !/(\.test|test-harness)\.mjs$/.test(f) && path.basename(f) !== 'prd-spec.js')
+  const files = [...readdirSync(path.join(plugin, 'skills')).map((s) => path.join(plugin, 'skills', s, 'scripts')).filter((d) => existsSync(d)), path.join(plugin, 'workflows')]
+    .flatMap(under).filter((f) => /\.m?js$/.test(f) && !/(\.test|test-harness)\.mjs$/.test(f))
   assert.ok(files.length >= 40, `照らすファイルが ${files.length} 個しか無い`)
   const old = /planFromRoutes|routes\.json|RETRO_ROUTES|AUDIT_LAYERS|ROUTE_LAYERS|LAYER_MAP|retro-c(?:li|ore)/g
   const hits = [...files, path.join(plugin, 'skills', 'ledger', 'references', 'api.md')].flatMap((f) => [...new Set(readFileSync(f, 'utf8').match(old))].map((m) => `${path.relative(plugin, f)}: ${m}`))

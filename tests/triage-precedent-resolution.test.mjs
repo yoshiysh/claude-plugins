@@ -25,6 +25,7 @@ test('過去の裁定を kind: resolution の行として全部並べる（検�
       rs('RS-3', { element: 'S1' }),
       rs('RS-4', { pair: ['D-1', 'D-2'] }, { ruling: 'method', value: '標準' }),
       q('RS-5'),
+      { ...answeredByRs('RS-6', { open: 'O-T6' }, '30 日'), answer: '30 日。ただし管理職は 60 日' },
     ],
     items: [{ kind: 'resolution', id: 'RS-3', state: 'failed' }],
   })
@@ -36,6 +37,8 @@ test('過去の裁定を kind: resolution の行として全部並べる（検�
     { from: past, id: 'RS-3', kind: 'resolution', topic: 'element:S1', value: 'v' },
     { from: past, id: 'RS-4', kind: 'resolution', topic: 'pair:D-1+D-2', value: '標準' },
     { from: past, id: 'RS-5', kind: 'resolution', topic: '保存先', value: '' },
+    // 自由記述の回答を当てはめた裁定は、回答の文でなく当てはめた値が先例になる（loom-p10-366 の設計 §3）。
+    { from: past, id: 'RS-6', kind: 'resolution', topic: 'open:O-T6', value: '30 日', source: 'input' },
   ])
 })
 

@@ -132,7 +132,7 @@ portability:
 
 # リポジトリ自身の形式モデルの検査。TLC も z3 も image の中で動かす（tests/formal/in-image.sh）ので、要るのはコンテナの実行環境と
 # Rust の toolchain（z3 の検査は python3 も）。正常・証人・変異のどれかが合わなければ落ちる。CI は、この FORMAL_CHECKS・bp-prd・method-z3 を流す。
-FORMAL_CHECKS := loom-numeric loom-order loom-experiment loom-retro loom-audit-principles prd-spec-ledger fm-tool-dispatch
+FORMAL_CHECKS := loom-numeric loom-order loom-experiment loom-retro loom-audit-principles fm-tool-dispatch
 # loom-unresolved は check にも CI にも載せない（#434 の範囲は個別の入口まで）。
 FORMAL_TLC := $(addprefix formal-,$(FORMAL_CHECKS) loom-unresolved bp-prd)
 .PHONY: $(FORMAL_TLC) formal-method-z3

@@ -40,55 +40,6 @@ and cannot be converted into a source continuation.
 configuration and resource failures remain fatal outside that callback path. Schema validation uses
 the original source schema; SDK structured output travels in the existing JSON-string envelope.
 
-## prd-spec request
-
-`loom:prd-spec-run` resolves the loom plugin's `workflows/prd-spec.js` by its literal metadata name. The trusted
-root is the loom plugin root (not this workflow plugin). Read the caller SKILL.md
-(`<loom plugin root>/skills/prd-spec/SKILL.md`) and perform S0 first.
-Set worker `cwd` to the existing canonical W selected by S0, outside the plugin install and target
-repository. Thus agents can write W with workspace-write while plugin references and the target
-repository are read by absolute path. The caller/host must check that W is the worker cwd, writable,
-and outside those roots, and explicitly request `workspace-write` capability. These are prd-spec's
-workspace requirements, not generic named-source argument rules. Make relevant repository rules and
-locations explicit in the verbatim input; W's workers do
-not inherit the main conversation. Keep the source's `role_opts` in Claude model labels and configure
-an explicit host modelMap for those labels. Mapping expresses operator policy, not provider equivalence.
-
-Example CLI request (replace angle-bracket placeholders with actual absolute paths and model IDs):
-
-```json
-{
-  "name": "loom:prd-spec-run",
-  "trustedPluginRoots": ["<loom plugin root>"],
-  "args": {
-    "workspace": "<W>",
-    "skillDir": "<loom plugin root>/skills/prd-spec",
-    "entry": "existing",
-    "existing_docs": [{"key": "requirements/example", "source": "<original document path>", "fixed": false}]
-  },
-  "cwd": "<W>",
-  "workspace": {"mode": "workspace-write"},
-  "requirements": ["workspace-write"],
-  "modelMap": {"opus": "<explicit Codex model>", "sonnet": "<explicit Codex model>"},
-  "runDir": "<new external run directory>",
-  "limits": {"maxAgents": 200, "concurrency": 4, "timeoutMs": 3600000, "agentTimeoutMs": 300000, "maxOutputBytes": 20000000}
-}
-```
-
-The limits are an example host budget, not a completion or token-budget guarantee. The source's native
-`budget` global is absent, so its token-based `budgetOut()` does not stop Codex runs. Inspect actual
-SDK usage in events; host call counts and timeouts are not token limits. `role_opts` overrides require
-corresponding explicit mappings. Do not claim all caller graphs or full prd-spec live behavior is verified.
-The production source is unmodified; mock tests cover its normal run, all three human gates, continuation,
-failed agents, and rejected altered continuation hashes through the real VM and schema validator.
-
-Run `node cli.mjs REQUEST.json --live --trusted-source`. For this caller's continuation, ignore the
-native `resumable` hint, write human answers verbatim to the source's answer file, and copy the returned
-`next_args` unchanged into the request's `args`. Allocate a new runDir, keep cwd=W, and invoke the same
-name without adding `gates_answered`. A missing `next_args` prevents automatic continuation. This
-caller does not use runner checkpoints. Questions, answers, artifact validation, saving and external
-actions remain owned by the caller; see its SKILL.md for the authoritative continuation rules.
-
 ## skill-creator request
 
 `skill-creator:skill-creator-build` and `skill-creator:skill-creator-review` resolve the skill-creator plugin's
@@ -143,5 +94,5 @@ the runner still validates the exact target, capability and staging relationship
 reviewable request and a small trusted temporary plugin. Run its request with the CLI above. Verify
 both `result.contents` and the actual `marker.txt` equal `named-workflow-ok` plus one newline; keep
 request, stdout, journal and file hash as evidence. This verifies named lookup, SDK transport and
-writing W. It is not a complete prd-spec live run. The helper does no inference itself and does not
+writing W. It is not a live run of any production source. The helper does no inference itself and does not
 modify the installed plugin or production sources.

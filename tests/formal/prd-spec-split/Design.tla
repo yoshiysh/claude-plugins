@@ -36,7 +36,7 @@
 EXTENDS Env
 
 CONSTANTS
-  MaxCheckRework,   \* 前段の波の検査落ちの再起動の上限（MAX_CHECK_REWORK、prd-spec.js:55）
+  MaxCheckRework,   \* 前段の波の検査落ちの再起動の上限（MAX_CHECK_REWORK。triage-core.mjs・flow-core.mjs）
   HaltPhases,       \* 起動数の上限（BudgetLimit）が止めうる段。LaunchPhases の部分集合（{} で外す。状態数を抑える構成で使う）
   MaxSettleCycles   \* settle の周の上限。子スキルの上限で、loom の config から渡す（audit の --max-cycles と同じ型。loom-core.mjs:14）
 
