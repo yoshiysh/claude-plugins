@@ -1,9 +1,12 @@
 //! Deterministic analyzers operating on `GraphIr`.
 //! Edges and pairs emitted here are leads for a reader, never audit verdicts.
 
+pub mod principles;
+
 use crate::{
+    analyze::principles::{PrincipleFinding, analyze_principles},
     extract::markdown::slugify,
-    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope},
+    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds},
     path,
 };
 use serde::Serialize;
@@ -11,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 const MAX_COMPARISONS: usize = 1_000_000;
 const MAX_CANDIDATES: usize = 10_000;
+/// Occurrences that never make a feature too common, however few the compared nodes are.
+const RARE_FEATURE: usize = 4;
 
 /// Public location record in `candidates_only` output.
 #[derive(Debug, Serialize)]
@@ -65,6 +70,7 @@ pub struct Scan {
     pub indexed: usize,
     pub ignored_common_grams: usize,
     pub ignored_common_integers: usize,
+    pub ignored_common_strings: usize,
     /// 4-char windows and identifiers skipped when comparing document nodes for
     /// `numeric_conflicts` and `same_file_overlaps`.
     pub ignored_common_doc_grams: usize,
@@ -79,6 +85,8 @@ pub struct Scan {
     /// Files whose sections or code definitions were not compared because no single `previous` file matches them
     /// (always empty without `previous`).
     pub uncompared_files: Vec<usize>,
+    /// Deterministic DRY / SSoT / KISS / YAGNI principle findings (facts and leads).
+    pub principles: Vec<PrincipleFinding>,
 }
 
 /// Bounds the work of one analysis so that oversized input fails with advice, not silently.
@@ -105,8 +113,8 @@ fn check_candidates(count: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn too_common(shared: usize, total: usize) -> bool {
-    shared > (total / 2).clamp(4, 32)
+fn too_common(shared: usize, total: usize, floor: usize) -> bool {
+    shared > (total / 2).clamp(floor, 32)
 }
 
 fn resolve_file_index(files: &[String], from_file: usize, file_part: &str) -> Option<usize> {
@@ -404,9 +412,19 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 2. Imports (`imported definition or file entry -> importing definition`).
     let imports = Imports::new(ir, files);
     let mut import_edges = Vec::new();
+    let mut used = BTreeSet::new();
+    let mut importing_files: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for import in &ir.pending_imports {
         let importers = imports.importers(import);
         let imported = imports.imported(import);
+        used.extend(&imported.definitions);
+        let defining = imported.definitions.iter().map(|&n| ir.nodes[n].file);
+        for file in defining.chain(imported.files.iter().copied()) {
+            importing_files
+                .entry(file)
+                .or_default()
+                .insert(import.importer_file);
+        }
         let mut sources = imported.definitions;
         for file in imported.files {
             let scope = ir.file_scope(file);
@@ -423,6 +441,17 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     }
     let files = imports.files;
     ir.edges.extend(import_edges);
+    // An import of a whole file (`use m::*`, `import * as m`) does not tell what it is for, so
+    // the names used by the importing file do.
+    for (index, node) in ir.nodes.iter().enumerate() {
+        if let Some(importers) = importing_files.get(&node.file)
+            && let Some(users) = ir.name_uses.files.get(&node.name)
+            && !importers.is_disjoint(users)
+        {
+            used.insert(index);
+        }
+    }
+    ir.name_uses.used.extend(used);
     ir.pending_imports.clear();
 
     // 3. Cross-layer bridges from code comments referencing doc IDs (`doc_node -> code_node`).
@@ -433,6 +462,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
                 from: doc_node,
                 to: r.code_node,
             });
+            ir.name_uses.used.insert(r.code_node);
         } else {
             unresolved.insert(r.doc_id);
         }
@@ -441,6 +471,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 4. Cross-layer bridges from doc backtick identifiers matching code symbols.
     for (ident, doc_nodes) in &ir.features.doc_identifiers {
         for &symbol in ir.symbol_defs.get(ident).into_iter().flatten() {
+            ir.name_uses.used.insert(symbol);
             for &doc_node in doc_nodes {
                 ir.edges.insert(Edge {
                     kind: EdgeKind::CrossLayerBridge,
@@ -451,7 +482,8 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
         }
     }
 
-    // 5. Cross-layer bridges from code file paths quoted in documents.
+    // 5. Cross-layer bridges from code file paths quoted in documents. The definition standing for
+    // the file is not itself referred to.
     for quoted in std::mem::take(&mut ir.pending_code_paths) {
         let from_file = &ir.files[ir.nodes[quoted.doc_node].file];
         if let Some(file) = resolve_code_path(&files, from_file, &quoted.raw_path)
@@ -628,7 +660,7 @@ fn share<'a>(
 ) -> Result<usize, String> {
     let mut ignored = 0;
     for group in groups {
-        if too_common(group.len(), total) {
+        if too_common(group.len(), total, RARE_FEATURE) {
             ignored += 1;
             continue;
         }
@@ -703,8 +735,12 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
 }
 
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
-/// and N-hop drift paths.
-pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, String> {
+/// N-hop drift paths, and coding-principle findings.
+pub fn candidates(
+    mut current: GraphIr,
+    previous: &GraphIr,
+    thresholds: &Thresholds,
+) -> Result<Scan, String> {
     let mut unresolved = current.resolve_refs();
     let (mut dependencies, unresolved_links) = resolve_markdown_links(&mut current);
     dependencies.extend(resolve_code_edges(&mut current, &mut unresolved));
@@ -726,7 +762,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         .count();
     let mut ignored_common_grams = 0;
     for group in current.features.doc_grams.values() {
-        if too_common(group.len(), requirements) {
+        if too_common(group.len(), requirements, RARE_FEATURE) {
             ignored_common_grams += 1;
             continue;
         }
@@ -746,7 +782,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         .count();
     let mut ignored_common_integers = 0;
     for group in current.features.code_integers.values() {
-        if too_common(group.len(), functions) {
+        if too_common(group.len(), functions, RARE_FEATURE) {
             ignored_common_integers += 1;
             continue;
         }
@@ -759,6 +795,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
 
     let documents = compare_documents(&current)?;
     let drift = compute_drift(&current, previous, &dependencies)?;
+    let principle_report = analyze_principles(&current, thresholds)?;
     let stale_pairs: BTreeSet<(usize, usize)> =
         drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
@@ -819,6 +856,11 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
             used.insert(n);
         }
     }
+    for f in &principle_report.findings {
+        for &n in &f.sites {
+            used.insert(n);
+        }
+    }
 
     let indexed = current.nodes.len();
     let sites = current
@@ -845,6 +887,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         indexed,
         ignored_common_grams,
         ignored_common_integers,
+        ignored_common_strings: principle_report.ignored_common_strings,
         ignored_common_doc_grams: documents.ignored_grams,
         ignored_common_identifiers: documents.ignored_identifiers,
         sites,
@@ -855,5 +898,6 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         same_file_overlaps: documents.same_file_overlaps,
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
+        principles: principle_report.findings,
     })
 }

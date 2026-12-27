@@ -8,12 +8,14 @@ use crate::{
     ir::{GraphIr, ImportCandidate, Layer, NodeKind, Source},
     path,
 };
+use std::collections::BTreeSet;
 use tree_sitter::Node as TsNode;
 
 pub struct RustExtractor;
 
 const SYNTAX: Syntax = Syntax {
     integer: "integer_literal",
+    strings: &["string_literal", "raw_string_literal"],
     binary: "binary_expression",
     wrappers: &[],
     skipped: &["attribute_item"],
@@ -32,7 +34,76 @@ const SYNTAX: Syntax = Syntax {
         )
     },
     callee,
+    is_public: is_rust_public,
+    truncating_division: true,
+    is_receiver: |parameter, _| {
+        parameter.kind() == "self_parameter"
+            || parameter
+                .child_by_field_name("pattern")
+                .is_some_and(|pattern| pattern.kind() == "self")
+    },
+    names_in_string,
 };
+
+/// Names in a string passed to a macro or an attribute: captured by a format string
+/// (`"{LIMIT:WIDTH$}"`), or given to an attribute as a path (`#[serde(default = "limit")]`).
+fn names_in_string<'s>(node: TsNode<'_>, src: &'s str) -> Vec<&'s str> {
+    if node.kind() != "string_content" {
+        return Vec::new();
+    }
+    let mut ancestors = std::iter::successors(node.parent(), TsNode::parent).skip(1);
+    if ancestors.next().is_none_or(|n| n.kind() != "token_tree") {
+        return Vec::new();
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let text = node_text(node, src);
+    if text.chars().all(|c| is_word(c) || c == ':') && ancestors.any(|n| n.kind() == "attribute") {
+        return text.rsplit(':').take(1).collect();
+    }
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once('{') {
+        // `{{` is a literal brace.
+        if let Some(after) = after.strip_prefix('{') {
+            rest = after;
+            continue;
+        }
+        let (field, after) = after.split_once('}').unwrap_or((after, ""));
+        rest = after;
+        let (name, spec) = field.split_once(':').unwrap_or((field, ""));
+        names.push(name);
+        // In the format spec, a name followed by `$` gives the width or the precision, which may
+        // follow the flag `0`.
+        names.extend(spec.rsplit('$').skip(1).map(|before| {
+            let count = before.rsplit(|c| !is_word(c)).next().unwrap_or_default();
+            count.trim_start_matches(|c: char| c.is_ascii_digit())
+        }));
+    }
+    names.retain(|name| !name.is_empty());
+    names
+}
+
+fn is_rust_public(node: TsNode<'_>, _src: &str) -> bool {
+    let mut cursor = node.walk();
+    if node
+        .children(&mut cursor)
+        .any(|c| c.kind() == "visibility_modifier")
+    {
+        return true;
+    }
+    // Methods inside `impl Trait for Type` implement a trait contract and are called dynamically.
+    let mut cur = node.parent();
+    while let Some(p) = cur {
+        if p.kind() == "impl_item" && p.child_by_field_name("trait").is_some() {
+            return true;
+        }
+        if p.kind() == "trait_item" {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
 
 impl CodeExtractor for RustExtractor {
     fn extensions(&self) -> &'static [&'static str] {
@@ -45,6 +116,7 @@ impl CodeExtractor for RustExtractor {
             file,
             src: &source.text,
             syntax: &SYNTAX,
+            exported: BTreeSet::new(),
         };
         let importer = path::normalize(&source.path);
         let (krate, module) = Crate::locate(&importer);
@@ -72,6 +144,7 @@ impl CodeExtractor for RustExtractor {
                 context.define_type(ir, node, name, layer);
             }
         }
+        context.record_name_uses(ir, tree.root_node());
         Ok(())
     }
 }

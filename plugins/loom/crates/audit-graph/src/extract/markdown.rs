@@ -575,6 +575,7 @@ pub fn extract(
                 kind: NodeKind::DocItem,
                 layer,
                 occurrence: 0,
+                is_public: false,
                 body: Some(body.clone()),
             });
             ir.definitions.insert(name.into(), index);
@@ -628,6 +629,7 @@ pub fn extract(
             kind: NodeKind::DocSection,
             layer: Layer::Doc,
             occurrence,
+            is_public: false,
             body: Some(body.clone()),
         });
         for r in words(&body)
