@@ -2,12 +2,13 @@
 //!
 //! Architecture:
 //! - `ir`: language- and format-agnostic graph IR (`Node`, `Edge`, `FeatureIndex`, `GraphIr`).
-//! - `extract`: source snapshot extractors (Markdown, Rust; extensible to multi-language).
+//! - `extract`: source snapshot extractors (Markdown, and the languages in `extract::code::EXTRACTORS`).
 //! - `analyze`: deterministic analyzers producing leads for readers (never audit verdicts).
 
 pub mod analyze;
 pub mod extract;
 pub mod ir;
+mod path;
 
 use analyze::Scan;
 use ir::Input;
@@ -1019,6 +1020,638 @@ mod tests {
                 })
                 .is_err()
             );
+        }
+    }
+
+    /// Pairs of one kind as `(name, name)`, so that expectations do not depend on indices.
+    fn named_pairs<'a>(result: &'a Scan, kind: &str) -> Vec<(&'a str, &'a str)> {
+        let name = |index: &usize| result.sites[index].name.as_str();
+        let mut pairs: Vec<_> = result
+            .pairs
+            .iter()
+            .filter(|(k, _, _)| *k == kind)
+            .map(|(_, a, b)| (name(a), name(b)))
+            .collect();
+        pairs.sort();
+        pairs
+    }
+
+    fn drifts(result: &Scan) -> Vec<(&str, &str)> {
+        let name = |index: usize| result.sites[&index].name.as_str();
+        let drifts = result.drift_paths.iter();
+        drifts.map(|d| (name(d.from), name(d.to))).collect()
+    }
+
+    #[test]
+    fn comments_above_wrapped_definitions_bridge_to_the_spec() {
+        // The spec names no identifier, so only the comment can make the bridge.
+        for (path, code, expected) in [
+            ("a.ts", "// SP-X-01\nexport function f() {}\n", &["f"][..]),
+            ("a.ts", "// SP-X-01\nexport default class C {}\n", &["C"]),
+            ("a.ts", "// SP-X-01\nexport interface I {}\n", &["I"]),
+            ("a.ts", "// SP-X-01\nexport enum E { A }\n", &["E"]),
+            ("a.ts", "// SP-X-01\nexport abstract class C {}\n", &["C"]),
+            (
+                "a.ts",
+                "class C {\n  // SP-X-01\n  @log()\n  m() {}\n}\n",
+                &["C", "m"],
+            ),
+            ("a.js", "// SP-X-01\nconst MAX = 5;\n", &["MAX"]),
+            ("a.js", "// SP-X-01\nexport const f = () => {};\n", &["f"]),
+            ("a.js", "// SP-X-01\nfunction* g() {}\n", &["g"]),
+            ("a.js", "// SP-X-01\ntest('t', () => {});\n", &["t"]),
+            ("a.rs", "/// SP-X-01\n#[test]\nfn f() {}\n", &["f"]),
+            (
+                "a.rs",
+                "/// SP-X-01\n/// more\n#[derive(Debug)]\n// why\nstruct S;\n",
+                &["S"],
+            ),
+            ("a.py", "# SP-X-01\n@dec\ndef f():\n    pass\n", &["f"]),
+            ("a.py", "# SP-X-01\n@dec\nclass C:\n    pass\n", &["C"]),
+            (
+                "a.py",
+                "class C:\n    # SP-X-01\n    def m(self):\n        pass\n",
+                &["C", "m"],
+            ),
+            ("a.ts", "// SP-X-01\ndeclare class C {}\n", &["C"]),
+            ("a.ts", "// SP-X-01\nexport declare class C {}\n", &["C"]),
+            ("a.py", "# SP-X-01\nA = B = 1\n", &["A", "B"]),
+            // A comment ending a line of code describes that line, not the next definition.
+            ("a.rs", "fn f() {} // SP-X-01\nfn g() {}\n", &[]),
+            ("a.ts", "f(); // SP-X-01\nexport function g() {}\n", &[]),
+            ("a.py", "import a  # SP-X-01\ndef g():\n    pass\n", &[]),
+            // The comment above a class belongs to the class alone.
+            (
+                "a.py",
+                "# SP-X-01\nclass C:\n    def m(self):\n        pass\n",
+                &["C"],
+            ),
+        ] {
+            let result = scan_targets(&[("s.md", "#### SP-X-01 仕様\n本文\n"), (path, code)]);
+            let bridges = named_pairs(&result, "bridge");
+            let to: Vec<_> = bridges.iter().map(|(_, to)| *to).collect();
+            assert_eq!(to, expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn code_paths_in_documents_bridge_per_document() {
+        let bridged = |targets: &[(&str, &str)]| -> Vec<(usize, usize)> {
+            let result = scan_targets(targets);
+            let file = |index: &usize| result.sites[index].file;
+            let bridges = result.pairs.iter().filter(|(k, _, _)| *k == "bridge");
+            bridges.map(|(_, a, b)| (file(a), file(b))).collect()
+        };
+        let ts = "export function f() {}\n";
+        for (doc, quoted, code, expected) in [
+            ("docs/s.md", "src/auth.ts", "src/auth.ts", true),
+            ("/r/docs/s.md", "src/auth.ts", "/r/src/auth.ts", true),
+            ("docs/s.md", "../src/auth.ts", "src/auth.ts", true),
+            ("docs/s.md", "auth.ts", "docs/auth.ts", true),
+            ("docs/s.md", ".ci/auth.ts", ".ci/auth.ts", true),
+            ("docs/s.md", "api/auth.ts", "pkg/api/auth.ts", true),
+            ("docs/s.md", "auth.ts", "src/auth.ts", false),
+            ("docs/s.md", "./src/auth.ts", "src/auth.ts", false),
+            ("docs/s.md", "pi/auth.ts", "pkg/api/auth.ts", false),
+        ] {
+            let text = format!("## 設計\n`{quoted}` を使う\n");
+            let expected = if expected { vec![(0, 1)] } else { vec![] };
+            assert_eq!(
+                bridged(&[(doc, &text), (code, ts)]),
+                expected,
+                "{doc} {quoted} {code}"
+            );
+        }
+
+        let text = "## 設計\n`auth.ts` を使う\n";
+        let (a, b) = (("a/n.md", text), ("b/n.md", text));
+        assert_eq!(bridged(&[a, b, ("a/auth.ts", ts)]), [(0, 2)]);
+        assert_eq!(bridged(&[b, a, ("a/auth.ts", ts)]), [(1, 2)]);
+
+        let doc = ("docs/s.md", "## 設計\n`api/auth.ts` を使う\n");
+        let ambiguous = [doc, ("x/api/auth.ts", ts), ("y/api/auth.ts", ts)];
+        assert_eq!(bridged(&ambiguous), []);
+    }
+
+    #[test]
+    fn each_import_reaches_its_own_file_and_no_external_one() {
+        for (importer, code, files, expected) in [
+            (
+                "src/a.rs",
+                "use crate::{markdown::slugify, ir::{self, G as H}};\nfn user() {}\n",
+                &[
+                    ("src/markdown.rs", "fn slugify() {}"),
+                    ("src/ir.rs", "struct G;"),
+                ][..],
+                &["G", "slugify"][..],
+            ),
+            (
+                "src/a/b.rs",
+                "use super::c::X;\nuse self::d::Y;\nfn user() {}\n",
+                &[
+                    ("src/a/c.rs", "struct X;"),
+                    ("src/a/b/d.rs", "struct Y;"),
+                    ("src/c.rs", "struct X;"),
+                ],
+                &["X", "Y"],
+            ),
+            (
+                "src/lib.rs",
+                "mod x;\nuse x::X;\nfn user() {}\n",
+                &[("src/x/mod.rs", "struct X;")],
+                &["X"],
+            ),
+            (
+                "src/a.rs",
+                "use crate::Root;\nuse crate::missing::Root as R;\nfn user() {}\n",
+                &[("src/lib.rs", "struct Other;\nstruct Root;")],
+                &["Root"],
+            ),
+            (
+                "tests/it.rs",
+                "mod common;\nfn user() {}\n",
+                &[("tests/common/mod.rs", "fn help() {}")],
+                &["help"],
+            ),
+            (
+                "src/a.rs",
+                "use std::path::Path;\nuse ::path::Q;\nuse path::P;\nfn user() {}\n",
+                &[("src/path.rs", "fn p() {}")],
+                &[],
+            ),
+            (
+                "src/a.rs",
+                "fn user() {}\nmod tests { use super::*; }\nuse crate::gone::Gone;\n",
+                &[
+                    ("src/lib.rs", "fn root() {}"),
+                    ("src/tests.rs", "fn t() {}"),
+                ],
+                &[],
+            ),
+            (
+                "a.py",
+                "import b, c\ndef user():\n    pass\n",
+                &[
+                    ("b.py", "def fb():\n    pass\n"),
+                    ("c.py", "def fc():\n    pass\n"),
+                ],
+                &["fb", "fc"],
+            ),
+            (
+                "app/a.py",
+                "from config import settings\nfrom pkg import b, c\nfrom .near import n\nfrom .. import up\ndef user():\n    pass\n",
+                &[
+                    ("app/config.py", "class First: pass\nclass settings: pass\n"),
+                    ("lib/settings.py", "class Wrong: pass\n"),
+                    ("pkg/b.py", "class B: pass\n"),
+                    ("pkg/c/__init__.py", "class C: pass\n"),
+                    ("app/near.py", "def n():\n    pass\n"),
+                    ("up.py", "class Up: pass\n"),
+                ],
+                &["B", "C", "Up", "n", "settings"],
+            ),
+            (
+                "src/a.ts",
+                "import { x as y } from './x.js';\nimport { b } from './b';\nimport './c';\nimport { d } from '..';\nfunction user() {}\n",
+                &[
+                    ("src/x.ts", "export class x {}"),
+                    ("src/b/index.tsx", "export class b {}"),
+                    ("src/c.mjs", "class c {}"),
+                    ("index.js", "class d {}"),
+                ],
+                &["b", "c", "d", "x"],
+            ),
+            (
+                "src/a.ts",
+                "import path from 'node:path';\nimport p from 'path';\nimport q from 'lib/path';\nfunction user() {}\n",
+                &[("lib/path.ts", "export class P {}")],
+                &[],
+            ),
+            (
+                "crates/my-crate/tests/it.rs",
+                "use my_crate::config::X;\nfn user() {}\n",
+                &[("crates/my-crate/src/config.rs", "struct X;")],
+                &["X"],
+            ),
+            (
+                "my_crate/src/main.rs",
+                "use my_crate::Y;\nuse other_crate::Z;\nfn user() {}\n",
+                &[
+                    ("my_crate/src/lib.rs", "struct Y;"),
+                    ("other_crate/src/lib.rs", "struct Z;"),
+                ],
+                &["Y", "Z"],
+            ),
+            (
+                "src/bin/tool.rs",
+                "mod helper;\nuse crate::x::X;\nfn user() {}\n",
+                &[
+                    ("src/bin/helper.rs", "fn help() {}"),
+                    ("src/x.rs", "struct X;"),
+                ],
+                &["help"],
+            ),
+            (
+                "src/bin/tool/main.rs",
+                "mod helper;\nfn user() {}\n",
+                &[("src/bin/tool/helper.rs", "fn help() {}")],
+                &["help"],
+            ),
+            (
+                "src/bin/tool/a.rs",
+                "use crate::b::B;\nuse super::Root;\nfn user() {}\n",
+                &[
+                    ("src/bin/tool/b.rs", "struct B;"),
+                    ("src/bin/tool/main.rs", "struct Root;"),
+                    ("src/b.rs", "struct B;"),
+                ],
+                &["B", "Root"],
+            ),
+            (
+                "src/a.rs",
+                "use crate::{Alias, Config};\nfn user() {}\n",
+                &[
+                    (
+                        "src/lib.rs",
+                        "pub use config::Config;\nmod config;\ntype Alias = u8;\n",
+                    ),
+                    ("src/config.rs", "struct First;\nstruct Config;"),
+                ],
+                &["Alias", "Config"],
+            ),
+            (
+                "r/tests/test_a.py",
+                "from pkg.auth import verify\ndef user():\n    pass\n",
+                &[(
+                    "r/src/pkg/auth.py",
+                    "def first(): pass\ndef verify(): pass\n",
+                )],
+                &["verify"],
+            ),
+            // An import naming the file itself does not fall through to a namesake above it.
+            (
+                "app/json.py",
+                "import json\ndef user():\n    pass\n",
+                &[("json.py", "def load(): pass\n")],
+                &[],
+            ),
+        ] {
+            let mut targets = vec![(importer, code)];
+            targets.extend(files);
+            let result = scan_targets(&targets);
+            let mut imported = named_pairs(&result, "import");
+            imported.retain(|(_, to)| *to == "user");
+            let from: Vec<_> = imported.iter().map(|(from, _)| *from).collect();
+            assert_eq!(from, expected, "{importer} {code}");
+        }
+    }
+
+    #[test]
+    fn imported_names_carry_their_own_drift() {
+        let config = |a, limit| {
+            format!("export const A = {a};\nexport const LIMIT = {limit};\nexport type T = 1;\n")
+        };
+        let named = "import { LIMIT } from './config';\nexport function f(x) { return x; }\n";
+        let whole = "import * as c from './config';\nexport function f(x) { return x; }\n";
+        let unknown = "import { Other } from './config';\nexport function f(x) { return x; }\n";
+        for (user, new, expected) in [
+            (named, config(1, 10), &[("LIMIT", "f")][..]),
+            (named, config(2, 5), &[]),
+            (whole, config(1, 10), &[("LIMIT", "f")]),
+            (whole, config(2, 5), &[("A", "f")]),
+            (unknown, config(1, 10), &[("LIMIT", "f")]),
+        ] {
+            let result = scan_versions(
+                &[("config.ts", &config(1, 5)), ("user.ts", user)],
+                &[("config.ts", &new), ("user.ts", user)],
+            );
+            assert_eq!(drifts(&result), expected, "{user} {new}");
+        }
+    }
+
+    #[test]
+    fn imports_reach_every_definition_using_the_name() {
+        for (path, source_old, source_new, user, expected) in [
+            (
+                ["config.ts", "user.ts"],
+                "export const LIMIT = 1;\n",
+                "export const LIMIT = 2;\n",
+                "import { LIMIT } from './config';\nexport const first = 1;\nexport function f(x) { return x < LIMIT; }\nexport const g = () => LIMIT;\n",
+                &["f", "g"][..],
+            ),
+            (
+                ["config.ts", "user.ts"],
+                "export const LIMIT = 1;\n",
+                "export const LIMIT = 2;\n",
+                "import { LIMIT as cap } from './config';\nexport const LIMITS = 1;\nexport const LIMIT = 3;\nexport const g = cap;\n",
+                &["g"],
+            ),
+            (
+                ["config.ts", "user.ts"],
+                "export const LIMIT = 1;\n",
+                "export const LIMIT = 2;\n",
+                "import * as c from './config';\nexport const first = 1;\nexport const g = c.LIMIT;\n",
+                &["g"],
+            ),
+            (
+                ["config.ts", "user.ts"],
+                "export default class C { x = 1 }\n",
+                "export default class C { x = 2 }\n",
+                "import D, { other } from './config';\nexport const first = 1;\nexport const g = new D();\n",
+                // Nothing uses `other`, so the first definition stands for that import.
+                &["first", "g"],
+            ),
+            (
+                ["config.py", "user.py"],
+                "LIMIT = 1\n",
+                "LIMIT = 2\n",
+                "from config import LIMIT as cap\nfirst = 1\ndef f():\n    return cap\n",
+                &["f"],
+            ),
+            (
+                ["config.py", "user.py"],
+                "LIMIT = 1\n",
+                "LIMIT = 2\n",
+                "import config\nfirst = 1\ndef f():\n    return config.LIMIT\n",
+                &["f"],
+            ),
+            (
+                ["src/config.rs", "src/user.rs"],
+                "const LIMIT: u8 = 1;\n",
+                "const LIMIT: u8 = 2;\n",
+                "use crate::config::{LIMIT as CAP};\nfn first() {}\nfn f() -> u8 { CAP }\n",
+                &["f"],
+            ),
+            (
+                ["src/config.rs", "src/user.rs"],
+                "const LIMIT: u8 = 1;\n",
+                "const LIMIT: u8 = 2;\n",
+                "use crate::config::{self};\nfn first() {}\nfn f() -> u8 { config::LIMIT }\n",
+                &["f"],
+            ),
+        ] {
+            let [config, importer] = path;
+            let result = scan_versions(
+                &[(config, source_old), (importer, user)],
+                &[(config, source_new), (importer, user)],
+            );
+            let to: Vec<_> = drifts(&result).into_iter().map(|(_, to)| to).collect();
+            assert_eq!(to, expected, "{user}");
+        }
+    }
+
+    #[test]
+    fn import_drift_continues_past_a_changed_or_unrelated_first_definition() {
+        for (files, [a, b, c]) in [
+            (
+                ["a.ts", "b.ts", "c.ts"],
+                [
+                    "export const X = 1;\n",
+                    "import { X } from './a';\nexport const helper = 1;\nexport const main = X + 1;\n",
+                    "import { main } from './b';\nexport const top = main + 1;\n",
+                ],
+            ),
+            (
+                ["a.py", "b.py", "c.py"],
+                [
+                    "X = 1\n",
+                    "from a import X\nhelper = 1\nmain = X + 1\n",
+                    "from b import main\ntop = main + 1\n",
+                ],
+            ),
+            (
+                ["src/a.rs", "src/b.rs", "src/c.rs"],
+                [
+                    "const X: u8 = 1;\n",
+                    "use crate::a::X;\nconst helper: u8 = 1;\nconst main: u8 = X + 1;\n",
+                    "use crate::b::main;\nconst top: u8 = main + 1;\n",
+                ],
+            ),
+        ] {
+            let changed = a.replace('1', "2");
+            let old = [(files[0], a), (files[1], b), (files[2], c)];
+            let new = [(files[0], changed.as_str()), old[1], old[2]];
+            let result = scan_versions(&old, &new);
+            assert_eq!(drifts(&result), [("X", "main"), ("X", "top")], "{b}");
+        }
+
+        let user = |n| {
+            format!(
+                "import {{ LIMIT }} from './config';\nexport const first = {n};\nexport const f = (x) => x < LIMIT;\n"
+            )
+        };
+        let result = scan_versions(
+            &[
+                ("config.ts", "export const LIMIT = 1;\n"),
+                ("user.ts", &user(1)),
+            ],
+            &[
+                ("config.ts", "export const LIMIT = 2;\n"),
+                ("user.ts", &user(2)),
+            ],
+        );
+        assert_eq!(drifts(&result), [("LIMIT", "f")]);
+    }
+
+    #[test]
+    fn cyclic_imports_of_an_undefined_name_end_at_the_file() {
+        let result = scan_targets(&[
+            ("a.py", "from b import x\ndef fa():\n    return x\n"),
+            ("b.py", "from a import x\ndef fb():\n    return x\n"),
+        ]);
+        assert_eq!(named_pairs(&result, "import"), [("fa", "fb"), ("fb", "fa")]);
+    }
+
+    #[test]
+    fn a_file_importing_itself_through_a_reexport_is_no_dependency() {
+        for targets in [
+            [
+                (
+                    "src/lib.rs",
+                    "mod config;\npub use config::Foo;\nfn root() {}\n",
+                ),
+                (
+                    "src/config.rs",
+                    "pub struct Foo;\nmod tests { use crate::Foo; fn t() { Foo; } }\n",
+                ),
+            ],
+            [
+                (
+                    "index.ts",
+                    "import { Foo } from './config';\nexport { Foo };\n",
+                ),
+                (
+                    "config.ts",
+                    "import { Foo as Self } from './index';\nexport class Foo {}\nexport const t = Self;\n",
+                ),
+            ],
+            [
+                ("pkg/__init__.py", "from .config import Foo\n"),
+                (
+                    "pkg/config.py",
+                    "from pkg import Foo as Own\nclass Foo: pass\nt = Own\n",
+                ),
+            ],
+        ] {
+            let result = scan_targets(&targets);
+            let own = |a: &usize, b: &usize| result.sites[a].file == result.sites[b].file;
+            let own_imports: Vec<_> = result
+                .pairs
+                .iter()
+                .filter(|(kind, a, b)| *kind == "import" && own(a, b))
+                .collect();
+            assert!(own_imports.is_empty(), "{targets:?} {own_imports:?}");
+        }
+    }
+
+    #[test]
+    fn associated_types_are_not_definitions() {
+        for (code, indexed) in [
+            ("type A = u8;", 1),
+            ("mod m { type A = u8; }", 1),
+            ("trait T { type A; }", 1),
+            ("struct S;\nimpl Iterator for S { type Item = u8; }", 1),
+        ] {
+            assert_eq!(scan_targets(&[("a.rs", code)]).indexed, indexed, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_method_in_a_constant_initializer_keeps_its_own_calls() {
+        let code = "function save() {}\nconst o = { m() { save(); } };\n";
+        let result = scan_targets(&[("a.js", code)]);
+        assert_eq!(named_pairs(&result, "call"), [("save", "m")]);
+    }
+
+    #[test]
+    fn calls_in_a_constant_initializer_belong_to_the_constant() {
+        for (path, code) in [
+            (
+                "a.ts",
+                "function save() {}\nexport const handler = wrap(async () => { save(); });\n",
+            ),
+            (
+                "a.js",
+                "function save() {}\nconst handler = { run: () => save(), 7: 30 };\nfunction f() { return 30; }\n",
+            ),
+            ("a.py", "def save(): pass\nhandler = save()\n"),
+            ("a.rs", "fn save() {}\nstatic handler: T = save();\n"),
+        ] {
+            let result = scan_targets(&[(path, code)]);
+            assert_eq!(named_pairs(&result, "call"), [("save", "handler")]);
+            assert_eq!(result.pairs.len(), 1, "{code}");
+        }
+    }
+
+    #[test]
+    fn anonymous_callbacks_belong_to_the_enclosing_definition() {
+        let callee = "function g() {}\n";
+        for (code, calls, dry) in [
+            ("function f(xs) { xs.forEach((x) => g(x, 30)); }", 1, 1),
+            ("const f = (a) => (b) => g(b, 30);", 1, 1),
+            ("test('f', () => { expect(() => g(30)).toThrow(); });", 1, 1),
+            (
+                "test('f', () => { const h = () => g(30); function i() { h(); } });",
+                1,
+                1,
+            ),
+            ("class C { f = () => { g(30); }; }", 1, 1),
+            ("class C { static #f = function () { g(30); }; }", 1, 1),
+            ("function* f() { g(30); }", 1, 1),
+            ("const f = function* () { g(30); };", 1, 1),
+            // Nested definitions are indexed themselves, and only once.
+            ("function o() { const f = () => g(30); }", 1, 1),
+            ("function o() { return { f() { g(30); } }; }", 1, 1),
+            ("function o() { class C { f() { g(30); } } }", 1, 1),
+        ] {
+            for path in ["a.js", "a.ts"] {
+                let code = format!("{callee}{code}\nfunction thirty() {{ return 30; }}\n");
+                let result = scan_targets(&[(path, &code)]);
+                let name = if code.contains("#f") { "#f" } else { "f" };
+                assert_eq!(
+                    named_pairs(&result, "call"),
+                    vec![("g", name); calls],
+                    "{code}"
+                );
+                assert_eq!(named_pairs(&result, "dry").len(), dry, "{code}");
+            }
+        }
+    }
+
+    #[test]
+    fn python_module_constants_are_definitions() {
+        let spec = "#### SP-RETRY-01 再試行\n上限は `MAX_RETRY` 回。\n";
+        let config = |n| format!("# SP-RETRY-01\nMAX_RETRY = {n}\n");
+        let user = "from config import MAX_RETRY\ndef f():\n    return MAX_RETRY\n";
+        let result = scan_versions(
+            &[("s.md", spec), ("config.py", &config(3)), ("a.py", user)],
+            &[("s.md", spec), ("config.py", &config(5)), ("a.py", user)],
+        );
+        assert_eq!(
+            named_pairs(&result, "bridge"),
+            [("SP-RETRY-01", "MAX_RETRY")]
+        );
+        assert_eq!(named_pairs(&result, "import"), [("MAX_RETRY", "f")]);
+        assert_eq!(drifts(&result), [("MAX_RETRY", "f")]);
+
+        let comment_only = scan_targets(&[("config.py", "# SP-GONE-01\nLIMIT: int = 5\n")]);
+        assert_eq!(comment_only.unresolved, ["SP-GONE-01"]);
+        // Only module-level names with a value are constants.
+        let others = "x: int\ny.z = 1\ndef f():\n    local = 1\nclass C:\n    attr = 1\n";
+        assert_eq!(scan_targets(&[("a.py", others)]).indexed, 2);
+    }
+
+    #[test]
+    fn a_test_title_is_not_a_callee() {
+        let result = scan_targets(&[
+            ("auth.ts", "export function verifyToken() {}\n"),
+            ("login.ts", "export function login() { verifyToken(); }\n"),
+            (
+                "auth.test.ts",
+                "test('verifyToken', () => { verifyToken(); });\n",
+            ),
+            ("s.md", "## 設計\n`verifyToken` を使う\n"),
+        ]);
+        assert_eq!(
+            result.pairs,
+            BTreeSet::from([("call", 0, 1), ("call", 0, 2), ("bridge", 3, 0)])
+        );
+    }
+
+    #[test]
+    fn code_files_without_one_previous_file_are_disclosed() {
+        let ts = "export function f() {}\n";
+        let result = scan_versions(
+            &[("old/index.ts", ts), ("old/b.py", "B = 1\n")],
+            &[
+                ("cur/a/index.ts", ts),
+                ("cur/b/index.ts", ts),
+                ("cur/b.py", "B = 1\n"),
+                ("cur/new.rs", "fn f() {}"),
+            ],
+        );
+        assert_eq!(result.uncompared_files, [0, 1, 3]);
+    }
+
+    #[test]
+    fn only_test_attributes_put_rust_code_in_the_test_layer() {
+        for (attribute, expected) in [
+            ("#[test]", ir::Layer::Test),
+            ("#[tokio::test]", ir::Layer::Test),
+            ("#[rstest]", ir::Layer::Test),
+            ("#[tokio::test(flavor = \"multi_thread\")]", ir::Layer::Test),
+            ("#[cfg(test)]", ir::Layer::Test),
+            ("#[cfg(all(unix, test))]", ir::Layer::Test),
+            ("#[test]\n#[ignore]", ir::Layer::Test),
+            ("#[cfg(not(test))]", ir::Layer::Impl),
+            ("#[cfg(any(unix, not(test)))]", ir::Layer::Impl),
+            ("#[cfg(feature = \"latest\")]", ir::Layer::Impl),
+            ("#[cfg_attr(test, inline)]", ir::Layer::Impl),
+            ("#[inline]", ir::Layer::Impl),
+        ] {
+            let text = format!("{attribute}\nfn f() {{}}\n");
+            let graph = extract::extract_targets(vec![source("src/a.rs", &text)], &BTreeSet::new());
+            assert_eq!(graph.unwrap().nodes[0].layer, expected, "{attribute}");
         }
     }
 }

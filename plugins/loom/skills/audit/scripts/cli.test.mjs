@@ -286,3 +286,13 @@ test('candidates は TypeScript コードと文書↔コードの橋・多段ド
   assert.ok(r.drift_paths.some((d) => d.from === 0 && d.to === 3 && d.path.length === 4))
   assert.notEqual(cli('candidates', '--target', putFile(repo, 'bad.ts', 'function broken( {')).code, 0)
 })
+
+test('candidates は文書に書いたリポジトリ相対のコードパスと、コメントだけの ID 参照から橋を張る', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const design = putFile(repo, 'docs/design.md', '## 認証\n実装は `src/auth.ts` に置く。\n')
+  const spec = putFile(repo, 'docs/spec.md', '#### SP-AUTH-01 仕様\n期限を検証する。\n')
+  const authTs = putFile(repo, 'src/auth.ts', '// SP-AUTH-01\nexport function verify(d: number) { return d <= 30; }\n')
+  const r = cli('candidates', '--target', design, '--target', spec, '--target', authTs)
+  assert.equal(r.code, 0, r.error)
+  assert.deepEqual(r.pairs, [['bridge', 0, 2], ['bridge', 1, 2]])
+})

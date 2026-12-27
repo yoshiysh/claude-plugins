@@ -119,11 +119,41 @@ pub struct PendingCall {
     pub callee_name: String,
 }
 
-/// Pending code import from `importer_file` to a raw module/path specifier.
+/// File that an import may refer to, as resolved by the rules of the source language.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ImportCandidate {
+    /// Normalized path (`path::normalize`).
+    pub path: String,
+    /// Imported definition, outermost name first; empty when the file is imported as a whole.
+    pub names: Vec<String>,
+    /// The file is the imported one only if it defines one of `names`.
+    pub requires_name: bool,
+}
+
+impl ImportCandidate {
+    pub fn new(path: String, names: &[&str]) -> Self {
+        Self {
+            path,
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+            requires_name: false,
+        }
+    }
+}
+
+/// Pending import of one name or file; the first candidate among the analyzed files is used.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PendingImport {
     pub importer_file: usize,
-    pub raw_specifier: String,
+    /// Name the importer uses for what it imports; `None` when the import binds no single name.
+    pub binding: Option<String>,
+    pub candidates: Vec<ImportCandidate>,
+}
+
+/// Path of a code file quoted in a document node.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingCodePath {
+    pub doc_node: usize,
+    pub raw_path: String,
 }
 
 /// Pending doc ID reference found inside a code symbol or its leading comments.
@@ -170,6 +200,8 @@ pub struct GraphIr {
     pub pending_calls: Vec<PendingCall>,
     /// Pending module/file imports to resolve against `files` and `file_entry_nodes`.
     pub pending_imports: Vec<PendingImport>,
+    /// Pending code file paths quoted in documents.
+    pub pending_code_paths: Vec<PendingCodePath>,
     /// Pending doc ID references found inside code comments/bodies.
     pub pending_doc_refs: Vec<PendingDocRef>,
     pub edges: BTreeSet<Edge>,
@@ -179,14 +211,19 @@ pub struct GraphIr {
 impl GraphIr {
     /// Add a node and return its index.
     pub fn push_node(&mut self, node: Node) -> usize {
-        let index = self.nodes.len();
-        self.file_entry_nodes.entry(node.file).or_insert(index);
         if node.kind.is_code() {
             self.symbol_defs
                 .entry(node.name.clone())
                 .or_default()
-                .push(index);
+                .push(self.nodes.len());
         }
+        self.push_uncallable_node(node)
+    }
+
+    /// Add a node whose name is a title that code cannot refer to, and return its index.
+    pub fn push_uncallable_node(&mut self, node: Node) -> usize {
+        let index = self.nodes.len();
+        self.file_entry_nodes.entry(node.file).or_insert(index);
         self.nodes.push(node);
         index
     }
