@@ -188,19 +188,40 @@ for (const [eol, name] of [['\n', 'LF'], ['\r\n', 'CRLF']]) {
   }
 }
 
-test('candidates は cargo の起動・入力の失敗と stderr の理由を両方返す', (t) => {
+test('candidates はビルド済みバイナリを再利用し、cargo や実行体の失敗理由を返す', (t) => {
   const { repo } = setup(t, { init: false, goal: null })
-  const target = putFile(repo, 'big.md', 'x\n'.repeat(500_000))
+  const small = putFile(repo, 'pr.md', 'PR-A01 保管期間は90日')
+  const big = putFile(repo, 'big.md', 'x\n'.repeat(500_000))
   const bin = path.join(repo, 'bin')
   mkdirSync(bin)
-  const before = process.env.PATH
-  t.after(() => { process.env.PATH = before })
+  const beforePath = process.env.PATH
+  const beforeTarget = process.env.CARGO_TARGET_DIR
+  t.after(() => {
+    process.env.PATH = beforePath
+    if (beforeTarget === undefined) delete process.env.CARGO_TARGET_DIR
+    else process.env.CARGO_TARGET_DIR = beforeTarget
+  })
+
+  // 初回ビルド済みの既定 target で 1 回実行した後、PATH から cargo を消してもバイナリ直接実行で通る
+  assert.equal(cli('candidates', '--target', small).code, 0)
   process.env.PATH = bin
-  const missing = cli('candidates', '--target', target)
+  const reused = cli('candidates', '--target', small)
+  assert.equal(reused.code, 0, reused.error)
+  assert.equal(reused.mode, 'candidates_only')
+
+  // 未ビルドの CARGO_TARGET_DIR で cargo が無ければ ENOENT を返す
+  const freshTarget = path.join(repo, 'target')
+  process.env.CARGO_TARGET_DIR = freshTarget
+  const missing = cli('candidates', '--target', small)
   assert.equal(missing.code, 1)
   assert.match(missing.error, /ENOENT/)
-  writeFileSync(path.join(bin, 'cargo'), '#!/bin/sh\necho "stdin を読まない理由" >&2\nexit 1\n', { mode: 0o755 })
-  const unread = cli('candidates', '--target', target)
+
+  // バイナリが stdin を読まずに落ちたときは EPIPE と stderr の理由を両方返す
+  const releaseDir = path.join(freshTarget, 'release')
+  mkdirSync(releaseDir, { recursive: true })
+  const fakeBin = path.join(releaseDir, process.platform === 'win32' ? 'audit-graph.exe' : 'audit-graph')
+  writeFileSync(fakeBin, '#!/bin/sh\necho "stdin を読まない理由" >&2\nexit 1\n', { mode: 0o755 })
+  const unread = cli('candidates', '--target', big)
   assert.equal(unread.code, 1)
   assert.match(unread.error, /EPIPE/)
   assert.match(unread.error, /stdin を読まない理由/)
