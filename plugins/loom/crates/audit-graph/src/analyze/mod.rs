@@ -3,7 +3,8 @@
 
 use crate::{
     extract::markdown::slugify,
-    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, Scope},
+    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope},
+    path,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
@@ -75,7 +76,7 @@ pub struct Scan {
     pub numeric_conflicts: Vec<NumericConflict>,
     pub same_file_overlaps: Vec<(usize, usize)>,
     pub drift_paths: Vec<DriftPath>,
-    /// Files whose sections were not compared because no single `previous` file matches them
+    /// Files whose sections or code definitions were not compared because no single `previous` file matches them
     /// (always empty without `previous`).
     pub uncompared_files: Vec<usize>,
 }
@@ -108,35 +109,9 @@ fn too_common(shared: usize, total: usize) -> bool {
     shared > (total / 2).clamp(4, 32)
 }
 
-fn normalize_rel_path(from_file: &str, rel: &str) -> String {
-    let base_dir = match from_file.rsplit_once(['/', '\\']) {
-        Some((dir, _)) => dir,
-        None => "",
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    let combined = if rel.starts_with('/') || base_dir.is_empty() {
-        rel.to_owned()
-    } else {
-        format!("{base_dir}/{rel}")
-    };
-    for seg in combined.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
-}
-
 fn resolve_file_index(files: &[String], from_file: usize, file_part: &str) -> Option<usize> {
-    let normalized = normalize_rel_path(&files[from_file], file_part);
-    if let Some(idx) = files
-        .iter()
-        .position(|f| normalize_rel_path("", f) == normalized)
-    {
+    let normalized = path::join(path::directory(&files[from_file]), file_part);
+    if let Some(idx) = files.iter().position(|f| path::normalize(f) == normalized) {
         return Some(idx);
     }
     let suffix = format!("/{normalized}");
@@ -144,7 +119,7 @@ fn resolve_file_index(files: &[String], from_file: usize, file_part: &str) -> Op
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            let nf = normalize_rel_path("", f);
+            let nf = path::normalize(f);
             nf == normalized || nf.ends_with(&suffix)
         })
         .map(|(i, _)| i);
@@ -173,8 +148,8 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
-/// Resolved markdown link: a change anywhere in `scope` may require updating `from`.
-struct DocLink {
+/// Resolved markdown link or import: a change anywhere in `scope` may require updating `from`.
+struct Dependency {
     scope: Scope,
     from: usize,
 }
@@ -188,12 +163,7 @@ fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, Link
             .ok_or(LinkFailure::FileNotInTargets)?
     };
     if anchor.is_empty() {
-        return Ok(Scope {
-            file,
-            start: 1,
-            end: usize::MAX,
-            node: ir.nodes.iter().position(|n| n.file == file),
-        });
+        return Ok(ir.file_scope(file));
     }
     let anchor = percent_decode(anchor);
     let slug = slugify(&anchor);
@@ -205,7 +175,7 @@ fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, Link
 }
 
 /// Resolve pending links, adding one edge per link from the node representing its target.
-fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<UnresolvedLink>) {
+fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<Dependency>, BTreeSet<UnresolvedLink>) {
     let mut resolved = Vec::new();
     let mut unresolved = BTreeSet::new();
     for link in std::mem::take(&mut ir.pending_links) {
@@ -213,7 +183,7 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<Unresolve
         let from_file = ir.nodes[from].file;
         match resolve_link(ir, from_file, &link.raw_target) {
             Ok(scope) => {
-                let own_file = scope.file == from_file && scope.end == usize::MAX;
+                let own_file = scope == ir.file_scope(from_file);
                 if !own_file {
                     if let Some(node) = scope.node.filter(|&node| node != from) {
                         // Upstream -> downstream: if the linked target changes, `from` may be stale.
@@ -223,7 +193,7 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<Unresolve
                             to: from,
                         });
                     }
-                    resolved.push(DocLink { scope, from });
+                    resolved.push(Dependency { scope, from });
                 }
             }
             Err(reason) => {
@@ -237,6 +207,264 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<Unresolve
         }
     }
     (resolved, unresolved)
+}
+
+/// Resolve a code path quoted in `from_file`.
+///
+/// A bare name or an explicitly relative path starts at the document's directory. Any other path
+/// may start at a parent directory (such as the repository root), or name a file by its unique
+/// trailing segments.
+fn resolve_code_path(
+    files: &BTreeMap<String, usize>,
+    from_file: &str,
+    raw_path: &str,
+) -> Option<usize> {
+    let from = path::normalize(from_file);
+    if !raw_path.contains('/') || ["/", "./", "../"].iter().any(|p| raw_path.starts_with(p)) {
+        let resolved = path::join(path::directory(&from), raw_path);
+        return files.get(&resolved).copied();
+    }
+    let mut starts = path::directories(&from);
+    if let Some(&file) = starts.find_map(|dir| files.get(&path::join(dir, raw_path))) {
+        return Some(file);
+    }
+    let suffix = format!("/{}", path::normalize(raw_path));
+    let mut matches = files.iter().filter(|(file, _)| file.ends_with(&suffix));
+    let (_, &file) = matches.next()?;
+    matches.next().is_none().then_some(file)
+}
+
+/// What an import refers to: definitions, and whole files where no definition can be named.
+/// Several when a re-exporting file binds the name more than once.
+#[derive(Clone, Default)]
+struct Imported {
+    definitions: BTreeSet<usize>,
+    files: BTreeSet<usize>,
+}
+
+impl Imported {
+    fn is_empty(&self) -> bool {
+        self.definitions.is_empty() && self.files.is_empty()
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.definitions.extend(other.definitions);
+        self.files.extend(other.files);
+    }
+}
+
+/// What each `(file, name)` re-exports, or `None` while it is being resolved.
+type Reexports<'a> = BTreeMap<(usize, &'a str), Option<Imported>>;
+
+/// Lookup tables for resolving the pending imports of `ir`.
+struct Imports<'a> {
+    ir: &'a GraphIr,
+    /// Normalized path to file index.
+    files: BTreeMap<String, usize>,
+    /// Imports by the file and name they bind, to follow re-exports.
+    bindings: BTreeMap<(usize, &'a str), Vec<&'a PendingImport>>,
+    /// Code definitions by file and word in their body.
+    words: BTreeMap<(usize, &'a str), BTreeSet<usize>>,
+}
+
+impl<'a> Imports<'a> {
+    fn new(ir: &'a GraphIr, files: BTreeMap<String, usize>) -> Self {
+        let mut bindings: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for import in &ir.pending_imports {
+            if let Some(name) = &import.binding {
+                bindings
+                    .entry((import.importer_file, name.as_str()))
+                    .or_default()
+                    .push(import);
+            }
+        }
+        let mut words: BTreeMap<_, BTreeSet<usize>> = BTreeMap::new();
+        for (index, node) in ir
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind.is_code())
+        {
+            let body = node.body.as_deref().unwrap_or_default();
+            for word in body.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$') {
+                let key = (node.file, word);
+                if bindings.contains_key(&key) {
+                    words.entry(key).or_default().insert(index);
+                }
+            }
+        }
+        Self {
+            ir,
+            files,
+            bindings,
+            words,
+        }
+    }
+
+    /// Definitions using the imported name, or the file entry when none is known to use it.
+    fn importers(&self, import: &PendingImport) -> Vec<usize> {
+        let file = import.importer_file;
+        let users = import
+            .binding
+            .as_deref()
+            .and_then(|name| self.words.get(&(file, name)));
+        match users {
+            Some(users) => users.iter().copied().collect(),
+            None => self
+                .ir
+                .file_entry_nodes
+                .get(&file)
+                .copied()
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// What `import` brings in from other files. A file may import from itself, directly or
+    /// through a re-export, but that is no dependency between files.
+    fn imported(&self, import: &'a PendingImport) -> Imported {
+        let mut imported = self.resolve(import, &mut Reexports::new());
+        let own = import.importer_file;
+        imported
+            .definitions
+            .retain(|&node| self.ir.nodes[node].file != own);
+        imported.files.remove(&own);
+        imported
+    }
+
+    /// Resolve to the first candidate that exists, which may be in the importing file itself.
+    fn resolve(&self, import: &'a PendingImport, reexports: &mut Reexports<'a>) -> Imported {
+        let mut imported = Imported::default();
+        for candidate in &import.candidates {
+            let Some(&file) = self.files.get(&candidate.path) else {
+                continue;
+            };
+            for name in &candidate.names {
+                let defined = self.ir.symbol_defs.get(name).into_iter().flatten().copied();
+                imported
+                    .definitions
+                    .extend(defined.filter(|&n| self.ir.nodes[n].file == file));
+                if !imported.is_empty() {
+                    return imported;
+                }
+            }
+            for name in &candidate.names {
+                imported.extend(self.reexported((file, name), reexports));
+                if !imported.is_empty() {
+                    return imported;
+                }
+            }
+            if !candidate.requires_name {
+                imported.files.insert(file);
+                return imported;
+            }
+        }
+        imported
+    }
+
+    /// What the imports binding a name in a file bring in. A name on a cycle of re-exports adds
+    /// nothing while it is still being resolved.
+    fn reexported(&self, key: (usize, &'a str), reexports: &mut Reexports<'a>) -> Imported {
+        if let Some(known) = reexports.get(&key) {
+            return known.clone().unwrap_or_default();
+        }
+        reexports.insert(key, None);
+        let mut imported = Imported::default();
+        for import in self.bindings.get(&key).into_iter().flatten() {
+            imported.extend(self.resolve(import, reexports));
+        }
+        // Leading back here without a definition says nothing about the name.
+        imported.files.remove(&key.0);
+        reexports.insert(key, Some(imported.clone()));
+        imported
+    }
+}
+
+/// Resolve pending code relations into edges, returning the dependencies on whole files.
+fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Vec<Dependency> {
+    let mut dependencies = Vec::new();
+    let mut files: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, file) in ir.files.iter().enumerate() {
+        files.entry(path::normalize(file)).or_insert(index);
+    }
+
+    // 1. Function/method calls (`callee -> caller`).
+    for call in std::mem::take(&mut ir.pending_calls) {
+        for &callee in ir.symbol_defs.get(&call.callee_name).into_iter().flatten() {
+            if callee != call.caller_node {
+                ir.edges.insert(Edge {
+                    kind: EdgeKind::Call,
+                    from: callee,
+                    to: call.caller_node,
+                });
+            }
+        }
+    }
+
+    // 2. Imports (`imported definition or file entry -> importing definition`).
+    let imports = Imports::new(ir, files);
+    let mut import_edges = Vec::new();
+    for import in &ir.pending_imports {
+        let importers = imports.importers(import);
+        let imported = imports.imported(import);
+        let mut sources = imported.definitions;
+        for file in imported.files {
+            let scope = ir.file_scope(file);
+            dependencies.extend(importers.iter().map(|&from| Dependency { scope, from }));
+            sources.extend(scope.node);
+        }
+        for from in sources {
+            import_edges.extend(importers.iter().map(|&to| Edge {
+                kind: EdgeKind::Import,
+                from,
+                to,
+            }));
+        }
+    }
+    let files = imports.files;
+    ir.edges.extend(import_edges);
+    ir.pending_imports.clear();
+
+    // 3. Cross-layer bridges from code comments referencing doc IDs (`doc_node -> code_node`).
+    for r in std::mem::take(&mut ir.pending_doc_refs) {
+        if let Some(&doc_node) = ir.definitions.get(&r.doc_id) {
+            ir.edges.insert(Edge {
+                kind: EdgeKind::CrossLayerBridge,
+                from: doc_node,
+                to: r.code_node,
+            });
+        } else {
+            unresolved.insert(r.doc_id);
+        }
+    }
+
+    // 4. Cross-layer bridges from doc backtick identifiers matching code symbols.
+    for (ident, doc_nodes) in &ir.features.doc_identifiers {
+        for &symbol in ir.symbol_defs.get(ident).into_iter().flatten() {
+            for &doc_node in doc_nodes {
+                ir.edges.insert(Edge {
+                    kind: EdgeKind::CrossLayerBridge,
+                    from: doc_node,
+                    to: symbol,
+                });
+            }
+        }
+    }
+
+    // 5. Cross-layer bridges from code file paths quoted in documents.
+    for quoted in std::mem::take(&mut ir.pending_code_paths) {
+        let from_file = &ir.files[ir.nodes[quoted.doc_node].file];
+        if let Some(file) = resolve_code_path(&files, from_file, &quoted.raw_path)
+            && let Some(&entry) = ir.file_entry_nodes.get(&file)
+        {
+            ir.edges.insert(Edge {
+                kind: EdgeKind::CrossLayerBridge,
+                from: quoted.doc_node,
+                to: entry,
+            });
+        }
+    }
+    dependencies
 }
 
 /// Pair current files with previous ones by longest common path suffix.
@@ -284,7 +512,7 @@ struct Drift {
 fn compute_drift(
     current: &GraphIr,
     previous: &GraphIr,
-    links: &[DocLink],
+    dependencies: &[Dependency],
 ) -> Result<Drift, String> {
     let mut drift = Drift {
         paths: Vec::new(),
@@ -294,27 +522,30 @@ fn compute_drift(
         return Ok(drift);
     }
     let files = match_files(&current.files, &previous.files);
-    let old_sections: BTreeMap<_, _> = previous
+    let old_by_file_key: BTreeMap<_, _> = previous
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.kind == NodeKind::DocSection)
-        .map(|(i, n)| ((n.file, n.name.as_str(), n.occurrence), i))
+        .filter(|(_, n)| n.kind != NodeKind::DocItem)
+        .map(|(i, n)| ((n.file, n.kind, n.name.as_str(), n.occurrence), i))
         .collect();
     let mut uncompared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut unchanged = BTreeSet::new();
     for (idx, node) in current.nodes.iter().enumerate() {
         let old = match node.kind {
-            NodeKind::Symbol => None,
             NodeKind::DocItem => previous.definitions.get(&node.name),
-            NodeKind::DocSection => match files.get(&node.file) {
-                Some(&file) => old_sections.get(&(file, node.name.as_str(), node.occurrence)),
-                None => {
-                    uncompared.insert(node.file);
-                    None
+            NodeKind::DocSection | NodeKind::Symbol | NodeKind::TypeDef | NodeKind::ConstDef => {
+                match files.get(&node.file) {
+                    Some(&file) => {
+                        old_by_file_key.get(&(file, node.kind, node.name.as_str(), node.occurrence))
+                    }
+                    None => {
+                        uncompared.insert(node.file);
+                        None
+                    }
                 }
-            },
+            }
         };
         let Some(&old) = old else { continue };
         if node.body == previous.nodes[old].body {
@@ -333,7 +564,7 @@ fn compute_drift(
     for edge in &current.edges {
         adj.entry(edge.from).or_default().insert(edge.to);
     }
-    for DocLink { scope, from } in links {
+    for Dependency { scope, from } in dependencies {
         for (idx, node) in current.nodes.iter().enumerate() {
             if node.file == scope.file && node.start <= scope.end && scope.start <= node.end {
                 budget.spend()?;
@@ -419,11 +650,7 @@ fn share<'a>(
 
 /// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
 fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
-    let total = ir
-        .nodes
-        .iter()
-        .filter(|n| n.kind != NodeKind::Symbol)
-        .count();
+    let total = ir.nodes.iter().filter(|n| n.kind.is_doc()).count();
     let mut budget = Budget::new();
     let mut shared = BTreeMap::new();
     let ignored_grams = share(
@@ -478,8 +705,9 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
 /// and N-hop drift paths.
 pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, String> {
-    let unresolved = current.resolve_refs();
-    let (doc_links, unresolved_links) = resolve_markdown_links(&mut current);
+    let mut unresolved = current.resolve_refs();
+    let (mut dependencies, unresolved_links) = resolve_markdown_links(&mut current);
+    dependencies.extend(resolve_code_edges(&mut current, &mut unresolved));
 
     let mut pairs = BTreeSet::new();
     let mut budget = Budget::new();
@@ -530,7 +758,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
     }
 
     let documents = compare_documents(&current)?;
-    let drift = compute_drift(&current, previous, &doc_links)?;
+    let drift = compute_drift(&current, previous, &dependencies)?;
     let stale_pairs: BTreeSet<(usize, usize)> =
         drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
@@ -545,11 +773,29 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
     for ((a, b), kinds) in edge_pairs {
         let is_pr_sp =
             current.nodes[a].layer == Layer::Prd && current.nodes[b].layer == Layer::Spec;
-        let named = kinds.iter().any(|&kind| kind != EdgeKind::MarkdownLink);
-        let kind = match (named, is_pr_sp && stale_pairs.contains(&(a, b))) {
-            (false, _) => "doc_link",
-            (true, true) => "changed_pr_unchanged_sp",
-            (true, false) => "trace",
+        let kind = if is_pr_sp
+            && kinds
+                .iter()
+                .any(|&k| matches!(k, EdgeKind::ExplicitRef | EdgeKind::TableLink))
+        {
+            if stale_pairs.contains(&(a, b)) {
+                "changed_pr_unchanged_sp"
+            } else {
+                "trace"
+            }
+        } else if kinds.contains(&EdgeKind::CrossLayerBridge) {
+            "bridge"
+        } else if kinds
+            .iter()
+            .any(|&k| matches!(k, EdgeKind::ExplicitRef | EdgeKind::TableLink))
+        {
+            "trace"
+        } else if kinds.contains(&EdgeKind::MarkdownLink) {
+            "doc_link"
+        } else if kinds.contains(&EdgeKind::Call) {
+            "call"
+        } else {
+            "import"
         };
         link(kind, a, b)?;
     }

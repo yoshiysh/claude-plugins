@@ -16,7 +16,7 @@
 | `test` | router から | playbook | 設計の契約からテストを実装より先に書く |
 | `implement` | router から | playbook | 設計とテストの契約から実装する |
 | `verify` | router から | playbook | 固定した検査の実行と end-to-end の検証をする |
-| `audit` | router から | playbook | 対象を目標に照らして観点ごとに網羅的に検査する。軽い調査では[要求・仕様・Rust の比較候補](skills/audit/SKILL.md#比較候補だけを調べる)も抽出できる |
+| `audit` | router から | playbook | 対象を目標に照らして観点ごとに網羅的に検査する。軽い調査では[要求・仕様・コードの比較候補](skills/audit/SKILL.md#比較候補だけを調べる)も抽出できる |
 | `probe` | router から | playbook | 問いの束を探索グラフ（仮説・検証・束ね）で調べる |
 | `retro` | router から | playbook | 直近の複数の run を振り返り、悪かった出来事の原因と改善案を 1 つの報告にする |
 | `locate` | router から | playbook | 依頼の用語から対象 repo のファイルを特定する |
@@ -127,6 +127,6 @@ JSON
 - `references/common-obligations.md`: fm-* の内部スキル共通の義務の正本
 - `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `draft` が文書の静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
-- `crates/audit-graph/`: `audit` の `candidates` が要求・仕様・Rust の比較候補の抽出に使う Rust の CLI
+- `crates/audit-graph/`: `audit` の `candidates` が要求・仕様・コードの比較候補の抽出に使う Rust の CLI
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
 - `lean/`: 引用元と版を照合する Lean の証明と検証 CLI（`check-evidence` の image の材料）

@@ -27,6 +27,7 @@ pub enum Layer {
     Prd,
     Spec,
     Doc,
+    Test,
     Impl,
 }
 
@@ -36,6 +37,18 @@ pub enum NodeKind {
     DocItem,
     DocSection,
     Symbol,
+    TypeDef,
+    ConstDef,
+}
+
+impl NodeKind {
+    pub fn is_doc(self) -> bool {
+        matches!(self, Self::DocItem | Self::DocSection)
+    }
+
+    pub fn is_code(self) -> bool {
+        !self.is_doc()
+    }
 }
 
 /// A unit of text or code indexed into the unified graph.
@@ -47,12 +60,11 @@ pub struct Node {
     pub name: String,
     pub kind: NodeKind,
     pub layer: Layer,
-    /// For `DocSection`, 0-based occurrence of `name` among the file's headings that are neither
-    /// items nor inside one, counting those too empty to index; otherwise 0.
-    /// Together with the file it identifies the same section in another snapshot.
+    /// For `DocSection` and code symbols, 0-based occurrence of `name` within the file;
+    /// otherwise 0. Together with the file it identifies the same node in another snapshot.
     pub occurrence: usize,
-    /// Text of the node's own lines with traceability-table rows blanked and trailing whitespace
-    /// trimmed (`None` for code symbols); compared across versions to detect drift.
+    /// Text of the node's own lines (for docs, traceability-table rows blanked and trailing
+    /// whitespace trimmed); compared across versions to detect drift.
     pub body: Option<String>,
 }
 
@@ -62,6 +74,9 @@ pub enum EdgeKind {
     ExplicitRef,
     TableLink,
     MarkdownLink,
+    CrossLayerBridge,
+    Import,
+    Call,
 }
 
 /// Resolved edge between two node indices in `GraphIr::nodes`.
@@ -97,6 +112,57 @@ pub struct PendingLink {
     pub raw_target: String,
 }
 
+/// Pending code call from `caller_node` to a callee symbol name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingCall {
+    pub caller_node: usize,
+    pub callee_name: String,
+}
+
+/// File that an import may refer to, as resolved by the rules of the source language.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ImportCandidate {
+    /// Normalized path (`path::normalize`).
+    pub path: String,
+    /// Imported definition, outermost name first; empty when the file is imported as a whole.
+    pub names: Vec<String>,
+    /// The file is the imported one only if it defines one of `names`.
+    pub requires_name: bool,
+}
+
+impl ImportCandidate {
+    pub fn new(path: String, names: &[&str]) -> Self {
+        Self {
+            path,
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+            requires_name: false,
+        }
+    }
+}
+
+/// Pending import of one name or file; the first candidate among the analyzed files is used.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingImport {
+    pub importer_file: usize,
+    /// Name the importer uses for what it imports; `None` when the import binds no single name.
+    pub binding: Option<String>,
+    pub candidates: Vec<ImportCandidate>,
+}
+
+/// Path of a code file quoted in a document node.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingCodePath {
+    pub doc_node: usize,
+    pub raw_path: String,
+}
+
+/// Pending doc ID reference found inside a code symbol or its leading comments.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingDocRef {
+    pub doc_id: String,
+    pub code_node: usize,
+}
+
 /// Inverted feature indices used for similarity / conflict / DRY candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
@@ -119,6 +185,10 @@ pub struct GraphIr {
     pub nodes: Vec<Node>,
     /// `PR-*`/`SP-*` ID to node index.
     pub definitions: BTreeMap<String, usize>,
+    /// Code symbol definitions grouped by simple name (`name -> Vec<node_idx>`).
+    pub symbol_defs: BTreeMap<String, Vec<usize>>,
+    /// First indexed node per file (`file_idx -> node_idx`) for file-level imports/bridges.
+    pub file_entry_nodes: BTreeMap<usize, usize>,
     /// Every heading outside code fences, indexed as a node or not (`(file_idx, slug)`).
     pub anchors: BTreeMap<(usize, String), Scope>,
     /// Keyed by `(from_id, to)` so the pair count matches deduplicated references
@@ -126,6 +196,14 @@ pub struct GraphIr {
     pub pending_refs: BTreeMap<(String, RefTarget), BTreeSet<EdgeKind>>,
     /// Pending markdown links `[label](path#anchor)` to resolve once all files are loaded.
     pub pending_links: Vec<PendingLink>,
+    /// Pending function/method calls to resolve against `symbol_defs`.
+    pub pending_calls: Vec<PendingCall>,
+    /// Pending module/file imports to resolve against `files` and `file_entry_nodes`.
+    pub pending_imports: Vec<PendingImport>,
+    /// Pending code file paths quoted in documents.
+    pub pending_code_paths: Vec<PendingCodePath>,
+    /// Pending doc ID references found inside code comments/bodies.
+    pub pending_doc_refs: Vec<PendingDocRef>,
     pub edges: BTreeSet<Edge>,
     pub features: FeatureIndex,
 }
@@ -133,9 +211,31 @@ pub struct GraphIr {
 impl GraphIr {
     /// Add a node and return its index.
     pub fn push_node(&mut self, node: Node) -> usize {
+        if node.kind.is_code() {
+            self.symbol_defs
+                .entry(node.name.clone())
+                .or_default()
+                .push(self.nodes.len());
+        }
+        self.push_uncallable_node(node)
+    }
+
+    /// Add a node whose name is a title that code cannot refer to, and return its index.
+    pub fn push_uncallable_node(&mut self, node: Node) -> usize {
         let index = self.nodes.len();
+        self.file_entry_nodes.entry(node.file).or_insert(index);
         self.nodes.push(node);
         index
+    }
+
+    /// Scope of a whole file, represented by its first indexed node.
+    pub fn file_scope(&self, file: usize) -> Scope {
+        Scope {
+            file,
+            start: 1,
+            end: usize::MAX,
+            node: self.file_entry_nodes.get(&file).copied(),
+        }
     }
 
     /// Record a pending named reference from `from_id` to `to`.
