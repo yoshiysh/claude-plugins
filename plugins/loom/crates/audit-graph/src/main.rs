@@ -2,6 +2,7 @@
 //! Reads source snapshots (and optional KISS thresholds and boundary rules) on stdin and writes candidate leads JSON on stdout.
 
 use audit_graph::{
+    extract::take_unsupported,
     ir::{BoundaryRule, Input, Thresholds},
     scan_with_options,
 };
@@ -16,11 +17,21 @@ struct CliInput {
     thresholds: Thresholds,
     #[serde(default)]
     boundary_rules: Vec<BoundaryRule>,
+    /// Leave targets with an unsupported extension out and list them in `skipped_files`, instead
+    /// of failing.
+    #[serde(default)]
+    skip_unsupported: bool,
 }
 
 fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
-    let cli: CliInput = serde_json::from_reader(input)?;
-    let scan = scan_with_options(cli.input, &cli.thresholds, &cli.boundary_rules)?;
+    let mut cli: CliInput = serde_json::from_reader(input)?;
+    let skipped = if cli.skip_unsupported {
+        take_unsupported(&mut cli.input.targets)
+    } else {
+        Vec::new()
+    };
+    let mut scan = scan_with_options(cli.input, &cli.thresholds, &cli.boundary_rules)?;
+    scan.skipped_files = skipped;
     serde_json::to_writer(output, &scan)?;
     Ok(())
 }
@@ -66,6 +77,31 @@ mod tests {
                 .is_empty()
         );
         assert!(kiss_rules(Some(json!({ "max_params": 6 }))).is_err());
+    }
+
+    #[test]
+    fn unsupported_targets_fail_unless_skipped_by_request() {
+        let input = |targets: &[&str], skip: Option<bool>| {
+            let targets: Vec<_> = targets
+                .iter()
+                .map(|path| json!({ "path": path, "text": "x = 1\n" }))
+                .collect();
+            let mut input = json!({ "targets": targets, "previous": [] });
+            if let Some(skip) = skip {
+                input["skip_unsupported"] = skip.into();
+            }
+            input
+        };
+        for skip in [None, Some(false)] {
+            let error = scan_json(input(&["a.py", "b.yml"], skip)).unwrap_err();
+            assert!(error.contains("unsupported file extension"), "{error}");
+        }
+        let mixed = scan_json(input(&["c.sh", "a.py", "b.yml"], Some(true))).unwrap();
+        assert_eq!(mixed["files"], json!(["a.py"]));
+        assert_eq!(mixed["skipped_files"], json!(["c.sh", "b.yml"]));
+        let none = scan_json(input(&["c.sh"], Some(true))).unwrap();
+        assert_eq!(none["files"], json!([]));
+        assert_eq!(none["skipped_files"], json!(["c.sh"]));
     }
 
     fn violations(boundary_rules: Option<Value>) -> Result<Vec<String>, String> {

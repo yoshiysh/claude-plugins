@@ -64,9 +64,11 @@ node [SKILL_DIR]/scripts/audit-cli.mjs candidates --target <現行.md> --target 
   - `boundary_violations`: 実装からテストへの依存（`builtin:impl_depends_on_test`）。`candidates` は独自の禁止依存ルールを解析器へ渡さないので、0 件でもほかの層の境界を守っているとは言えない。
   - `cycles` と `boundary_violations` の `certainty` は、`fact` が明示の参照・リンク・`import` だけで成り立つもの、`lead` が `call`（単純名の一致）か `bridge`（ID・識別子・パスのどれから張ったかを区別しない）に頼るもの。`lead` には同じ名前の無関係な定義による誤検出が混じる。`import` は、ファイルの間では常に `fact`（Rust の `mod` 宣言も数えるので、`#[cfg(test)] mod tests;` と `use super::*` の往復も閉路に出る。Python の絶対 import は同名の無関係なファイルに結び付くことがある）。定義の間では、取り込んだ名前の定義が 1 つに決まり、取り込む側にもその名前を含む定義があるときだけ `fact` で、同名の定義が複数あるときと、代表の定義で示すときは `lead`。使う側は本文の単語で決まり、取り込んだ名前がコメント・文字列・同名のメソッドやプロパティとして現れるだけの定義も数えるので、定義の間の `fact` にも誤検出が残る。
   - `bottlenecks`: 変更が波及する層と項目・節・定義の数、結合度による上位の順位。`call` と `bridge` も数える。
+  - `file_neighbors`: ファイルごとの、辺を無向に 1〜2 本辿って届くほかのファイル（キーも値も `files` の 0 始まりの番号。届くものが無ければ載らない）。`numeric_conflicts` の両端と、索引した定義の無いファイルへのリンク・`import`、見出しの無いアンカーへのリンクも 1 本に数える。
   - `layer_orphans`: 層の間のつながりの欠落。`spec_without_impl_or_test` は実装にもテストにも届かない仕様項目、`impl_without_doc` は文書と直接は結ばれない公開の実装（呼び先に文書があっても出る。文書がパスだけを書いたファイルでは、代表の定義以外が出る）、`impl_without_test` はテストに届かない公開の実装。
 - `drift_paths` は、旧版から変わった項目・節・コードの定義から、参照・リンク・`bridge`・`call`・`import` を辿って届く、変わっていない項目・節・定義とその経路。`bridge` は要求・仕様からはコードへだけ辿り、一般見出し節（設計書・README など）とは双方向に辿る。コードから節に入った後は、その節に依存する文書へだけ進み、節が挙げるほかのコードへは進まない。節がパスを書いたファイルは、どの定義の変更でも節に届く。リンクは、ファイル全体へのものならその全ての節、見出しへのものなら配下の節の変更でも辿る。自分のファイル全体へのリンクは辿らない。名前の定義が見つからない import とファイル全体の取り込みは、取り込み元のどの定義の変更でも辿る。`uncompared_files` は、旧版のどのファイルに当たるか一つに決まらず、節やコードの定義を旧版と比べなかった現行ファイル。旧版に同じ見出しがない節と、同じ名前の定義がないコードも比べない。同名の見出しや定義は出現順で対応づけるので、途中に足すと以降がずれ、別の節と比べる。
-- `unresolved` は入力中に定義がない参照 ID。`unresolved_links` は解決できないリンクの位置と、理由（`file_not_in_targets` は `--target` に渡していないファイルで、実在することもある。`anchor_not_found` は渡したファイルにない見出し）。
+- `unindexed_files` は、項目・節・定義を 1 つも索引しなかったファイル（`files` の番号）。ほかのファイルとの関係はほとんど分からない。`skipped_files` は `candidates` では常に空（対応外の拡張子は全体の失敗になる）。
+- `unresolved` は入力中に定義がない参照 ID。`unresolved_links` は解決できないリンクの位置と、理由（`file_not_in_targets` は `--target` に渡していないファイルで、実在することもある。`anchor_not_found` は渡したファイルにない見出しで、そのファイルの番号を `target_file` に示す）。
 - 頻出する特徴は比較から除き、種類数だけを示す。`prd` の 4 文字は `ignored_common_grams`、`same_file_overlaps` と `numeric_conflicts` の 4 文字は `ignored_common_doc_grams`、識別子は `ignored_common_identifiers`、`dry` の整数は `ignored_common_integers`。
 - `indexed` は抽出した項目・一般見出し節・コードの定義（関数・メソッド・テスト・型・定数）の合計数。候補外は未確認。言い換え、暗黙の依存、異なる式、マクロ展開などは漏れ得る。コードでは、どの定義にも属さないトップレベルの文とそのコメント、`export … from`・`require`・動的 import、別名やパッケージ名での JS/TS の import、Rust の `#[path]`、クラスのフィールドの初期化子とデコレーターの中の呼び出し（フィールドに代入した関数の中は読む）を、定義・組・数値などの抽出では読まない。ただし `yagni_unreferenced` は、名前の使用をコメント以外の構文木全体から、公開かどうかをトップレベルの `export` などから判定するので、これらに現れる名前も数える。JS/TS と Python の分割代入は、束縛した名前ごとの定義にならない。Rust の crate は path だけから判断する。最も内側の `src` を根とし、`src/bin` の直下は 1 つずつ別の crate、`src` の外のファイルはそれ自身を根とみなすので、`src` という名前のディレクトリの下に置いたリポジトリの `tests/` などでは解決できない。ほかの crate（自分の library を含む）は、取り込む側のファイルより上のいずれかのディレクトリの直下にあり、ディレクトリ名が crate 名そのままか、crate 名の全ての `_` を `-` にした形のときだけ解決する。`apps/bar` から見た `libs/foo` のように直下にないものや、`Cargo.toml` の `name` だけが一致するものは組が出ない。Python の絶対 import は、上の各ディレクトリとその直下の `src` から探すので、同名の無関係なファイルに結び付くことがある。`from m import n` は、`m` に同名のメソッドがあると submodule `m.n` より先にそれを採る。候補ゼロや解析エラーを「問題なし」とせず、台帳や合格の根拠に使わない。
 
@@ -90,7 +92,7 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
    ```bash
    CLI init --state <stateDir> --target <file> [--target <file> ...] \
      [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--roles roles.json] \
-     [--seeds seeds.json] [--max-cycles N] [--max-agents-total N] [--phase <段>] [--link <正規表現>]
+     [--seeds seeds.json] [--max-cycles N] [--max-agents-total N] [--phase <段>] [--link <正規表現>] [--graph on|off]
    ```
 
    `--lenses` は観点の束 `{ "lenses": [{ id, name, procedure }], "rules": { "layers": [...], "text": "..." } }`（`rules` は任意。観点の配列だけの形は拒む）。`rules.layers` は指摘に付けてよい層、`rules.text` は束の全ての読み手に渡す共通の規則。文書（要求文書・仕様書）を監査する固定の観点は [references/doc-lenses.json](references/doc-lenses.json) で、そのまま `--lenses` に渡す（[文書の観点](references/design.md#文書の観点)）。
@@ -99,7 +101,7 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
 
    ```bash
    CLI reframe --state <stateDir> --phase <段> --target <file> [--target <file> ...] \
-     [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>]
+     [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>] [--graph on|off]
    ```
 
    loom の段の手（手 2・4 の LLM）から呼ぶときは、手の返り値の `audit.phase` を `--phase` に、`audit.stage_hand` を JSON で `--stage-hand` に渡す。`next` が `complete` で止まったら `CLI write-findings --state <stateDir> --stage <stage> --run <n> --entry <n> --round <n> --hand <2|4>` で、合格を止める反例を段の記録に、残り（追加の提案と、前の決定を新しい根拠なしに逆にする指摘を含む）を follow-up の記録に書く（`complete` の前は拒む。[段の手](references/design.md#段の手p2c)）。

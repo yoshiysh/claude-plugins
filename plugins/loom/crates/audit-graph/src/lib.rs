@@ -2965,4 +2965,75 @@ fn test_something() {}
             .collect();
         assert_eq!(found, [("impl_without_doc", "delete_account")]);
     }
+
+    #[test]
+    fn structure_file_neighbors_returns_undirected_1_to_2_hop_files() {
+        let result = scan_targets(&[
+            ("src/a.ts", "export function fa() { return 1; }\n"),
+            (
+                "src/b.ts",
+                "import { fa } from './a';\nexport function fb() { return fa(); }\n",
+            ),
+            (
+                "src/c.ts",
+                "import { fb } from './b';\nexport function fc() { return fb(); }\n",
+            ),
+            (
+                "src/d.ts",
+                "import { fc } from './c';\nexport function fd() { return fc(); }\n",
+            ),
+        ]);
+        // a(0) -- b(1) -- c(2) -- d(3): 1..=2 hops from a(0) are [1, 2], excluding 3-hop d(3).
+        assert_eq!(result.structure.file_neighbors.get(&0), Some(&vec![1, 2]));
+        assert_eq!(result.structure.file_neighbors.get(&3), Some(&vec![1, 2]));
+    }
+
+    #[test]
+    fn structure_file_neighbors_include_related_files_without_an_edge() {
+        let result = scan_targets(&[
+            (
+                "spec.md",
+                "# 仕様\n`refund_period` の期限は 30日 とする。\n[制限](limits.md) と [用語](glossary.md) に従う。\n",
+            ),
+            ("glossary.md", "# 用語\n言葉の定義。\n"),
+            (
+                "policy.md",
+                "# 規程\n`refund_period` の期限は 7日 とする。\n",
+            ),
+            ("limits.md", "見出しの無い上限の一覧。\n"),
+            ("other.md", "# 別件\n関係の無い文書。\n"),
+        ]);
+        assert_eq!(result.numeric_conflicts.len(), 1);
+        assert_eq!(result.unindexed_files, [3]);
+        assert_eq!(
+            result.structure.file_neighbors.get(&0),
+            Some(&vec![1, 2, 3])
+        );
+        assert_eq!(result.structure.file_neighbors.get(&4), None);
+        // A numeric conflict is not a dependency.
+        assert!(result.structure.cycles.is_empty());
+    }
+
+    #[test]
+    fn structure_file_neighbors_include_files_lacking_the_linked_anchor() {
+        let result = scan_targets(&[
+            ("a.md", "# 甲\n[乙](b.md#nowhere) に従う。\n"),
+            ("b.md", "# 乙\n本文。\n"),
+        ]);
+        assert_eq!(result.unresolved_links[0].target_file, Some(1));
+        assert_eq!(result.structure.file_neighbors.get(&0), Some(&vec![1]));
+    }
+
+    #[test]
+    fn structure_file_neighbors_include_imports_of_files_without_definitions() {
+        let result = scan_targets(&[
+            (
+                "src/a.ts",
+                "import './setup';\nexport function a() { return 1; }\n",
+            ),
+            ("src/setup.ts", "console.log('x');\n"),
+        ]);
+        assert_eq!(result.unindexed_files, [1]);
+        assert_eq!(result.structure.file_neighbors.get(&0), Some(&vec![1]));
+    }
 }

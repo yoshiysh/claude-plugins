@@ -66,6 +66,9 @@ pub struct UnresolvedLink {
     pub line: usize,
     pub target: String,
     pub reason: LinkFailure,
+    /// File lacking the anchor, for `AnchorNotFound`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_file: Option<usize>,
 }
 
 /// Output payload for `audit-cli.mjs candidates`.
@@ -91,6 +94,11 @@ pub struct Scan {
     /// Files whose sections or code definitions were not compared because no single `previous` file matches them
     /// (always empty without `previous`).
     pub uncompared_files: Vec<usize>,
+    /// Files without any indexed node, whose relations are therefore mostly unknown.
+    pub unindexed_files: Vec<usize>,
+    /// Paths of the targets left out because no extractor supports them (only with
+    /// `skip_unsupported`; they are not in `files`).
+    pub skipped_files: Vec<String>,
     /// Deterministic DRY / SSoT / KISS / YAGNI principle findings (facts and leads).
     pub principles: Vec<PrincipleFinding>,
     /// Structural and dependency diagnostics (cycles, boundary violations, bottlenecks, layer orphans).
@@ -171,13 +179,18 @@ struct Dependency {
     from: usize,
 }
 
-fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, LinkFailure> {
+/// On failure, also returns the linked file if it is known.
+fn resolve_link(
+    ir: &GraphIr,
+    from_file: usize,
+    raw: &str,
+) -> Result<Scope, (LinkFailure, Option<usize>)> {
     let (file_part, anchor) = raw.split_once('#').unwrap_or((raw, ""));
     let file = if file_part.is_empty() {
         from_file
     } else {
         resolve_file_index(&ir.files, from_file, &percent_decode(file_part))
-            .ok_or(LinkFailure::FileNotInTargets)?
+            .ok_or((LinkFailure::FileNotInTargets, None))?
     };
     if anchor.is_empty() {
         return Ok(ir.file_scope(file));
@@ -188,7 +201,7 @@ fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, Link
         .get(&(file, anchor))
         .or_else(|| ir.anchors.get(&(file, slug)))
         .copied()
-        .ok_or(LinkFailure::AnchorNotFound)
+        .ok_or((LinkFailure::AnchorNotFound, Some(file)))
 }
 
 /// Resolve pending links, adding one edge per link from the node representing its target.
@@ -213,12 +226,13 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<Dependency>, BTreeSet<Unreso
                     resolved.push(Dependency { scope, from });
                 }
             }
-            Err(reason) => {
+            Err((reason, target_file)) => {
                 unresolved.insert(UnresolvedLink {
                     file: from_file,
                     line: link.line,
                     target: link.raw_target,
                     reason,
+                    target_file,
                 });
             }
         }
@@ -925,7 +939,28 @@ pub fn candidates(
         link(kind, a, b)?;
     }
     // After the loop above, which bounds the number of edges to walk here.
-    let structure = analyze_structure(&current, boundary_rules)?;
+    // Pairs without an edge: a link or import to a file holding nothing indexed, a link to a
+    // missing anchor, and documents stating different numbers.
+    let file_of = |node: usize| current.nodes[node].file;
+    let related_files = dependencies
+        .iter()
+        .map(|d| (d.scope.file, file_of(d.from)))
+        .chain(
+            documents
+                .numeric_conflicts
+                .iter()
+                .map(|c| (file_of(c.a), file_of(c.b))),
+        )
+        .chain(
+            unresolved_links
+                .iter()
+                .filter_map(|l| Some((l.file, l.target_file?))),
+        )
+        .collect();
+    let structure = analyze_structure(&current, boundary_rules, &related_files)?;
+    let unindexed_files = (0..current.files.len())
+        .filter(|file| !current.file_entry_nodes.contains_key(file))
+        .collect();
     for d in &drift.paths {
         if d.path.len() >= 3 {
             link("stale_downstream", d.from, d.to)?;
@@ -1005,6 +1040,8 @@ pub fn candidates(
         same_file_overlaps: documents.same_file_overlaps,
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
+        unindexed_files,
+        skipped_files: Vec::new(),
         principles: principle_report.findings,
         structure,
     })
