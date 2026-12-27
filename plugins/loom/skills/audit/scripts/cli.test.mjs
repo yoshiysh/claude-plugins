@@ -259,7 +259,9 @@ test('candidates は一般見出しのリンク切れ・数値齟齬・同一フ
     '--previous', prOld, '--previous', sp, '--previous', design, '--previous', readme,
   )
   assert.equal(r.code, 0, r.error)
-  assert.deepEqual(r.unresolved, ['missing.md'])
+  assert.deepEqual(r.unresolved, [])
+  assert.deepEqual(r.unresolved_links, [{ file: 3, line: 2, target: 'missing.md', reason: 'file_not_in_targets' }])
+  assert.deepEqual(r.uncompared_files, [])
   assert.deepEqual(r.same_file_overlaps, [[0, 1]])
   assert.ok(r.numeric_conflicts.some((c) => c.unit === '日' && c.value_a === '7' && c.value_b === '30'))
   assert.ok(r.drift_paths.some((d) => d.from === 0 && d.to === 4 && d.path.length === 4))

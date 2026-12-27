@@ -3,10 +3,10 @@
 
 use crate::{
     extract::markdown::slugify,
-    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind},
+    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, Scope},
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 const MAX_COMPARISONS: usize = 1_000_000;
 const MAX_CANDIDATES: usize = 10_000;
@@ -39,6 +39,23 @@ pub struct DriftPath {
     pub path: Vec<usize>,
 }
 
+/// Why a markdown link could not be resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkFailure {
+    FileNotInTargets,
+    AnchorNotFound,
+}
+
+/// Unresolved markdown link, located at its source because targets are relative to it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct UnresolvedLink {
+    pub file: usize,
+    pub line: usize,
+    pub target: String,
+    pub reason: LinkFailure,
+}
+
 /// Output payload for `audit-cli.mjs candidates`.
 #[derive(Debug, Serialize)]
 pub struct Scan {
@@ -47,12 +64,44 @@ pub struct Scan {
     pub indexed: usize,
     pub ignored_common_grams: usize,
     pub ignored_common_integers: usize,
+    /// 4-char windows and identifiers skipped when comparing document nodes for
+    /// `numeric_conflicts` and `same_file_overlaps`.
+    pub ignored_common_doc_grams: usize,
+    pub ignored_common_identifiers: usize,
     pub sites: BTreeMap<usize, Site>,
     pub pairs: BTreeSet<(&'static str, usize, usize)>,
     pub unresolved: Vec<String>,
+    pub unresolved_links: Vec<UnresolvedLink>,
     pub numeric_conflicts: Vec<NumericConflict>,
     pub same_file_overlaps: Vec<(usize, usize)>,
     pub drift_paths: Vec<DriftPath>,
+    /// Files whose sections were not compared because no single `previous` file matches them
+    /// (always empty without `previous`).
+    pub uncompared_files: Vec<usize>,
+}
+
+/// Bounds the work of one analysis so that oversized input fails with advice, not silently.
+struct Budget(usize);
+
+impl Budget {
+    fn new() -> Self {
+        Self(MAX_COMPARISONS)
+    }
+
+    fn spend(&mut self) -> Result<(), String> {
+        self.0 = self
+            .0
+            .checked_sub(1)
+            .ok_or("too many comparisons: narrow --target")?;
+        Ok(())
+    }
+}
+
+fn check_candidates(count: usize) -> Result<(), String> {
+    if count > MAX_CANDIDATES {
+        return Err("too many candidates: narrow --target".into());
+    }
+    Ok(())
 }
 
 fn too_common(shared: usize, total: usize) -> bool {
@@ -106,132 +155,338 @@ fn resolve_file_index(files: &[String], from_file: usize, file_part: &str) -> Op
     None
 }
 
-fn resolve_markdown_links(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) {
-    let links = std::mem::take(&mut ir.pending_links);
-    for link in links {
-        let (file_part, anchor_part) = match link.raw_target.split_once('#') {
-            Some((f, a)) => (f, Some(a)),
-            None => (link.raw_target.as_str(), None),
-        };
-        let target_file = if file_part.is_empty() {
-            Some(link.from_file)
-        } else {
-            resolve_file_index(&ir.files, link.from_file, file_part)
-        };
-        let Some(tf) = target_file else {
-            unresolved.insert(link.raw_target);
+/// Decode `%XX` escapes, returning the input unchanged when they are not valid UTF-8.
+fn percent_decode(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
             continue;
+        }
+        let mut digit = || char::from(bytes.next()?).to_digit(16);
+        let (Some(high), Some(low)) = (digit(), digit()) else {
+            return s.to_owned();
         };
-        let target_node = match anchor_part {
-            Some(anchor) if !anchor.is_empty() => {
-                let slug = slugify(anchor);
-                ir.section_anchors
-                    .get(&(tf, anchor.to_owned()))
-                    .or_else(|| ir.section_anchors.get(&(tf, slug)))
-                    .copied()
+        out.push((high * 16 + low) as u8);
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+/// Resolved markdown link: a change anywhere in `scope` may require updating `from`.
+struct DocLink {
+    scope: Scope,
+    from: usize,
+}
+
+fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, LinkFailure> {
+    let (file_part, anchor) = raw.split_once('#').unwrap_or((raw, ""));
+    let file = if file_part.is_empty() {
+        from_file
+    } else {
+        resolve_file_index(&ir.files, from_file, &percent_decode(file_part))
+            .ok_or(LinkFailure::FileNotInTargets)?
+    };
+    if anchor.is_empty() {
+        return Ok(Scope {
+            file,
+            start: 1,
+            end: usize::MAX,
+            node: ir.nodes.iter().position(|n| n.file == file),
+        });
+    }
+    let anchor = percent_decode(anchor);
+    let slug = slugify(&anchor);
+    ir.anchors
+        .get(&(file, anchor))
+        .or_else(|| ir.anchors.get(&(file, slug)))
+        .copied()
+        .ok_or(LinkFailure::AnchorNotFound)
+}
+
+/// Resolve pending links, adding one edge per link from the node representing its target.
+fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<UnresolvedLink>) {
+    let mut resolved = Vec::new();
+    let mut unresolved = BTreeSet::new();
+    for link in std::mem::take(&mut ir.pending_links) {
+        let from = link.from_node;
+        let from_file = ir.nodes[from].file;
+        match resolve_link(ir, from_file, &link.raw_target) {
+            Ok(scope) => {
+                let own_file = scope.file == from_file && scope.end == usize::MAX;
+                if !own_file {
+                    if let Some(node) = scope.node.filter(|&node| node != from) {
+                        // Upstream -> downstream: if the linked target changes, `from` may be stale.
+                        ir.edges.insert(Edge {
+                            kind: EdgeKind::MarkdownLink,
+                            from: node,
+                            to: from,
+                        });
+                    }
+                    resolved.push(DocLink { scope, from });
+                }
             }
-            _ => ir.file_entry_nodes.get(&tf).copied(),
-        };
-        match target_node {
-            Some(to) if to != link.from_node => {
-                // Edge direction follows upstream -> downstream dependency:
-                // if the linked target changes, `from_node` may need updating.
-                ir.edges.insert(Edge {
-                    kind: EdgeKind::MarkdownLink,
-                    from: to,
-                    to: link.from_node,
+            Err(reason) => {
+                unresolved.insert(UnresolvedLink {
+                    file: from_file,
+                    line: link.line,
+                    target: link.raw_target,
+                    reason,
                 });
-            }
-            Some(_) => {}
-            None => {
-                unresolved.insert(link.raw_target);
             }
         }
     }
+    (resolved, unresolved)
 }
 
-fn compute_drift_paths(current: &GraphIr, previous: &GraphIr) -> Vec<DriftPath> {
-    if previous.version_keys.is_empty() {
-        return Vec::new();
+/// Pair current files with previous ones by longest common path suffix.
+/// Files left ambiguous at their longest suffix are not paired at all.
+fn match_files(current: &[String], previous: &[String]) -> BTreeMap<usize, usize> {
+    let segments =
+        |path: &str| -> Vec<String> { path.rsplit(['/', '\\']).map(str::to_owned).collect() };
+    let old: Vec<_> = previous.iter().map(|p| segments(p)).collect();
+    let mut by_length: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    for (c, path) in current.iter().enumerate() {
+        let path = segments(path);
+        for (p, other) in old.iter().enumerate() {
+            let common = path.iter().zip(other).take_while(|(a, b)| a == b).count();
+            if common > 0 {
+                by_length.entry(common).or_default().push((c, p));
+            }
+        }
     }
+    let mut matched = BTreeMap::new();
+    let mut done_current = BTreeSet::new();
+    let mut done_previous = BTreeSet::new();
+    for mut group in by_length.into_values().rev() {
+        group.retain(|(c, p)| !done_current.contains(c) && !done_previous.contains(p));
+        let mut uses: (BTreeMap<_, usize>, BTreeMap<_, usize>) = Default::default();
+        for &(c, p) in &group {
+            *uses.0.entry(c).or_default() += 1;
+            *uses.1.entry(p).or_default() += 1;
+        }
+        for &(c, p) in &group {
+            if uses.0[&c] == 1 && uses.1[&p] == 1 {
+                matched.insert(c, p);
+            }
+            done_current.insert(c);
+            done_previous.insert(p);
+        }
+    }
+    matched
+}
+
+struct Drift {
+    paths: Vec<DriftPath>,
+    uncompared_files: Vec<usize>,
+}
+
+fn compute_drift(
+    current: &GraphIr,
+    previous: &GraphIr,
+    links: &[DocLink],
+) -> Result<Drift, String> {
+    let mut drift = Drift {
+        paths: Vec::new(),
+        uncompared_files: Vec::new(),
+    };
+    if previous.files.is_empty() {
+        return Ok(drift);
+    }
+    let files = match_files(&current.files, &previous.files);
+    let old_sections: BTreeMap<_, _> = previous
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == NodeKind::DocSection)
+        .map(|(i, n)| ((n.file, n.name.as_str(), n.occurrence), i))
+        .collect();
+    let mut uncompared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut unchanged = BTreeSet::new();
     for (idx, node) in current.nodes.iter().enumerate() {
-        let Some(key) = node.version_key.as_deref() else {
-            continue;
+        let old = match node.kind {
+            NodeKind::Symbol => None,
+            NodeKind::DocItem => previous.definitions.get(&node.name),
+            NodeKind::DocSection => match files.get(&node.file) {
+                Some(&file) => old_sections.get(&(file, node.name.as_str(), node.occurrence)),
+                None => {
+                    uncompared.insert(node.file);
+                    None
+                }
+            },
         };
-        let Some(old_body) = previous.body_by_version_key(key) else {
-            continue;
-        };
-        if node.body.as_deref() == Some(old_body) {
+        let Some(&old) = old else { continue };
+        if node.body == previous.nodes[old].body {
             unchanged.insert(idx);
         } else {
             changed.insert(idx);
         }
     }
+    drift.uncompared_files = uncompared.into_iter().collect();
     if changed.is_empty() || unchanged.is_empty() {
-        return Vec::new();
+        return Ok(drift);
     }
-    let mut adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+
+    let mut budget = Budget::new();
+    let mut adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for edge in &current.edges {
-        adj.entry(edge.from).or_default().push(edge.to);
+        adj.entry(edge.from).or_default().insert(edge.to);
     }
-    let mut out = BTreeSet::new();
+    for DocLink { scope, from } in links {
+        for (idx, node) in current.nodes.iter().enumerate() {
+            if node.file == scope.file && node.start <= scope.end && scope.start <= node.end {
+                budget.spend()?;
+                adj.entry(idx).or_default().insert(*from);
+            }
+        }
+    }
     for &start in &changed {
         let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut queue = VecDeque::new();
+        let mut queue = VecDeque::from([start]);
         let mut visited = BTreeSet::from([start]);
-        queue.push_back(start);
         while let Some(u) = queue.pop_front() {
-            let Some(neighbors) = adj.get(&u) else {
-                continue;
-            };
-            for &v in neighbors {
+            for &v in adj.get(&u).into_iter().flatten() {
+                budget.spend()?;
                 if !visited.insert(v) {
                     continue;
                 }
                 parent.insert(v, u);
+                queue.push_back(v);
                 if unchanged.contains(&v) {
                     let mut path = vec![v];
-                    let mut cur = v;
-                    while let Some(&p) = parent.get(&cur) {
+                    while let Some(&p) = parent.get(path.last().unwrap()) {
                         path.push(p);
-                        if p == start {
-                            break;
-                        }
-                        cur = p;
                     }
                     path.reverse();
-                    out.insert(DriftPath {
+                    drift.paths.push(DriftPath {
                         from: start,
                         to: v,
                         path,
                     });
+                    check_candidates(drift.paths.len())?;
                 }
-                queue.push_back(v);
             }
         }
     }
-    out.into_iter().collect()
+    drift.paths.sort();
+    Ok(drift)
+}
+
+/// Features shared by a pair of document nodes.
+#[derive(Default)]
+struct Shared {
+    grams: usize,
+    identifier: bool,
+}
+
+struct DocComparison {
+    numeric_conflicts: Vec<NumericConflict>,
+    same_file_overlaps: Vec<(usize, usize)>,
+    ignored_grams: usize,
+    ignored_identifiers: usize,
+}
+
+/// Record every pair sharing one of `groups`, returning how many groups were too common to use.
+fn share<'a>(
+    groups: impl Iterator<Item = &'a Vec<usize>>,
+    total: usize,
+    shared: &mut BTreeMap<(usize, usize), Shared>,
+    budget: &mut Budget,
+    mark: impl Fn(&mut Shared),
+) -> Result<usize, String> {
+    let mut ignored = 0;
+    for group in groups {
+        if too_common(group.len(), total) {
+            ignored += 1;
+            continue;
+        }
+        for (offset, &a) in group.iter().enumerate() {
+            for &b in &group[offset + 1..] {
+                let entry = match shared.entry((a, b)) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        budget.spend()?;
+                        entry.insert(Shared::default())
+                    }
+                };
+                mark(entry);
+            }
+        }
+    }
+    Ok(ignored)
+}
+
+/// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
+fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
+    let total = ir
+        .nodes
+        .iter()
+        .filter(|n| n.kind != NodeKind::Symbol)
+        .count();
+    let mut budget = Budget::new();
+    let mut shared = BTreeMap::new();
+    let ignored_grams = share(
+        ir.features.all_doc_grams.values(),
+        total,
+        &mut shared,
+        &mut budget,
+        |s| s.grams += 1,
+    )?;
+    let ignored_identifiers = share(
+        ir.features.doc_identifiers.values(),
+        total,
+        &mut shared,
+        &mut budget,
+        |s| s.identifier = true,
+    )?;
+
+    let mut out = DocComparison {
+        numeric_conflicts: Vec::new(),
+        same_file_overlaps: Vec::new(),
+        ignored_grams,
+        ignored_identifiers,
+    };
+    let join = |values: &BTreeSet<String>| values.iter().cloned().collect::<Vec<_>>().join(",");
+    for ((a, b), Shared { grams, identifier }) in shared {
+        if ir.nodes[a].file == ir.nodes[b].file && (grams >= 2 || identifier) {
+            out.same_file_overlaps.push((a, b));
+            check_candidates(out.same_file_overlaps.len())?;
+        }
+        let quantities = &ir.features.doc_quantities;
+        let (Some(qa), Some(qb)) = (quantities.get(&a), quantities.get(&b)) else {
+            continue;
+        };
+        for (unit, vals_a) in qa {
+            if let Some(vals_b) = qb.get(unit)
+                && vals_a != vals_b
+            {
+                out.numeric_conflicts.push(NumericConflict {
+                    a,
+                    b,
+                    unit: unit.clone(),
+                    value_a: join(vals_a),
+                    value_b: join(vals_b),
+                });
+                check_candidates(out.numeric_conflicts.len())?;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
 /// and N-hop drift paths.
 pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, String> {
-    let mut unresolved = current.resolve_refs();
-    resolve_markdown_links(&mut current, &mut unresolved);
+    let unresolved = current.resolve_refs();
+    let (doc_links, unresolved_links) = resolve_markdown_links(&mut current);
 
     let mut pairs = BTreeSet::new();
-    let mut remaining = MAX_COMPARISONS;
+    let mut budget = Budget::new();
     let mut link = |kind, a, b| {
-        remaining = remaining
-            .checked_sub(1)
-            .ok_or("too many comparisons: narrow --target")?;
+        budget.spend()?;
         pairs.insert((kind, a, b));
-        if pairs.len() > MAX_CANDIDATES {
-            return Err("too many candidates: narrow --target");
-        }
-        Ok(())
+        check_candidates(pairs.len())
     };
 
     // Repeated boilerplate joins almost every requirement. Disclose skipped
@@ -274,74 +529,10 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         }
     }
 
-    // Build shared-concept counts across all document nodes (`DocItem` + `DocSection`)
-    // for same-file overlap and numeric conflict detection.
-    let doc_nodes = current
-        .nodes
-        .iter()
-        .filter(|n| matches!(n.kind, NodeKind::DocItem | NodeKind::DocSection))
-        .count();
-    let mut shared_grams: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for group in current.features.all_doc_grams.values() {
-        if too_common(group.len(), doc_nodes) {
-            continue;
-        }
-        for (offset, &a) in group.iter().enumerate() {
-            for &b in &group[offset + 1..] {
-                *shared_grams.entry((a, b)).or_default() += 1;
-            }
-        }
-    }
-    let mut shared_idents: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for group in current.features.doc_identifiers.values() {
-        if too_common(group.len(), doc_nodes) {
-            continue;
-        }
-        for (offset, &a) in group.iter().enumerate() {
-            for &b in &group[offset + 1..] {
-                shared_idents.insert((a, b));
-            }
-        }
-    }
-
-    let mut same_file_overlaps = BTreeSet::new();
-    let mut numeric_conflicts = BTreeSet::new();
-    let all_shared_pairs: BTreeSet<(usize, usize)> = shared_grams
-        .keys()
-        .copied()
-        .chain(shared_idents.iter().copied())
-        .collect();
-    for (a, b) in all_shared_pairs {
-        let grams = shared_grams.get(&(a, b)).copied().unwrap_or(0);
-        let has_ident = shared_idents.contains(&(a, b));
-        if current.nodes[a].file == current.nodes[b].file && (grams >= 2 || has_ident) {
-            same_file_overlaps.insert((a, b));
-        }
-        if let (Some(qa), Some(qb)) = (
-            current.features.doc_quantities.get(&a),
-            current.features.doc_quantities.get(&b),
-        ) {
-            for (unit, vals_a) in qa {
-                if let Some(vals_b) = qb.get(unit)
-                    && vals_a != vals_b
-                {
-                    let va = vals_a.iter().cloned().collect::<Vec<_>>().join(",");
-                    let vb = vals_b.iter().cloned().collect::<Vec<_>>().join(",");
-                    numeric_conflicts.insert(NumericConflict {
-                        a,
-                        b,
-                        unit: unit.clone(),
-                        value_a: va,
-                        value_b: vb,
-                    });
-                }
-            }
-        }
-    }
-
-    let drift_paths = compute_drift_paths(&current, previous);
+    let documents = compare_documents(&current)?;
+    let drift = compute_drift(&current, previous, &doc_links)?;
     let stale_pairs: BTreeSet<(usize, usize)> =
-        drift_paths.iter().map(|d| (d.from, d.to)).collect();
+        drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
     // Deduplicate across edge kinds (e.g., both table link and inline ref between the same pair).
     let mut edge_pairs: BTreeMap<(usize, usize), BTreeSet<EdgeKind>> = BTreeMap::new();
@@ -354,36 +545,30 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
     for ((a, b), kinds) in edge_pairs {
         let is_pr_sp =
             current.nodes[a].layer == Layer::Prd && current.nodes[b].layer == Layer::Spec;
-        let is_stale = stale_pairs.contains(&(a, b));
-        let kind = if is_pr_sp {
-            if is_stale {
-                "changed_pr_unchanged_sp"
-            } else {
-                "trace"
-            }
-        } else if kinds.contains(&EdgeKind::MarkdownLink) {
-            "doc_link"
-        } else {
-            "trace"
+        let named = kinds.iter().any(|&kind| kind != EdgeKind::MarkdownLink);
+        let kind = match (named, is_pr_sp && stale_pairs.contains(&(a, b))) {
+            (false, _) => "doc_link",
+            (true, true) => "changed_pr_unchanged_sp",
+            (true, false) => "trace",
         };
         link(kind, a, b)?;
     }
-    for d in &drift_paths {
+    for d in &drift.paths {
         if d.path.len() >= 3 {
             link("stale_downstream", d.from, d.to)?;
         }
     }
 
     let mut used: BTreeSet<usize> = pairs.iter().flat_map(|&(_, a, b)| [a, b]).collect();
-    for c in &numeric_conflicts {
+    for c in &documents.numeric_conflicts {
         used.insert(c.a);
         used.insert(c.b);
     }
-    for &(a, b) in &same_file_overlaps {
+    for &(a, b) in &documents.same_file_overlaps {
         used.insert(a);
         used.insert(b);
     }
-    for d in &drift_paths {
+    for d in &drift.paths {
         for &n in &d.path {
             used.insert(n);
         }
@@ -414,11 +599,15 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         indexed,
         ignored_common_grams,
         ignored_common_integers,
+        ignored_common_doc_grams: documents.ignored_grams,
+        ignored_common_identifiers: documents.ignored_identifiers,
         sites,
         pairs,
         unresolved: unresolved.into_iter().collect(),
-        numeric_conflicts: numeric_conflicts.into_iter().collect(),
-        same_file_overlaps: same_file_overlaps.into_iter().collect(),
-        drift_paths,
+        unresolved_links: unresolved_links.into_iter().collect(),
+        numeric_conflicts: documents.numeric_conflicts,
+        same_file_overlaps: documents.same_file_overlaps,
+        drift_paths: drift.paths,
+        uncompared_files: drift.uncompared_files,
     })
 }
