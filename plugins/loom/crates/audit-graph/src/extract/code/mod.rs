@@ -327,11 +327,14 @@ fn is_comment(node: TsNode<'_>) -> bool {
 }
 
 /// Whether `comment` follows code on its own line and so describes that code instead of the
-/// next definition.
-fn is_trailing(comment: TsNode<'_>) -> bool {
+/// next definition. An attribute is part of the definition below it.
+fn is_trailing(comment: TsNode<'_>, syntax: &Syntax) -> bool {
     std::iter::successors(comment.prev_sibling(), TsNode::prev_sibling)
         .find(|n| !is_comment(*n))
-        .is_some_and(|code| code.end_position().row == comment.start_position().row)
+        .is_some_and(|code| {
+            !syntax.skipped.contains(&code.kind())
+                && code.end_position().row == comment.start_position().row
+        })
 }
 
 /// Collect comment text immediately above `node` (e.g., `// PR-AUTH-01` or `/// SP-01`),
@@ -342,7 +345,7 @@ fn leading_comments(node: TsNode<'_>, src: &str, syntax: &Syntax) -> String {
     loop {
         let mut sibling = level.prev_sibling();
         while let Some(prev) = sibling {
-            if is_comment(prev) && !is_trailing(prev) {
+            if is_comment(prev) && !is_trailing(prev, syntax) {
                 parts.push(node_text(prev, src));
             } else if !syntax.skipped.contains(&prev.kind()) {
                 break;

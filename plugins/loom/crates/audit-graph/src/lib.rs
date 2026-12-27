@@ -1076,6 +1076,33 @@ mod tests {
             ("a.ts", "// SP-X-01\ndeclare class C {}\n", &["C"]),
             ("a.ts", "// SP-X-01\nexport declare class C {}\n", &["C"]),
             ("a.py", "# SP-X-01\nA = B = 1\n", &["A", "B"]),
+            // A comment ending the line of an attribute or decorator belongs to the definition.
+            (
+                "a.rs",
+                "/// SP-X-01\n#[derive(Debug)] // why\nstruct S;\n",
+                &["S"],
+            ),
+            ("a.rs", "#[derive(Debug)] // SP-X-01\nstruct S;\n", &["S"]),
+            (
+                "a.ts",
+                "class C {\n  // SP-X-01\n  @log() // why\n  m() {}\n}\n",
+                &["C", "m"],
+            ),
+            (
+                "a.ts",
+                "// SP-X-01\n@log() // why\nexport class C {}\n",
+                &["C"],
+            ),
+            (
+                "a.py",
+                "# SP-X-01\n@dec  # why\ndef f():\n    pass\n",
+                &["f"],
+            ),
+            (
+                "a.rs",
+                "fn f() {} // SP-X-01\n#[inline] // why\nfn g() {}\n",
+                &[],
+            ),
             // A comment ending a line of code describes that line, not the next definition.
             ("a.rs", "fn f() {} // SP-X-01\nfn g() {}\n", &[]),
             ("a.ts", "f(); // SP-X-01\nexport function g() {}\n", &[]),
@@ -1288,6 +1315,61 @@ mod tests {
                 )],
                 &["verify"],
             ),
+            (
+                "a.py",
+                "from pkg import verify, helper, other\ndef user():\n    pass\n",
+                &[
+                    (
+                        "pkg/__init__.py",
+                        "from .verify import verify\nclass First: pass\ndef helper(): pass\n",
+                    ),
+                    (
+                        "pkg/verify.py",
+                        "def unrelated(): pass\ndef verify(): pass\n",
+                    ),
+                    ("pkg/helper.py", "def wrong(): pass\n"),
+                    ("pkg/other.py", "def submodule(): pass\n"),
+                ],
+                &["helper", "submodule", "verify"],
+            ),
+            // `m` stands for a name that neither it nor a submodule provides.
+            (
+                "a.py",
+                "from pkg import gone\ndef user():\n    pass\n",
+                &[("pkg/__init__.py", "def first(): pass\n")],
+                &["first"],
+            ),
+            (
+                "src/a.rs",
+                "use crate::Config;\nuse crate::m::Item;\nfn user() {}\n",
+                &[
+                    (
+                        "src/lib.rs",
+                        "mod config;\npub use config::Config;\nmod tests { use super::Config; }\n",
+                    ),
+                    ("src/config.rs", "struct First;\nstruct Config;"),
+                    (
+                        "src/m/mod.rs",
+                        "mod tests { use super::Item; }\nmod item;\npub use item::Item;\nfn first() {}\n",
+                    ),
+                    ("src/m/item.rs", "struct First;\nstruct Item;"),
+                ],
+                &["Config", "Item"],
+            ),
+            // Every alternative binding is followed, except one back into the importing file.
+            (
+                "pkg/a.py",
+                "from pkg import f\ndef user():\n    pass\n",
+                &[
+                    (
+                        "pkg/__init__.py",
+                        "try:\n    from .a import f\nexcept ImportError:\n    try:\n        from .fast import f\n    except ImportError:\n        from .slow import g as f\n",
+                    ),
+                    ("pkg/fast.py", "def first(): pass\ndef f(): pass\n"),
+                    ("pkg/slow.py", "def first(): pass\ndef g(): pass\n"),
+                ],
+                &["f", "g"],
+            ),
             // An import naming the file itself does not fall through to a namesake above it.
             (
                 "app/json.py",
@@ -1451,6 +1533,82 @@ mod tests {
             ],
         );
         assert_eq!(drifts(&result), [("LIMIT", "f")]);
+    }
+
+    #[test]
+    fn a_reexport_reached_twice_keeps_its_definition() {
+        let cases = [
+            (
+                "Rust uses in two scopes",
+                &[
+                    (
+                        "src/lib.rs",
+                        "mod a;\nmod m;\npub use m::Item;\nmod tests {\n    use crate::m::Item;\n    fn t(i: Item) {}\n}\n",
+                    ),
+                    (
+                        "src/m/mod.rs",
+                        "mod item;\npub use item::Item;\npub fn unrelated() -> u8 { 1 }\n",
+                    ),
+                    ("src/m/item.rs", "pub struct Item;\n"),
+                    ("src/a.rs", "use crate::Item;\nfn user(i: Item) {}\n"),
+                ][..],
+                "Item",
+            ),
+            (
+                "Python try/except",
+                &[
+                    (
+                        "pkg/__init__.py",
+                        "try:\n    from .core import f\nexcept ImportError:\n    from .core import f\n",
+                    ),
+                    (
+                        "pkg/core.py",
+                        "from .impl import f\ndef unrelated():\n    return 1\n",
+                    ),
+                    ("pkg/impl.py", "def f():\n    return 0\n"),
+                    ("app.py", "from pkg import f\ndef user():\n    return f\n"),
+                ][..],
+                "f",
+            ),
+            (
+                "Python diamond",
+                &[
+                    (
+                        "pkg/__init__.py",
+                        "try:\n    from .fast import f\nexcept ImportError:\n    from .slow import f\n",
+                    ),
+                    ("pkg/fast.py", "from .c import f\n"),
+                    ("pkg/slow.py", "from .c import f\n"),
+                    (
+                        "pkg/c.py",
+                        "from .core import f\ndef unrelated():\n    return 1\n",
+                    ),
+                    ("pkg/core.py", "def f():\n    return 0\n"),
+                    ("app.py", "from pkg import f\ndef user():\n    return f\n"),
+                ][..],
+                "f",
+            ),
+        ];
+        for (case, before, name) in cases {
+            let after: Vec<_> = before
+                .iter()
+                .map(|&(path, source)| {
+                    let source = source
+                        .replace("return 1", "return 2")
+                        .replace("{ 1 }", "{ 2 }");
+                    (path, source)
+                })
+                .collect();
+            let after: Vec<_> = after.iter().map(|(p, s)| (*p, s.as_str())).collect();
+            let result = scan_versions(before, &after);
+            // `mod m;` makes `t` depend on all of `m`, so only what reaches `user` counts.
+            let mut imported = named_pairs(&result, "import");
+            imported.retain(|(_, to)| *to == "user");
+            assert_eq!(imported, [(name, "user")], "{case}");
+            let mut drifts = drifts(&result);
+            drifts.retain(|(_, to)| *to == "user");
+            assert!(drifts.is_empty(), "{case}: {drifts:?}");
+        }
     }
 
     #[test]

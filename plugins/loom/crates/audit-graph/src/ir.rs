@@ -228,6 +228,16 @@ impl GraphIr {
         index
     }
 
+    /// Scope of a whole file, represented by its first indexed node.
+    pub fn file_scope(&self, file: usize) -> Scope {
+        Scope {
+            file,
+            start: 1,
+            end: usize::MAX,
+            node: self.file_entry_nodes.get(&file).copied(),
+        }
+    }
+
     /// Record a pending named reference from `from_id` to `to`.
     pub fn insert_ref(&mut self, kind: EdgeKind, from_id: String, to: RefTarget) {
         self.pending_refs

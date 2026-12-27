@@ -163,12 +163,7 @@ fn resolve_link(ir: &GraphIr, from_file: usize, raw: &str) -> Result<Scope, Link
             .ok_or(LinkFailure::FileNotInTargets)?
     };
     if anchor.is_empty() {
-        return Ok(Scope {
-            file,
-            start: 1,
-            end: usize::MAX,
-            node: ir.nodes.iter().position(|n| n.file == file),
-        });
+        return Ok(ir.file_scope(file));
     }
     let anchor = percent_decode(anchor);
     let slug = slugify(&anchor);
@@ -188,7 +183,7 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<Dependency>, BTreeSet<Unreso
         let from_file = ir.nodes[from].file;
         match resolve_link(ir, from_file, &link.raw_target) {
             Ok(scope) => {
-                let own_file = scope.file == from_file && scope.end == usize::MAX;
+                let own_file = scope == ir.file_scope(from_file);
                 if !own_file {
                     if let Some(node) = scope.node.filter(|&node| node != from) {
                         // Upstream -> downstream: if the linked target changes, `from` may be stale.
@@ -239,11 +234,27 @@ fn resolve_code_path(
     matches.next().is_none().then_some(file)
 }
 
-/// What an import refers to: definitions, or a whole file when no definition can be named.
-enum Imported {
-    Definitions(Vec<usize>),
-    File(usize),
+/// What an import refers to: definitions, and whole files where no definition can be named.
+/// Several when a re-exporting file binds the name more than once.
+#[derive(Clone, Default)]
+struct Imported {
+    definitions: BTreeSet<usize>,
+    files: BTreeSet<usize>,
 }
+
+impl Imported {
+    fn is_empty(&self) -> bool {
+        self.definitions.is_empty() && self.files.is_empty()
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.definitions.extend(other.definitions);
+        self.files.extend(other.files);
+    }
+}
+
+/// What each `(file, name)` re-exports, or `None` while it is being resolved.
+type Reexports<'a> = BTreeMap<(usize, &'a str), Option<Imported>>;
 
 /// Lookup tables for resolving the pending imports of `ir`.
 struct Imports<'a> {
@@ -251,17 +262,20 @@ struct Imports<'a> {
     /// Normalized path to file index.
     files: BTreeMap<String, usize>,
     /// Imports by the file and name they bind, to follow re-exports.
-    bindings: BTreeMap<(usize, &'a str), &'a PendingImport>,
+    bindings: BTreeMap<(usize, &'a str), Vec<&'a PendingImport>>,
     /// Code definitions by file and word in their body.
     words: BTreeMap<(usize, &'a str), BTreeSet<usize>>,
 }
 
 impl<'a> Imports<'a> {
     fn new(ir: &'a GraphIr, files: BTreeMap<String, usize>) -> Self {
-        let mut bindings = BTreeMap::new();
+        let mut bindings: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for import in &ir.pending_imports {
             if let Some(name) = &import.binding {
-                bindings.insert((import.importer_file, name.as_str()), import);
+                bindings
+                    .entry((import.importer_file, name.as_str()))
+                    .or_default()
+                    .push(import);
             }
         }
         let mut words: BTreeMap<_, BTreeSet<usize>> = BTreeMap::new();
@@ -306,49 +320,63 @@ impl<'a> Imports<'a> {
         }
     }
 
-    /// What `import` brings in from another file. A file may import from itself, directly or
+    /// What `import` brings in from other files. A file may import from itself, directly or
     /// through a re-export, but that is no dependency between files.
-    fn imported(&self, import: &'a PendingImport) -> Option<Imported> {
-        self.resolve(import, &mut BTreeSet::new())
-            .filter(|imported| {
-                let file = match imported {
-                    Imported::Definitions(nodes) => self.ir.nodes[nodes[0]].file,
-                    Imported::File(file) => *file,
-                };
-                file != import.importer_file
-            })
+    fn imported(&self, import: &'a PendingImport) -> Imported {
+        let mut imported = self.resolve(import, &mut Reexports::new());
+        let own = import.importer_file;
+        imported
+            .definitions
+            .retain(|&node| self.ir.nodes[node].file != own);
+        imported.files.remove(&own);
+        imported
     }
 
-    fn resolve(
-        &self,
-        import: &'a PendingImport,
-        followed: &mut BTreeSet<(usize, &'a str)>,
-    ) -> Option<Imported> {
+    /// Resolve to the first candidate that exists, which may be in the importing file itself.
+    fn resolve(&self, import: &'a PendingImport, reexports: &mut Reexports<'a>) -> Imported {
+        let mut imported = Imported::default();
         for candidate in &import.candidates {
             let Some(&file) = self.files.get(&candidate.path) else {
                 continue;
             };
             for name in &candidate.names {
                 let defined = self.ir.symbol_defs.get(name).into_iter().flatten().copied();
-                let nodes: Vec<_> = defined.filter(|&n| self.ir.nodes[n].file == file).collect();
-                if !nodes.is_empty() {
-                    return Some(Imported::Definitions(nodes));
+                imported
+                    .definitions
+                    .extend(defined.filter(|&n| self.ir.nodes[n].file == file));
+                if !imported.is_empty() {
+                    return imported;
                 }
             }
             for name in &candidate.names {
-                let key = (file, name.as_str());
-                if let Some(reexport) = self.bindings.get(&key)
-                    && followed.insert(key)
-                    && let Some(imported) = self.resolve(reexport, followed)
-                {
-                    return Some(imported);
+                imported.extend(self.reexported((file, name), reexports));
+                if !imported.is_empty() {
+                    return imported;
                 }
             }
             if !candidate.requires_name {
-                return Some(Imported::File(file));
+                imported.files.insert(file);
+                return imported;
             }
         }
-        None
+        imported
+    }
+
+    /// What the imports binding a name in a file bring in. A name on a cycle of re-exports adds
+    /// nothing while it is still being resolved.
+    fn reexported(&self, key: (usize, &'a str), reexports: &mut Reexports<'a>) -> Imported {
+        if let Some(known) = reexports.get(&key) {
+            return known.clone().unwrap_or_default();
+        }
+        reexports.insert(key, None);
+        let mut imported = Imported::default();
+        for import in self.bindings.get(&key).into_iter().flatten() {
+            imported.extend(self.resolve(import, reexports));
+        }
+        // Leading back here without a definition says nothing about the name.
+        imported.files.remove(&key.0);
+        reexports.insert(key, Some(imported.clone()));
+        imported
     }
 }
 
@@ -378,22 +406,14 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     let mut import_edges = Vec::new();
     for import in &ir.pending_imports {
         let importers = imports.importers(import);
-        let imported = match imports.imported(import) {
-            Some(Imported::Definitions(nodes)) => nodes,
-            Some(Imported::File(file)) => {
-                let entry = ir.file_entry_nodes.get(&file).copied();
-                let scope = Scope {
-                    file,
-                    start: 1,
-                    end: usize::MAX,
-                    node: entry,
-                };
-                dependencies.extend(importers.iter().map(|&from| Dependency { scope, from }));
-                entry.into_iter().collect()
-            }
-            None => continue,
-        };
-        for from in imported {
+        let imported = imports.imported(import);
+        let mut sources = imported.definitions;
+        for file in imported.files {
+            let scope = ir.file_scope(file);
+            dependencies.extend(importers.iter().map(|&from| Dependency { scope, from }));
+            sources.extend(scope.node);
+        }
+        for from in sources {
             import_edges.extend(importers.iter().map(|&to| Edge {
                 kind: EdgeKind::Import,
                 from,

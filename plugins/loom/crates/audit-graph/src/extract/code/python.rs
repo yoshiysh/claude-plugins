@@ -179,11 +179,18 @@ fn record_from_import(
     for name in names {
         let binding = alias(name, context.src);
         let name = dotted(name, context.src);
-        // `from m import n` names a submodule before it names a definition in `m`.
+        // `from m import n` takes `n` defined or re-exported by `m`, then the submodule `m.n`.
+        // Without either, all of `m` stands for the name.
         let submodule = [module.as_slice(), &name].concat();
         let files = |dir: &String| {
-            let mut files = module_files(dir, &submodule, &[]);
-            files.extend(module_files(dir, &module, &name));
+            let whole = module_files(dir, &module, &name);
+            let named = whole.iter().cloned().map(|candidate| ImportCandidate {
+                requires_name: true,
+                ..candidate
+            });
+            let mut files: Vec<_> = named.collect();
+            files.extend(module_files(dir, &submodule, &[]));
+            files.extend(whole);
             files
         };
         let candidates = bases.iter().flat_map(files).collect();
