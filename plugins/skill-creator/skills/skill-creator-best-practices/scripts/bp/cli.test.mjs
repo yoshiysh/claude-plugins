@@ -35,9 +35,13 @@ test('CLI: 受理は 0、拒否は 2 で終わり、応答は sum を持つ。su
   const bad = await call(root, 'premise', null, { raw: JSON.stringify({ ...body, sum: '00000000' }) });
   assert.deepEqual([bad.code, bad.response.code], [EXIT.rejected, CODES.transport]);
   const summary = await call(root, 'summary', req);
-  assert.doesNotMatch(summary.response.summary.text, /P1/);
+  // 対象の path は乱数を含み「P1」が現れうるので、前提の行の先頭だけに一致させる。
+  const premiseLine = /^P1 /m;
+  assert.doesNotMatch(summary.response.summary.text, premiseLine);
   const ok = await call(root, 'premise', body);
   assert.deepEqual([ok.code, ok.response.id], [EXIT.ok, 'P1']);
+  const accepted = await call(root, 'summary', req);
+  assert.match(accepted.response.summary.text, premiseLine);
   const unknown = await call(root, 'no-such-op', {});
   assert.deepEqual([unknown.code, unknown.response.code], [EXIT.rejected, CODES.input]);
 });
