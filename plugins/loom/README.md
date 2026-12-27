@@ -100,6 +100,12 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml
 ```
 
+`audit` が使う Rust の CLI `crates/audit-graph` も同じ仕組みです（`candidates` コマンドと、`init`・`reframe`・`next` の既定 `--graph on` で利用します）。Rust の toolchain（`crates/audit-graph/Cargo.toml` の `rust-version` 以上）と初回の依存取得に crates.io への接続が要ります。ネットワークが無い環境や plugin root に書けない環境では、事前に次を流してください（出力先は `CARGO_TARGET_DIR` で変更できます）。`audit` の本体実行時にバイナリを作れない・実行できない場合は、参照（`context`）を絞らず全量渡しへフォールバックし、出来事 `graph_fallback` に残して監査を続けます（`--graph off` で明示的に無効化もできます）。
+
+```sh
+cargo build --release --locked --manifest-path <plugin root>/crates/audit-graph/Cargo.toml
+```
+
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。

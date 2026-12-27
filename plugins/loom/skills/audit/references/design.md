@@ -17,6 +17,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [段の手（P2c）](#段の手p2c)
 - [契約ファイルと ledger の変更](#契約ファイルと-ledger-の変更)
 - [移設元から除くもの](#移設元から除くもの)
+- [静的グラフの A/B ベンチマークと限界（#542）](#静的グラフの-ab-ベンチマークと限界542)
 - [テストと完了の条件](#テストと完了の条件)
 
 ## ファイル構成
@@ -263,6 +264,18 @@ S3 の範囲で `ledger/scripts/contracts.mjs`（および `ledger/references/ap
 - `retro` 段・`RETRO_LENSES`（R1〜R4）・`retroAssets`・`retroTodo`・`retro_findings`・`events_not_in_retro`（S4 `retro` へ一本化）
 - `global_judge`・`confirmer` の Workflow 起動と `INTENT_ROLE` / `INTENT_ROWS` / `config --workers` / `intent_attempts` / `bundle_caps`（S4 `probe` へ移設）
 - `coverage-build` 向けの内部 export（`closeCall` 等は `ledger` へ移設済み）
+
+## 静的グラフの A/B ベンチマークと限界（#542）
+
+非公開データに依存しない固定合成リポジトリ（文書＋Rust/TS/Python 多言語コード、9 種の注入欠陥＋ドメイン別参照文書）で、`node scripts/benchmark-audit-graph.mjs` と `tests/audit-graph-benchmark.test.mjs` により `--graph off` と `--graph on` の A/B 比較と `candidates` の検出再現率を再現できる。
+
+- **再現計測（固定合成ベンチマーク）**:
+  - `candidates`: 注入 9 種（数値齟齬・アンカー切れ・N-hop 更新漏れ・DRY・SSoT・KISS・YAGNI・循環依存・層間孤立）を 9/9（100%）検出。ウォームアップ後の実行時間は約 3 ms（初回ビルドを除く）。
+  - `audit` 本番統合（`--graph off` vs `--graph on`）: 対象単位の網羅率は両者とも 11/11（100%）を維持しつつ、渡す参照（`context`）の単位数・バイト数を 47.7% 削減（44 単位 / 146,531 B / 推定 36,633 tokens → 23 単位 / 76,635 B / 推定 19,159 tokens）。同時に `file` 段の `hints` が 0 → 23 件、`probe` の静的照合意図が 0 → 4 件へ増える。
+- **静的解析の限界（`audit-graph` が機械的に決められない範囲）**:
+  - **言い換え・意味的矛盾**: 同じ概念を異なる語彙や言い回しで書いた矛盾、要件の意図の解釈違いは機械抽出だけでは拾えない（LLM の `file`・`full_review`・`probe` の責務）。
+  - **動的解決・マクロ展開**: 動的 import / `require`、リフレクション、型や trait の動的ディスパッチ、Rust マクロ展開後の定義、対応言語外（`EXTRACTORS` 未登録の拡張子）のファイルは静的グラフに含まれない。
+  - **候補ゼロ・エラーの扱い**: 静的解析の 0 件や解析エラー・部分解析（`graph_fallback`・`graph_partial`）は「問題なし」の根拠にせず、台帳と出来事に開示し、対象ファイル自体は全件読む。
 
 ## テストと完了の条件
 
