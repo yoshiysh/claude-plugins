@@ -11,6 +11,7 @@ description: >
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、修正・生成の実行、振り返り（loom:retro）、
   1 体で 1 回で済む小さな確認（比較候補の抽出は対象）、このリポジトリの差分・PR のレビュー（repo-review）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Audit

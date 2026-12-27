@@ -6,6 +6,7 @@ description: >
   候補ごとの採否・境界の前提/保証・部分契約・合成条件を設計・照合して out/partitions.json を確定する。
   対象外: 性質抽出・モデル本体作成・計画・ソルバ実行・独立確認（Use internally when deciding decomposition candidates, boundaries, and composition conditions into out/partitions.json）.
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-decompose（依存グラフ分割と合成条件）

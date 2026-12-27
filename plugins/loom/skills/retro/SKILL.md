@@ -7,6 +7,7 @@ description: >
   （Use when explicitly asked for a retrospective across recent loom runs: what went wrong, why, and how to improve the skills and procedures）。
   対象外: 目標の固定から検証までの通しの依頼（loom:router）、対象の検査（loom:audit）、探索グラフの実行そのもの（loom:probe）、run の再開や差し戻し、ファイルの修正。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Retro

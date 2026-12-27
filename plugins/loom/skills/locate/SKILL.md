@@ -7,6 +7,7 @@ description: >
   対応が作れなかった用語は開示する。対象外: 対象の全体を観点ごとに検査する網羅検査の依頼（loom:audit）、目標の固定から差し戻しまでの通しの依頼（loom:router）、ファイルの編集・修正の依頼。
   網羅の保証はしない（Use when a request asks to locate the implementation file for a term in a repository whose vocabulary differs from its code names）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # locate

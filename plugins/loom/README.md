@@ -11,29 +11,29 @@
 | スキル | 呼び出し | 区分 | 役割 |
 |---|---|---|---|
 | `router`（ディレクトリ `loom`） | `/loom:router` | 通常入口 | 目標の固定から差し戻しまでの流れを進め、単体の依頼を playbook に振り分ける router |
-| `goal` | `/loom:goal` | playbook（`disable-model-invocation: true`） | 引用で照らせる目標・受け入れ基準・制約を固定する |
-| `design` | `/loom:design` | playbook（`disable-model-invocation: true`） | 目標の契約から方式設計・詳細設計を作り、照合する |
-| `test` | `/loom:test` | playbook（`disable-model-invocation: true`） | 設計の契約からテストを実装より先に書く |
-| `implement` | `/loom:implement` | playbook（`disable-model-invocation: true`） | 設計とテストの契約から実装する |
-| `verify` | `/loom:verify` | playbook（`disable-model-invocation: true`） | 固定した検査の実行と end-to-end の検証をする |
-| `audit` | `/loom:audit` | playbook（`disable-model-invocation: true`） | 対象を目標に照らして観点ごとに網羅的に検査する。軽い調査では[要求・仕様・Rust の比較候補](skills/audit/SKILL.md#比較候補だけを調べる)も抽出できる |
-| `probe` | `/loom:probe` | playbook（`disable-model-invocation: true`） | 問いの束を探索グラフ（仮説・検証・束ね）で調べる |
-| `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 直近の複数の run を振り返り、悪かった出来事の原因と改善案を 1 つの報告にする |
-| `locate` | `/loom:locate` | playbook（`disable-model-invocation: true`） | 依頼の用語から対象 repo のファイルを特定する |
-| `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
-| `triage` | 内部スキル | `disable-model-invocation: true` | create の `prd`・`spec` の段で、goal の契約と依頼文から段の論点を仕分け、文書の分割と writer の単位を決める |
-| `flow` | 内部スキル | `disable-model-invocation: true` | `spec` の段で、対象システムの工程の流れを描き、出典と判定表の網羅を検査する |
-| `settle` | 内部スキル | `disable-model-invocation: true` | 段の未決と検証前の決定を裁定で閉じ、probe で独立に検証する |
-| `draft` | 内部スキル | `disable-model-invocation: true` | triage・flow・settle の契約を根拠に要求文書・仕様書を単位ごとに書き、文書を検査する |
-| `fm-run` | `/loom:fm-run` | playbook（`disable-model-invocation: true`。内部スキル fm-* の司令塔） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
-| `fm-extract` | 内部スキル | `disable-model-invocation: true` | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |
-| `fm-model` | 内部スキル | `disable-model-invocation: true` | 性質を形式モデルと対応表へ写し `out/models/*.json`・`out/mapping.json` を確定する |
-| `fm-decompose` | 内部スキル | `disable-model-invocation: true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め `out/partitions.json` を確定する |
-| `fm-plan` | 内部スキル | `disable-model-invocation: true` | 道具選定・時間上限・変異を設計し、単体検証済みの `out/plan.json` を確定する |
-| `fm-review` | 内部スキル | `disable-model-invocation: true` | 作成側と分離した別モデルで観点別の独立確認を行い `out/reviews/*.json` を確定する |
-| `fm-diagnose` | 内部スキル | `disable-model-invocation: true` | 反例・未対応組合せ・問い・証明の原因を 5 区分へ分類し `out/causes.json` を確定する |
+| `goal` | router から | playbook | 引用で照らせる目標・受け入れ基準・制約を固定する |
+| `design` | router から | playbook | 目標の契約から方式設計・詳細設計を作り、照合する |
+| `test` | router から | playbook | 設計の契約からテストを実装より先に書く |
+| `implement` | router から | playbook | 設計とテストの契約から実装する |
+| `verify` | router から | playbook | 固定した検査の実行と end-to-end の検証をする |
+| `audit` | router から | playbook | 対象を目標に照らして観点ごとに網羅的に検査する。軽い調査では[要求・仕様・Rust の比較候補](skills/audit/SKILL.md#比較候補だけを調べる)も抽出できる |
+| `probe` | router から | playbook | 問いの束を探索グラフ（仮説・検証・束ね）で調べる |
+| `retro` | router から | playbook | 直近の複数の run を振り返り、悪かった出来事の原因と改善案を 1 つの報告にする |
+| `locate` | router から | playbook | 依頼の用語から対象 repo のファイルを特定する |
+| `ledger` | router から | playbook | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
+| `triage` | 兄弟から | 内部スキル | create の `prd`・`spec` の段で、goal の契約と依頼文から段の論点を仕分け、文書の分割と writer の単位を決める |
+| `flow` | 兄弟から | 内部スキル | `spec` の段で、対象システムの工程の流れを描き、出典と判定表の網羅を検査する |
+| `settle` | 兄弟から | 内部スキル | 段の未決と検証前の決定を裁定で閉じ、probe で独立に検証する |
+| `draft` | 兄弟から | 内部スキル | triage・flow・settle の契約を根拠に要求文書・仕様書を単位ごとに書き、文書を検査する |
+| `fm-run` | router から | playbook（内部スキル fm-* の司令塔） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
+| `fm-extract` | 兄弟から | 内部スキル | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |
+| `fm-model` | 兄弟から | 内部スキル | 性質を形式モデルと対応表へ写し `out/models/*.json`・`out/mapping.json` を確定する |
+| `fm-decompose` | 兄弟から | 内部スキル | 依存グラフの分割候補の採否・境界契約・合成条件を決め `out/partitions.json` を確定する |
+| `fm-plan` | 兄弟から | 内部スキル | 道具選定・時間上限・変異を設計し、単体検証済みの `out/plan.json` を確定する |
+| `fm-review` | 兄弟から | 内部スキル | 作成側と分離した別モデルで観点別の独立確認を行い `out/reviews/*.json` を確定する |
+| `fm-diagnose` | 兄弟から | 内部スキル | 反例・未対応組合せ・問い・証明の原因を 5 区分へ分類し `out/causes.json` を確定する |
 
-Claude Code でモデルが読む description は router だけで、router 以外は利用者の `/` の一覧にだけ出る。Codex では router 以外を `agents/openai.yaml` で暗黙の呼び出しから外すが、description が文脈から外れるかは確かめていない（残りうる）。
+入口は router だけで、router 以外は同梱する部品である。Claude Code では、router 以外に `disable-model-invocation: true` と `user-invocable: false` を置き、モデルの候補からも利用者の `/` の一覧からも外す（`/loom:audit` のように打っても実行されない）。名前付き Workflow 8 本（`/loom:<name>-run`）は `/` の一覧に残るが、各スキルが呼ぶ部品なので直接は起動しない。Codex では `agents/openai.yaml` で暗黙の呼び出しから外すが、`$skill` の明示の呼び出しは残り、description が文脈から外れるかは確かめていない（残りうる）。
 
 ## 使い方
 
@@ -41,7 +41,7 @@ Claude Code でモデルが読む description は router だけで、router 以�
 /loom:router <依頼内容>
 ```
 
-単体の依頼も router が playbook に振り分ける。playbook のスキルを `/loom:audit <依頼内容>` のように直接呼ぶこともできる。
+単体の依頼も router が playbook に振り分ける。使う playbook を決めているときは、`/loom:router audit で <依頼内容>` のように依頼文で名指す。
 
 ### 兄弟の本文を出す許可
 

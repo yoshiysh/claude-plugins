@@ -8,6 +8,7 @@ description: >
   （Use when fixing cited goals, criteria, and constraints from a request and checking that every requested outcome is covered, before design or audit）。
   対象外: 目標の固定から差し戻しまでの通しの依頼と要求文書・仕様書の作成（loom:router）、対象の検査（loom:audit）、設計・実装。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Goal

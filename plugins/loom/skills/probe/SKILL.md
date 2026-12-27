@@ -7,6 +7,7 @@ description: >
   （Use when running an exploration graph of hypothesis planning, batched examination, independent verification, and grouping on a query bundle without knowing the caller）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、複数の run の振り返り（loom:retro）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Probe

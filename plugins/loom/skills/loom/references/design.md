@@ -266,7 +266,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 ## description の競合解消
 
 - Claude Code でモデルが読む description は router だけ（#341）。Codex で隠したスキルの description が文脈から外れるかは未確認で、残りうる（下の「未確認の前提」）。router の description が、通しの依頼（作る・直す・確かめる）と、索引の playbook に振り分ける単体の依頼の両方の入口になる。
-- 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
+- 兄弟の description はモデルの文脈にも利用者の `/` の一覧にも出ない（Claude Code）。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
 
 ## 入口と playbook（#341）
 
@@ -316,25 +316,25 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 | 節 | 中身 |
 |---|---|
 | frontmatter | `name: router`、description（下の条件）。`disable-model-invocation`・`user-invocable`・`allowed-tools` は置かない |
-| 手順の頭 | 求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと `goal`・`design` を単体で使えることを返す。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
+| 手順の頭 | 最初に名指しを扱う（規則の正本は SKILL.md の「## 振り分け」。名指した仕事を通しの流れが段として行うときだけ流れに任せ、ほかは単体で流す。流れが行うかは playbook の名前でなく仕事で決まる）。残りか、名指しの無い依頼は次のとおり。求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと、`goal`・`design` を、router を呼んで依頼文で名指せば単体で頼めることを返す。要求・仕様・Rust の比較候補を挙げるだけの依頼は、通しでなく `audit` に当てる。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
 | `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 6（goal・design・test・implement・verify・audit。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目にあれば、その名前を `body` に渡す。ほかの値は「## playbook」の行か [create.md](create.md) の手順で流す |
-| `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・fm-run の 11）。依頼が通しの依頼でなく、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う |
+| `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・fm-run の 11）。どの行をいつ使うかは「手順の頭」の規則に従う |
 
 description の条件：
 - 1,024 字以内（[best-practices](../../../../skill-creator/skills/skill-creator-best-practices/references/best-practices.md) の必須ルール）。要の用途を前に置く。
-- 通しの依頼の例と、要求文書・仕様書だけの依頼の語、索引の playbook の入口になる語（目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・ファイルの特定・status の読み出し・形式検証）を含む。要求文書・仕様書と形式検証の依頼（PRD・要件定義・仕様書・形式検証・SMT の語を含む依頼）を落とさない。依頼例を「」で書くときは兄弟の依頼例と同じ文にしない（E の重複の照合）。
+- 通しの依頼の例と、要求文書・仕様書だけの依頼の語、索引の playbook の入口になる語（目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・比較候補の抽出・問いの検証・振り返り・ファイルの特定・status の読み出し・形式検証）を含む。要求文書・仕様書と形式検証の依頼（PRD・要件定義・仕様書・形式検証・SMT の語を含む依頼）を落とさない。依頼例を「」で書くときは兄弟の依頼例と同じ文にしない（E の重複の照合）。
 - `対象外:` を持つ（1 体で 1 回で済む小さな変更、このリポジトリの差分・PR のレビュー）。
 - 語を含むかは静的なテストにしない。語が並んでいることは、その依頼で router が選ばれることの代理の指標でしかないため（[skill-design-patterns](../../../../../docs/design/skill-design-patterns.md#機械で確かめる) の、代理の指標を根拠にしない行）。選ばれることは trigger の eval で確かめる（[best-practices](../../../../skill-creator/skills/skill-creator-best-practices/references/best-practices.md) §6「description 最適化ループ」）。prd-spec の `evals/trigger-evals.json` を router の `evals/trigger-evals.json` に移し、索引の全ての行と、通しの依頼の playbook のそれぞれに選ばれるべき依頼を 1 つ以上足す（移したのは #341 の「実装で変えるもの」）。移すときは全ての行のラベルを router の立場で判じ直す。prd-spec の負例でも、loom の別の流れに当たる依頼は router の正例になる（例：「仕様書どおりに UserService クラスを実装して」は prd-spec には負例、router には implement か create に振り分ける正例）。router の負例として残すのは、loom のどの流れにも当たらない依頼（description の `対象外:` に当たるものを含む）だけ。eval は LLM の実行なので `make test` には入れず、description を変えたときに流す。
 
-兄弟の frontmatter は `disable-model-invocation: true` を足すだけで、description は残す（利用者の `/` の一覧に出る。リポジトリの規則で必須）。description の中の「（loom）」は「（loom:router）」にする。
+兄弟の frontmatter は `disable-model-invocation: true` と `user-invocable: false` を足すだけで、description は残す（リポジトリの規則で必須）。description の中の「（loom）」は「（loom:router）」にする。
 
 ### 隠したスキルを利用者が直接呼ぶ
 
-`/loom:audit` などは今のまま呼べる（`disable-model-invocation` は利用者の呼び出しを止めない）。呼ばれた audit が probe を使う所は `body probe` で出すので、利用者の発言に `/loom:probe` が無くても止まらない。`/loom:loom` は無くなり、別名を置かない。
+Claude Code では呼べない（`/loom:audit` と打っても実行されない）。単体の依頼は router の索引が受け、使う playbook は `/loom:router audit で …` のように依頼文で名指せる。Codex では `$skill` の明示の呼び出しが残る。どちらの経路でも、audit が probe を使う所は `body probe` で出す。`/loom:loom` は無くなり、別名を置かない。
 
 ### 破壊的な変更と移行
 
-- `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
+- `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。Claude Code では、利用者による `/loom:<兄弟>` の直接の呼び出しも無くなる（2026-12-27）。使う playbook は router への依頼文で名指す。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
 - 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。playbook の本文は hook で戻す（[圧縮の後の規則](#圧縮の後の規則342)）。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
@@ -349,11 +349,10 @@ description の条件：
 
 | 入力 | 期待 |
 |---|---|
-| 本物の `plugins/loom/skills/` | `disable-model-invocation: true` を持たないスキルがちょうど 1 つで、その `name` が `router`。`user-invocable: false` を持つスキルが無い |
-| fixture：兄弟の 1 つから `disable-model-invocation: true` を外す | そのスキル名を挙げて落ちる |
-| fixture：兄弟の 1 つを `user-invocable: false` だけにする | 隠れていない（description が残る）として落ちる |
-| fixture：兄弟の 1 つに `user-invocable: false` を足す（両方の欄） | 利用者の呼び出しを失うとして落ちる |
-| fixture：router に `disable-model-invocation: true` を足す | 入口が隠れたとして落ちる |
+| 本物の `plugins/loom/skills/` | `disable-model-invocation: true` を持たないスキルがちょうど 1 つで、その `name` が `router`。router を除く全てのスキルが `user-invocable: false` を持つ |
+| fixture：兄弟の 1 つから `disable-model-invocation: true` を外す（`user-invocable: false` だけ） | 隠れていない（description が残る）として、そのスキル名を挙げて落ちる |
+| fixture：兄弟の 1 つから `user-invocable: false` を外す | 利用者の `/` の一覧に出るとして落ちる |
+| fixture：router に `disable-model-invocation: true` か `user-invocable: false` を足す | 入口が隠れたとして落ちる |
 | fixture：`plugins/loom/skills/` に frontmatter の欄の無い新しいスキルを足す | そのスキル名を挙げて落ちる |
 | 本物の `plugins/loom/skills/`（Codex） | router を除く全てのスキルが `agents/openai.yaml` を持ち、`policy` の `allow_implicit_invocation` が `false`。router の `agents/openai.yaml` は無い |
 | fixture：兄弟の 1 つの `agents/openai.yaml` を消す | そのスキル名を挙げて落ちる |

@@ -10,6 +10,7 @@ description: >
   （Use when creating or reworking architecture and per-unit specifications from a fixed goal contract with mechanical shape and premise checks）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、設計書の網羅検査（loom:audit）、テストや実装の執筆（loom:test・loom:implement）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Design

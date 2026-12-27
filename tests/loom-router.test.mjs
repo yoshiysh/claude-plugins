@@ -226,7 +226,7 @@ function entryTree(t) {
   for (const d of ENTRY_DIRS) {
     const isRouter = d === 'loom'
     const fm = ['---', `name: ${isRouter ? 'router' : d}`, 'description: >', `  ${d} の fixture。`, `  対象外: 通しの依頼（loom:router）`]
-    if (!isRouter) fm.push('disable-model-invocation: true')
+    if (!isRouter) fm.push('disable-model-invocation: true', 'user-invocable: false')
     fm.push('---')
     const body = [`# ${d}`, '']
     if (isRouter) body.push(callTable(ALLOWED_EDGES.loom), '## playbook', '', '| playbook | いつ使うか |', '|---|---|', ...PLAYBOOKS.map((n) => `| \`${n}\` | ${n} だけを頼まれたとき |`), '')
@@ -276,22 +276,22 @@ test('#341 基準の fixture の木は A・B・C・E・G のどの検査にも�
 
 // ---------- A. 隠していること ----------
 
-test('#341 A: 本物の skills で、disable-model-invocation: true を持たないスキルがちょうど 1 つで name が router、user-invocable: false が無く、router を除く全てが agents/openai.yaml の policy.allow_implicit_invocation: false を持ち、router は持たない', () => {
+test('#341 A: 本物の skills で、disable-model-invocation: true を持たないスキルがちょうど 1 つで name が router、router を除く全てが user-invocable: false と agents/openai.yaml の policy.allow_implicit_invocation: false を持ち、router は持たない', () => {
   const ps = checkHidden(PLUGIN)
   assert.deepEqual(ps, [], show(ps))
 })
 
 const A_NEGATIVES = [
-  ['兄弟の 1 つから disable-model-invocation: true を外す', (r) => edit(skillMd(r, 'audit'), (s) => s.replace('disable-model-invocation: true\n', '')), 'not-hidden', 'audit'],
-  ['兄弟の 1 つを user-invocable: false だけにする', (r) => edit(skillMd(r, 'audit'), (s) => s.replace('disable-model-invocation: true\n', 'user-invocable: false\n')), 'not-hidden', 'audit'],
-  ['兄弟の 1 つに user-invocable: false を足す（両方の欄）', (r) => edit(skillMd(r, 'audit'), (s) => s.replace('disable-model-invocation: true\n', 'disable-model-invocation: true\nuser-invocable: false\n')), 'user-invocable', 'audit'],
+  ['兄弟の 1 つから disable-model-invocation: true を外す（user-invocable: false だけ）', (r) => edit(skillMd(r, 'audit'), (s) => s.replace('disable-model-invocation: true\n', '')), 'not-hidden', 'audit'],
+  ['兄弟の 1 つから user-invocable: false を外す', (r) => edit(skillMd(r, 'audit'), (s) => s.replace('user-invocable: false\n', '')), 'user-invocable', 'audit'],
   ['router に disable-model-invocation: true を足す', (r) => edit(skillMd(r, 'loom'), (s) => s.replace('name: router\n', 'name: router\ndisable-model-invocation: true\n')), 'entry-hidden', 'loom'],
+  ['router に user-invocable: false を足す', (r) => edit(skillMd(r, 'loom'), (s) => s.replace('name: router\n', 'name: router\nuser-invocable: false\n')), 'entry-hidden', 'loom'],
   ['frontmatter の欄の無い新しいスキルを足す', (r) => addSkill(r, 'bar', { withYaml: true }), 'not-hidden', 'bar'],
   ['兄弟の 1 つの agents/openai.yaml を消す', (r) => unlinkSync(fileOf(r, 'skills', 'audit', 'agents', 'openai.yaml')), 'openai-missing', 'audit'],
   ['兄弟の 1 つの値を true にする', (r) => edit(fileOf(r, 'skills', 'audit', 'agents', 'openai.yaml'), (s) => s.replace('false', 'true')), 'openai-implicit', 'audit'],
   ['policy の外（interface の下）に allow_implicit_invocation: false を書く', (r) => writeFileSync(fileOf(r, 'skills', 'audit', 'agents', 'openai.yaml'), 'interface:\n  allow_implicit_invocation: false\npolicy:\n  other: 1\n'), 'openai-implicit', 'audit'],
   ['router に allow_implicit_invocation: false の agents/openai.yaml を置く', (r) => { mkdirSync(fileOf(r, 'skills', 'loom', 'agents'), { recursive: true }); writeFileSync(fileOf(r, 'skills', 'loom', 'agents', 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n') }, 'entry-hidden-codex', 'loom'],
-  ['新しいスキルを足し、agents/openai.yaml を置かない', (r) => addSkill(r, 'bar', { fm: 'disable-model-invocation: true\n' }), 'openai-missing', 'bar'],
+  ['新しいスキルを足し、agents/openai.yaml を置かない', (r) => addSkill(r, 'bar', { fm: 'disable-model-invocation: true\nuser-invocable: false\n' }), 'openai-missing', 'bar'],
 ]
 for (const [what, mutate, kind, skill] of A_NEGATIVES) {
   test(`#341 A 負例: ${what} → ${kind}（${skill}）で落ちる`, (t) => {
@@ -322,7 +322,7 @@ const B_NEGATIVES = [
   ['fm-extract の行を足す', (r) => edit(skillMd(r, 'loom'), (s) => s.replace('| `goal` | goal だけ', '| `fm-extract` | 抽出のとき |\n| `goal` | goal だけ')), 'internal', 'fm-extract'],
   ['同じ名前の行が 2 つ', (r) => edit(skillMd(r, 'loom'), (s) => s.replace('| `goal` | goal だけ', '| `goal` | 二重 |\n| `goal` | goal だけ')), 'duplicate', 'goal'],
   ['「いつ使うか」が空', (r) => edit(skillMd(r, 'loom'), (s) => s.replace(/^\| `probe` \| .* \|$/m, '| `probe` |  |')), 'empty-when', 'probe'],
-  ['skills に新しいディレクトリ bar を足し、索引に足さない', (r) => addSkill(r, 'bar', { fm: 'disable-model-invocation: true\n', withYaml: true }), 'missing', 'bar'],
+  ['skills に新しいディレクトリ bar を足し、索引に足さない', (r) => addSkill(r, 'bar', { fm: 'disable-model-invocation: true\nuser-invocable: false\n', withYaml: true }), 'missing', 'bar'],
 ]
 for (const [what, mutate, kind, skill] of B_NEGATIVES) {
   test(`#341 B 負例: ${what} → ${kind}（${skill}）で落ちる`, (t) => {

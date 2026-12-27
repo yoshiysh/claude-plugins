@@ -6,6 +6,7 @@ description: >
   過去の run の決定と裁定は、利用者が渡す過去の stateDir から先例として集める。loom の create の playbook の prd・spec の段が文書の設計の最初に呼ぶ。利用者が直接呼ばない。
   対象外: 目標の固定（loom:goal）、流れ図の作成（flow）、前提の裁定（settle）、文書の執筆（draft）、通しの依頼（loom）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Triage

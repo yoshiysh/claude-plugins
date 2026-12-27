@@ -6,6 +6,7 @@ description: >
   formal-method-core validate-contract で検証して out/causes.json を確定する。作成側の作業記録は読まず、修正提案や対象・成果物の修正は行わない。
   対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, questions, and unsuccessful proofs into out/causes.json）.
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-diagnose（原因分類）
