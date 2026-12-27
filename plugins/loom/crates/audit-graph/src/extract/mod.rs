@@ -13,6 +13,21 @@ pub mod markdown;
 use crate::ir::{GraphIr, Source};
 use std::collections::BTreeSet;
 
+/// Whether some extractor handles `path`.
+fn is_supported(path: &str) -> bool {
+    path.ends_with(".md") || code::for_path(path).is_some()
+}
+
+/// Remove the sources no extractor handles from `sources` and return their paths.
+pub fn take_unsupported(sources: &mut Vec<Source>) -> Vec<String> {
+    let (supported, unsupported) = std::mem::take(sources)
+        .into_iter()
+        .partition(|source| is_supported(&source.path));
+    *sources = supported;
+    let unsupported: Vec<Source> = unsupported;
+    unsupported.into_iter().map(|source| source.path).collect()
+}
+
 fn extract_one(
     file: usize,
     source: &Source,

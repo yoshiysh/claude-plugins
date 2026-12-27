@@ -216,9 +216,12 @@ fn certainty(explicit: &BTreeMap<usize, BTreeSet<usize>>, from: usize, to: usize
 }
 
 /// Run structural diagnostics on `ir`.
+/// `related_files` are file pairs known to be related without an edge. They count only for
+/// `file_neighbors`: they are not dependencies, so they must not create cycles.
 pub fn analyze_structure(
     ir: &GraphIr,
     boundary_rules: &[BoundaryRule],
+    related_files: &BTreeSet<(usize, usize)>,
 ) -> Result<StructureReport, String> {
     let rules = boundary_rules
         .iter()
@@ -233,7 +236,7 @@ pub fn analyze_structure(
     let mut forward_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut reverse_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    let mut file_undirected: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut undirected_pairs = related_files.clone();
     let mut explicit_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut explicit_file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
 
@@ -244,14 +247,7 @@ pub fn analyze_structure(
         let to_file = ir.nodes[edge.to].file;
         if from_file != to_file {
             file_adj.entry(from_file).or_default().insert(to_file);
-            file_undirected
-                .entry(from_file)
-                .or_default()
-                .insert(to_file);
-            file_undirected
-                .entry(to_file)
-                .or_default()
-                .insert(from_file);
+            undirected_pairs.insert((from_file, to_file));
         }
         if is_explicit(edge.kind) {
             if edge.kind != EdgeKind::Import || ir.exact_imports.contains(&(edge.from, edge.to)) {
@@ -423,6 +419,13 @@ pub fn analyze_structure(
     check_candidates(layer_orphans.len())?;
 
     // 5. Undirected 1-to-2-hop neighbor files per file for `audit` context scoping.
+    let mut file_undirected: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (a, b) in undirected_pairs {
+        if a != b {
+            file_undirected.entry(a).or_default().insert(b);
+            file_undirected.entry(b).or_default().insert(a);
+        }
+    }
     let mut file_neighbors = BTreeMap::new();
     for file in 0..file_count {
         let mut neighbors = BTreeSet::new();

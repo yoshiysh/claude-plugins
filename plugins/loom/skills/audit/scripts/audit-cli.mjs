@@ -9,10 +9,10 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
-  C, DEFAULT_CONFIG, FULL_REVIEW, GRAPH_EXTENSIONS, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
+  C, DEFAULT_CONFIG, FULL_REVIEW, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   dropOpenGoalJudgments,
   basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
-  locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
+  locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
@@ -295,64 +295,40 @@ function currentAssets(H, L) {
   return { units, missing }
 }
 
-// 統一グラフ（crates/audit-graph）をスナップショット（H.readOwn 経由、INV-2 厳守）で実行し、
-// 近傍 context マップと静的リードを台帳 L.graph / L.static へ同期する。
-// 未対応ファイルやエラー時は無言で「問題なし」にせず、フォールバックして events に開示する。
+// ---------------- 統一グラフ（crates/audit-graph） ----------------
+const graphSource = (file, text) => ({ path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) })
+function scanGraph(input) {
+  const r = spawnSync(resolveCrateBin('audit-graph'), [], { input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  assertProcessOk('audit-graph', r)
+  return JSON.parse(r.stdout)
+}
+
+// スナップショット（H.readOwn 経由、INV-2 厳守）のグラフから、近傍と静的リードを台帳の L.graph・L.static へ同期し、渡す context が増えた読みを未読に戻す。
+// 解析できなかったものは無言で「問題なし」にせず、events に開示する（neighbors が null なら全量の context を渡す）。
 function syncGraphAndStatic(H, L) {
   const textOf = (a) => snapText(H, a)
-  const baseStatic = staticFacts(L, textOf)
-  if (L.graph_enabled === false) {
-    L.graph = { status: 'disabled', error: null, skipped_files: [], neighbors: {}, leads_by_path: {} }
-    L.static = baseStatic
-    return
-  }
-  const byPath = new Map()
-  for (const a of Object.values(L.assets)) {
-    if (!byPath.has(a.path)) byPath.set(a.path, a)
-  }
-  const sources = []
-  const skipped = []
-  const goalRel = L.stage_hand && L.stage_hand.goal_text_rel
-  for (const [relPath, a] of byPath.entries()) {
-    if (goalRel && relPath === goalRel) continue
-    if (!GRAPH_EXTENSIONS.some((ext) => relPath.endsWith(ext))) {
-      skipped.push(relPath)
-      continue
-    }
-    const text = H.readOwn(`snap/${path.basename(a.file)}`)
-    sources.push({ path: relPath, text, ...(relPath.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) })
-  }
-  if (!sources.length) {
-    L.graph = { status: skipped.length ? 'partial' : 'ok', error: null, skipped_files: skipped.sort(), neighbors: {}, leads_by_path: {} }
-    L.static = baseStatic
-    return
-  }
-  try {
-    const binPath = resolveCrateBin('audit-graph')
-    const r = spawnSync(binPath, [], {
-      input: JSON.stringify({ targets: sources, previous: [] }), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-    })
-    assertProcessOk('audit-graph', r)
-    const scan = JSON.parse(r.stdout)
-    const { facts, leadsByPath, neighbors } = graphLeadsFromScan(L, scan, textOf)
-    const status = skipped.length ? 'partial' : 'ok'
-    L.graph = { status, error: null, skipped_files: skipped.sort(), neighbors, leads_by_path: leadsByPath }
-    L.static = [...baseStatic, ...facts]
-    if (skipped.length) {
-      const msg = `グラフ解析の対象外ファイル（${skipped.length} 件）は全量 context フォールバックで扱う: ${skipped.join(', ')}`
-      if (!L.events.some((e) => e.kind === 'graph_partial' && e.text === msg)) {
-        addEvent(L, { stage: 'graph', kind: 'graph_partial', text: msg })
-      }
-    }
-  } catch (e) {
-    const err = String((e && e.message) || e)
-    L.graph = { status: 'fallback', error: err, skipped_files: skipped.sort(), neighbors: {}, leads_by_path: {} }
-    L.static = baseStatic
-    const msg = `グラフ解析に失敗したため全量 context へフォールバックした（未検査であり問題なしではない）: ${err}`
-    if (!L.events.some((e) => e.kind === 'graph_fallback' && e.text === msg)) {
-      addEvent(L, { stage: 'graph', kind: 'graph_fallback', text: msg })
+  const disclose = (kind, text) => { if (!L.events.some((e) => e.kind === kind && e.text === text)) addEvent(L, { stage: 'graph', kind, text }) }
+  const leads = staticFacts(L, textOf)
+  L.graph = { status: 'disabled', error: null, skipped_files: [], unindexed_files: [], neighbors: null, leads_by_path: {} }
+  if (L.graph_enabled) {
+    const files = new Map(Object.values(L.assets).map((a) => [a.path, a.file]))
+    if (L.stage_hand) files.delete(L.stage_hand.goal_text_rel)
+    const targets = [...files].map(([rel, file]) => graphSource(rel, H.readOwn(`snap/${path.basename(file)}`)))
+    try {
+      const scan = scanGraph({ targets, previous: [], skip_unsupported: true })
+      const { facts, leadsByPath, neighbors } = graphLeadsFromScan(L, scan, textOf)
+      const skipped = [...scan.skipped_files].sort()
+      L.graph = { status: skipped.length ? 'partial' : 'ok', error: null, skipped_files: skipped, unindexed_files: scan.unindexed_files.map((i) => scan.files[i]), neighbors, leads_by_path: leadsByPath }
+      leads.push(...facts)
+      if (skipped.length) disclose('graph_partial', `グラフ解析の対象外ファイル（${skipped.length} 件）は未検査（問題なしではない）。対象なら全量 context で読み、参照なら常に context に残す: ${skipped.join(', ')}`)
+    } catch (e) {
+      L.graph.status = 'fallback'
+      L.graph.error = String((e && e.message) || e)
+      disclose('graph_fallback', `グラフ解析に失敗したため全量 context へフォールバックした（未検査であり問題なしではない）: ${L.graph.error}`)
     }
   }
+  setStatic(L, leads)
+  rereadWidened(L)
 }
 
 // ---------------- init ----------------
@@ -454,10 +430,9 @@ function stageRows(L, step, inCallRows = 0) {
   if (step === FULL_REVIEW) return { rows: budgetLeft >= 1 ? [mk('W1', 'full_reviewer', FULL_REVIEW)] : [], bundles: null }
   if (step === 'file') {
     const todo = todoUnits(L)
-    // 担当は単位ごとのグラフ近傍 context（フォールバック時は全 context）を読む。
-    const ctxBytes = todo.length
-      ? Math.max(...todo.map((id) => contextUnitsFor(L, id).reduce((n, a) => n + (a.bytes || 0), 0)))
-      : contextUnits(L).reduce((n, a) => n + (a.bytes || 0), 0)
+    // 1 つの詰め合わせの担当は、受け持つ全ての単位の context を読みうる。残りの単位の context の和集合を引けば、どう束ねても線を超えない。
+    const ctx = new Set(todo.flatMap((id) => contextUnitsFor(L, id)))
+    const ctxBytes = [...ctx].reduce((n, a) => n + (a.bytes || 0), 0)
     const max = Math.max(0, lineOf(L.roles, READER_ROLES) - ctxBytes)
     const packs = packUnitsTo(todo, (id) => (L.assets[id] ? L.assets[id].bytes : 0), max)
     const cap = Math.min(C.LIMITS.maxAgents, budgetLeft, packs.length)
@@ -571,7 +546,7 @@ function cmdNext(o) {
     L.pending = {
       call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows,
       launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
-      next: null, bundles, taken: {}, done_tasks: {},
+      next: null, bundles, taken: {}, contexts: {}, done_tasks: {},
       claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
       hints: d.step === FULL_REVIEW ? [] : hints.map((h) => h.id),
       args, events_at: L.events.length, opened_at: Date.now(), rows_total: rows.length,
@@ -661,6 +636,7 @@ function promoteWave(L, P) {
   P.workers = P.next.workers
   P.bundles = P.next.bundles
   P.taken = {}
+  P.contexts = {} // 単位ごとに渡した context の id（読みの記録に写し、後で増えたかを比べる）
   P.done_tasks = {}
   P.principle_reads = {} // 原則を読んだ記録は波ごと。前の波の読みで次の波の計画が原則を挙げられない
   P.claims = 0
@@ -735,6 +711,7 @@ function cmdClaim(o) {
         const tasks = todo.map((id) => {
           const a = L.assets[id]
           const unitContext = contextUnitsFor(L, id).map((c) => ({ id: c.id, path: c.path, file: c.file, start: c.start, end: c.end }))
+          P.contexts[id] = unitContext.map((c) => c.id)
           const graphHints = C.arr(L.graph && L.graph.leads_by_path && L.graph.leads_by_path[a.path])
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
@@ -928,7 +905,7 @@ function cmdSubmit(o) {
         const rver = readVersion(L)
         const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
         a.state = 'seen'
-        a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen }
+        a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen, context: P.contexts[taskId] }
         for (const f of factsOf(a, readId, result, lensesFor(L), !!L.stage_hand)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
         done.push(taskId)
         P.accepted += 1
@@ -1254,17 +1231,8 @@ function cmdStatus(o) {
 // No state or Goal: a candidate is not a finding or evidence of coverage.
 function cmdCandidates(o) {
   if (!o.target?.length) throw fail('候補の抽出には --target が要る')
-  const sources = (paths) => [...new Set(paths.map((f) => path.resolve(f)))].map((file) => {
-    const text = read(file)
-    return { path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) }
-  })
-  const input = { targets: sources(o.target), previous: sources(o.previous || []) }
-  const binPath = resolveCrateBin('audit-graph')
-  const r = spawnSync(binPath, [], {
-    input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-  })
-  assertProcessOk('audit-graph', r)
-  return JSON.parse(r.stdout)
+  const sources = (paths) => [...new Set(paths.map((f) => path.resolve(f)))].map((file) => graphSource(file, read(file)))
+  return scanGraph({ targets: sources(o.target), previous: sources(o.previous || []) })
 }
 
 const COMMANDS = {

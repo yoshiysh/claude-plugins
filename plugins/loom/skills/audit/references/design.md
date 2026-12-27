@@ -50,7 +50,8 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `plan`・`plan_history`・`plan_defects`・`target_gaps`・`plan_round`・`plan_verdicts`・`plan_attempts`・`plan_skipped`・`defect_seq`
 - `assets`（単位。status と問いの束では `units` として出力する。`retro` フラグは持たない）
 - `full_review`
-- `facts`・`static`（`--link` の静的検査の事実）
+- `facts`・`static`（静的な事実。`--link` の検査と、グラフの静的リード）
+- `graph_enabled`（`--graph`）・`graph`（`{ status: ok | partial | fallback | disabled, error, skipped_files, unindexed_files, neighbors, leads_by_path }`。`neighbors` が `null` なら `context` を絞らない）
 - `probe`: `{ pending_bundle: { id, stage_label, query_file, answer_file, intent_ids } | null, imported: [bundle_id], undecided: [{ id, key, kind, reason }], groups: [{ id, layer, root_cause, keys }], saturation: [{ cycle, confirmed, groups }], rounds: int }`
 - `findings`・`groups`（`save` の `derive` で `board(L)` から同期する写し）
 - `questions`・`answers`・`config`（`{ max_cycles, max_agents_total }`。`workers` は持たない）・`roles`・`run_records`
@@ -87,7 +88,10 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `plan`: 観点の計画と欠陥の見直しのみ（目標の照合は行わない）。`PLAN_ROUNDS = 1`（2 巡）。
 - `unit_verify`: 観点の閉じた問い（Q1〜Q3）の検証。
 - `full_review`: 読む範囲の単位を観点に縛られずに目標だけで読む。`claim_kind` と `evidence_level`（1〜3）を付ける。
-- `file`: 詰め合わせの単位を全ての観点で読む。`claim_kind` と `evidence_level`（1〜3）を付ける。担当は参照の単位（`context`）を照らす先として読めるので、詰める大きさは線から単位ごとの `context` の合計を引いた残り（残りが単位 1 つに満たなくても 1 単位ずつは詰め、線を超える単位は今の扱いのまま 1 つで渡す）。`--graph on`（既定）のときは、`crates/audit-graph` の無向 1〜2 hop 近傍（`structure.file_neighbors`）を使って単位ごとの `context` を関連ファイルへ絞り込み、グラフが検出した静的リード（アンカー切れ・数値齟齬・循環依存・境界違反・KISS 事実）を `L.static`（`probe` の照合意図）および `file` 段の `hints` へ連携する。グラフ解析が失敗したときや未対応拡張子・近傍ヒット 0 件のときは、全量 `context` へ安全にフォールバックし、失敗・部分適用を `events`（`graph_fallback` / `graph_partial`）で開示する（網羅性は削らず、エラーや 0 件を問題なしとしない）。
+- `file`: 詰め合わせの単位を全ての観点で読む。`claim_kind` と `evidence_level`（1〜3）を付ける。担当は参照の単位（`context`）を照らす先として読めるので、詰める大きさは、線から、残りの単位に渡す `context` の和集合の合計を引いた残り（どう束ねても、担当の読む量が線を超えない。残りが単位 1 つに満たなくても 1 単位ずつは詰め、線を超える単位は今の扱いのまま 1 つで渡す）。グラフの使い方は次のとおり（`--graph on`。既定）。
+  - `context` の絞り込み（`contextUnitsFor`）: 単位ごとに、`crates/audit-graph` の無向 1〜2 hop の近傍（`structure.file_neighbors`）のファイルへ絞る。同じファイルの他の単位、goal の本文、解析器が関連を知らないファイル（未対応の拡張子と、索引した定義の無いもの）、段の手での単位の層の照らす先（`basis_rel`）は、近傍でなくても残す。近傍に当たる `context` が 0 件のとき、対象の単位自身が解析器の知らないファイルのとき、解析が失敗したときは、全量を渡す。
+  - 静的リード（`graphLeadsFromScan`）: アンカー切れ・数値齟齬と、`certainty` が `fact` の循環依存（定義の間の閉路だけ。ファイルの間の閉路は渡さない）・境界違反・KISS は、`L.static`（`probe` の照合意図）と `file` 段の `hints` の両方へ渡す。`lead` の循環依存・境界違反と、DRY・SSoT・YAGNI・層間孤立は `hints` だけへ渡す（誤検出が混じり、静的な事実への keep は確認役を通らずに確定するため）。事実は対象の単位に当たる最初の位置を起点にし、相手側の位置（`context` の単位も含む）を `locations` に入れる。id は主張と、各位置の path・名前・本文の hash から作る（アンカー切れの相手側は、リンク先のファイルの全単位）。事実が変われば、開いた問いの束は捨てて出し直す（`setStatic`）。
+  - 開示: 解析の失敗は `graph_fallback`、未対応の拡張子は `graph_partial` として `events` に残す（エラーや 0 件を問題なしとしない）。
 - 試行の数え方: 役が担当を取らずに返った起動も、取ったまま提出しなかった起動と同じに試行へ足す（`closeWave`）。`plan`・`unit_verify` で全ての役が返らないときと、`file` で提出が 1 つも無いときに、取られなかった担当は試行に足さず、`fail_streak` が数える（同じ呼び出しの前の波が進んでいれば、その 1 波は数えず、次の呼び出しから数える）。`file` で他の役が提出した波の、取らずに返らなかった役の単位も試行に足さず読み直す。提出のたびに残りの単位が減るか試行が増えるので、起動数は単位の数で決まる範囲で止まる。
 - 計画の試行の停止: 試行は計画を受け入れるたびに 0 に戻す（初回の落ちが再計画の上限を食わない）。計画役の落ち（照合の落ちと、提出の無い起動）が `MAX_ATTEMPTS` に達したら、計画を立てる必要があるとき（`--lenses` が無い）か、計画が既にある（再計画）ときは `needs_input`（`attempts:plan`。`answer` で試行を戻す）。初回の計画で `--lenses` があるときだけは止めずに `plan_skipped` を立てて読み進める（呼ぶ側の観点だけで読める）。再計画で止めないと、落ちた計画役が 1 呼び出しの中で次の波として起こし直され、計画役の返り値はあるので `fail_streak` も進まず、止めるのが `max_agents_total` だけになる。
 - `probe`: ファイルの段が完了した後に開いた意図があれば、問いの束を契約ファイルに書いて probe の本文を出して従う手を返す（Workflow の波には入れない）。
@@ -108,13 +112,13 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | 全文レビュー（`query` の inputs） | `rules`（規則があるときだけ）。`context` は今までどおり `units` に `context: true` で入る |
 | probe（問いの束の判定手引き） | 使える層を並べた手引き（`added_findings` の要素と群の文）に、`rules.text` を束の共通の規則として足す。`PROBE_QUERY` のスキーマは変えない（手引きの文は audit の持ち物） |
 
-単位の読みの版（`read.lens_version`）は、観点の指紋に `context` の単位の hash を足したもの（`readVersion`）。`context` か規則が変われば対象の単位を読み直す。全文レビューの `sig` にも規則と `context` の hash を入れる。
+単位の読みの版（`read.lens_version`）は、観点の指紋に `context` の単位の hash を足したもの（`readVersion`）。`context` か規則が変われば対象の単位を読み直す。グラフで絞った `context` は、読みごとに渡した単位の id（`read.context`）を記録し、今渡す `context` にそれに無い単位が加わったとき（`--graph off`、近傍の増加、フォールバック）だけ、その単位を読み直す（`rereadWidened`。減っただけなら読みを持ち越す）。全文レビューの `sig` にも規則と `context` の hash を入れる。
 
 **使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `LAYER_IDS`）に限る（`usableLayers`）。
 
 - ファイルの段と全文レビューの `submit` は、外れた指摘を拒む（読み手が直して出し直す）。
 - probe の答えは層を理由に拒まない。probe は答えを出し直す経路を持たず、拒むと `next` が同じ答えを取り込もうとして落ち続ける。代わりに、使える層の外の値を使わない。
-  - 指摘（`added_findings` を含む）が自分の層を持てば、その層だけで決める。判定の `layer`・`confirm.layer` に下りるのは、指摘の層が無い（`--link` の静的な指摘）ときだけ。層が外なら層を決めず、確定にも検証不能にもせず参照に理由「使える層の外（…）」で開示する（層を書いていないときの「義務または層が未指定」と分ける）。判定の層が使える層でも、指摘の外の層をそれに置き換えない（置き換えると、上の層の判定のような別の層で確定しうる）。置き換えなかったことは参照の理由に残す。
+  - 指摘（`added_findings` を含む）が自分の層を持てば、その層だけで決める。判定の `layer`・`confirm.layer` に下りるのは、指摘の層が無い（`--link` とグラフの静的な指摘）ときだけ。層が外なら層を決めず、確定にも検証不能にもせず参照に理由「使える層の外（…）」で開示する（層を書いていないときの「義務または層が未指定」と分ける）。判定の層が使える層でも、指摘の外の層をそれに置き換えない（置き換えると、上の層の判定のような別の層で確定しうる）。置き換えなかったことは参照の理由に残す。
   - 群の層が外なら、その群は取り込まずに出来事（`group_dropped`）に残し、鍵は束ねない扱いにする（群の問いは出し直さない）。上の層の判定には使える層の群だけが効く。群の形は `<checks>` の `checkGroups` が今までどおり照らす。
   - `rules` の無い run も同じで、層が `LAYER_IDS` の外なら使わず、その指摘を参照に回す。
 
@@ -155,7 +159,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 loom.md「スキル audit」の pstack 知見の取り込み:
 
-- **根拠の段（`evidence_level`）**: 閉集合 `1..5`（1: 言っただけ、2: 行を指した、3: 起きないことを手順で示した、4: 実行した、5: 動いている成果物で再現した）。audit は対象を実行しないため、`file`・`full_review`・probe の追加指摘で受理する上限は `1..3`（4・5 は拒否する）。`--link` の静的検査の事実は `claim_kind: 'doc_mismatch'`, `evidence_level: 2` とする。
+- **根拠の段（`evidence_level`）**: 閉集合 `1..5`（1: 言っただけ、2: 行を指した、3: 起きないことを手順で示した、4: 実行した、5: 動いている成果物で再現した）。audit は対象を実行しないため、`file`・`full_review`・probe の追加指摘で受理する上限は `1..3`（4・5 は拒否する）。静的な事実（`--link` の検査とグラフの静的リード）は `claim_kind: 'doc_mismatch'`, `evidence_level: 2` とする。
 - **主張の種類（`claim_kind`）**: 閉集合 `['doc_mismatch', 'behavior']`（`doc_mismatch`: 文書の食い違い、`behavior`: 振る舞いの主張）。読む役が付け、確認役（`confirm`）が確かめて必要なら訂正する。
 - **未実証の開示（`unverified`）**: 確定した指摘のうち `claim_kind === 'behavior' && evidence_level < 4` のものに `unverified: true` を付け、`doc_mismatch`（段 2 以上）は `unverified: false` とする。`loom` は `unverified: true` の振る舞いの指摘を `verify` へ回して再現させる。
 

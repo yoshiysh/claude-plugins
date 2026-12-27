@@ -127,6 +127,6 @@ JSON
 - `references/common-obligations.md`: fm-* の内部スキル共通の義務の正本
 - `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `draft` が文書の静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
-- `crates/audit-graph/`: `audit` の `candidates` が要求・仕様・コードの比較候補の抽出に使う Rust の CLI
+- `crates/audit-graph/`: `audit` が使う Rust の CLI。`candidates` は要求・仕様・コードの比較候補の抽出に、`init`・`reframe`・`next` は既定（`--graph on`）で参照の絞り込みと静的な検出に使う。実行体が無いか source より古ければ実行中に build し、作れなければ絞り込まずに監査を続けて出来事に残す
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
 - `lean/`: 引用元と版を照合する Lean の証明と検証 CLI（`check-evidence` の image の材料）

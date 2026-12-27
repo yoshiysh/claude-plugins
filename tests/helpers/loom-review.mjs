@@ -125,8 +125,9 @@ function agreeAll(q, line, undecided) {
       const verdict = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }[it.kind]
       return { ...base, verdict, quote: line, support: it.kind === 'goal' ? it.related : [] }
     }
-    keys.push(...it.basis)
-    const { quote } = factOf(it.basis[0])
+    const { quote, layer } = factOf(it.basis[0])
+    // 層の無い指摘（静的な事実）は、判定が層を付けない限り確定しないので、確定した指摘だけを入れる群の鍵にしない。
+    if (layer !== null) keys.push(...it.basis)
     return { ...base, verdict: 'keep', quote, confirm: { verdict: 'agree', quote, reason: '本文と一致' } }
   })
   const groups = (q.group.keys || keys).map((k, i) => ({ id: String(i + 1), layer: factOf(k).layer, root_cause: `原因 ${i + 1}`, keys: [k] }))
