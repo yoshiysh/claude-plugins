@@ -45,7 +45,7 @@ mode・並び・差し戻し・retro の役割・反復の上限・Issue 化は 
 | 置き場 | loom のスキル（決定 3 の 11）を同じ plugin の兄弟にする。公開まではそれぞれ `.agents/skills/<name>/` に実体で置き、公開はこの文書の外 |
 | 境界の基準 | 判断（agent の役）を伴う責務はスキルに、静的に決まる処理はコードにする。複数のスキルが使う静的な処理は ledger のコードに、1 つのスキルだけが使う静的な処理はそのスキルの scripts に置く |
 | つなぎ方 | スキルの scripts が import してよい他のスキルのコードは ledger の公開 API だけにする。スキルどうしのデータは、ledger がスキーマを持つ契約ファイルだけで渡す。兄弟のスキルを使うときは、ledger の CLI の `body <ディレクトリ名>` で兄弟の本文を出して従う（#341。[入口と playbook](#入口と-playbook341)） |
-| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` でモデルの候補から、`user-invocable: false` で利用者の `/` の一覧から外し、router の索引から playbook として辿る（決定 8）。名前つき Workflow 8 本（`/loom:<name>-run`）は隠す仕組みが無く、一覧に残る |
+| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` でモデルの候補から、`user-invocable: false` で利用者の `/` の一覧から外し、router の索引から playbook として辿る（決定 8）。名前つき Workflow 8 本（`/loom:<name>-run`）は、この 2 つの欄の対象でなく、一覧に残る |
 | 結合の禁止 | 他のスキルの台帳を開くこと、呼ぶ側の名前を値として比べることを禁じ、静的な検査とテストで照らす。今の coverage-* に当てると既知の結合を全て拾うことを、完了の条件にする |
 | Workflow | 1 回の Workflow は 1 つのスキルの波だけを流す。スキルごとに source を持ち、写すしかない区間（波のループと共有の照合）は ledger に正本を置いて一致をテストで照らす |
 | 目標 | 目標の固定と照合は goal だけが行い、audit と design は goal の契約ファイルを読む。`--goal-checked coverage-build` の印をやめる |
