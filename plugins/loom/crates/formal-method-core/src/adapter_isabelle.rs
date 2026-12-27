@@ -9,10 +9,7 @@
 
 use crate::checks_isabelle::{HOL_THEORIES, ROOT, Subject, check_references};
 use crate::isabelle_source::{rewrite_target, theory_name};
-use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
-    fresh_work_dir,
-};
+use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter, ToolJob, fresh_work_dir};
 use crate::storage::sha256_bytes;
 use crate::types::IsabelleTarget;
 use crate::verdict::End;
@@ -571,18 +568,6 @@ impl SolverAdapter for IsabelleAdapter {
         ]
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         _stdout: &[u8],
@@ -621,18 +606,6 @@ impl SolverAdapter for IsabelleAdapter {
             tool_version: Some(job.tool_version.clone()),
             receipt,
         });
-    }
-
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("Isabelle の証明の失敗は反例でない".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
     }
 
     fn enforces_tool_limit(&self) -> bool {

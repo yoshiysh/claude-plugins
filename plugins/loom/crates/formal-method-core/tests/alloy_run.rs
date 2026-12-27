@@ -121,7 +121,6 @@ fn rows() -> Vec<Row> {
         failed("解けずに落ちた check（実測）", as_is("unsolved.json"), 1),
         failed("終了コード 1 と反例", as_is("counterexample.json"), 1),
         failed("構文の誤り", None, 1),
-        failed("heap の枯渇", None, 3),
         failed("止められた", as_is("ok.json"), 137),
     ]
 }
@@ -255,6 +254,22 @@ fn the_launched_text_has_no_comments_and_asks_for_every_signature() {
     assert!(args.ends_with(&want), "{args:?}");
     // TLC と同じ heap（4 GiB の 3/4）
     assert!(args.contains(&"-Xmx3221225472"), "{args:?}");
+    assert!(args.contains(&"-XX:+ExitOnOutOfMemoryError"), "{args:?}");
+}
+
+/// heap の枯渇は、終了コード 3 と JVM の行がそろったときだけ記録する。
+#[test]
+fn an_exhausted_heap_is_recorded_as_a_memory_limit() {
+    let said = "echo 'Terminating due to java.lang.OutOfMemoryError: Java heap space'; exit 3";
+    let hit = json!({ "detected_by": "道具", "limit_bytes": 3_221_225_472_u64 });
+    for (then, want) in [(said, hit), ("exit 3", Value::Null)] {
+        let s = Stage::new("heap", MODEL);
+        s.reply(None, then);
+        s.run(&s.container().envs());
+        let r = s.record();
+        assert_eq!(r["verdict"], json!("実行失敗"), "{then}: {r}");
+        assert_eq!(r["performance"]["memory_limit_hit"], want, "{then}: {r}");
+    }
 }
 
 #[test]

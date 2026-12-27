@@ -4,9 +4,7 @@
 use crate::adapter_isabelle::unproved_end;
 use crate::container::{CHECK_EVIDENCE, find_image};
 use crate::error::InputError;
-use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, Witness, WitnessAssert,
-};
+use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter};
 use crate::types;
 use crate::verdict::End;
 use serde::{Deserialize, Serialize};
@@ -61,18 +59,6 @@ impl SolverAdapter for EvidenceAdapter {
         Vec::new()
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         _stdout: &[u8],
@@ -81,18 +67,6 @@ impl SolverAdapter for EvidenceAdapter {
         _expected: &str,
     ) -> End {
         unproved_end(exit_code, 0)
-    }
-
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("引用の照合に証人は無い".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
     }
 
     fn enforces_tool_limit(&self) -> bool {

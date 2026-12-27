@@ -11,7 +11,7 @@ use crate::adapter_z3::Z3Adapter;
 use crate::container::ContainerRun;
 use crate::verdict::End;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -155,6 +155,11 @@ impl ExecutionOutcome {
             container: None,
         }
     }
+}
+
+/// 節の切り取りを行わなかったときの `static_checks`。
+pub(crate) fn not_performed(reason: &str) -> Value {
+    json!({ "performed": false, "reason": reason, "runs": [] })
 }
 
 /// 作業ディレクトリを空で作り直し、正規化したパスを返す。

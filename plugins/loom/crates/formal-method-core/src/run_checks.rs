@@ -32,7 +32,7 @@ use crate::schema;
 use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
 use crate::solver::{
     AdapterRegistry, ExecutionOutcome, ExecutionSpec, MemoryLimitHit, ProcessStats, SolverAdapter,
-    TlcJob, ToolJob,
+    TlcJob, ToolJob, not_performed,
 };
 use crate::state_estimate::{self, AdvisedProperty};
 use crate::storage::{StateLock, sha256_bytes, write_checked};
@@ -1272,11 +1272,7 @@ fn run_static_ablation(
     container: &mut Option<ContainerRun>,
 ) -> Value {
     if let Some(problem) = clause_shape_problem(query, clauses) {
-        return json!({
-            "performed": false,
-            "reason": problem,
-            "runs": [],
-        });
+        return not_performed(&problem);
     }
     let goal: Vec<&str> = clauses
         .iter()
@@ -1875,11 +1871,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 .collect();
             match check_adapter.no_static_check_reason(&mutation_ids) {
                 Some(reason) if planned_item.kind == "property" && verdict == "成功" => {
-                    Some(json!({
-                        "performed": false,
-                        "reason": reason,
-                        "runs": [],
-                    }))
+                    Some(not_performed(&reason))
                 }
                 _ => None,
             }
@@ -1893,11 +1885,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                     planned_item.tool_time_limit_seconds,
                     &mut container,
                 )),
-                None => Some(json!({
-                    "performed": false,
-                    "reason": "モデル契約に節（clauses）の情報が無い",
-                    "runs": [],
-                })),
+                None => Some(not_performed("モデル契約に節（clauses）の情報が無い")),
             }
         } else {
             None

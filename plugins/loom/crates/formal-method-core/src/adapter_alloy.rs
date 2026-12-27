@@ -9,7 +9,7 @@ use crate::checks_alloy::{PREMISE_RUN, Target};
 use crate::methods::ADAPTER_ALLOY;
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, MemoryLimitHit, SolverAdapter, TOOL_OUTPUT_MAX_BYTES, ToolJob,
-    fresh_work_dir,
+    fresh_work_dir, not_performed,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -142,11 +142,7 @@ impl SolverAdapter for AlloyAdapter {
                 } else {
                     "全ての sig の要素があり、前提の pred が成り立つ構造が範囲に無いので、反例が無くても何も示していない"
                 };
-                outcome.static_checks = Some(json!({
-                    "performed": false,
-                    "reason": reason,
-                    "runs": [],
-                }));
+                outcome.static_checks = Some(not_performed(reason));
             }
         }
     }

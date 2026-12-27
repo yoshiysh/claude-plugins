@@ -7,10 +7,7 @@ use crate::adapter_isabelle::{
 };
 use crate::checks_lean::Target;
 use crate::methods::ADAPTER_LEAN;
-use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
-    fresh_work_dir,
-};
+use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter, ToolJob, fresh_work_dir};
 use crate::storage::sha256_bytes;
 use crate::verdict::End;
 use serde::Deserialize;
@@ -225,18 +222,6 @@ impl SolverAdapter for LeanAdapter {
         vec!["--json".to_string(), job.file.display().to_string()]
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         _stdout: &[u8],
@@ -269,18 +254,6 @@ impl SolverAdapter for LeanAdapter {
             tool_version: Some(job.admitted.version.clone()),
             receipt: said(job.axioms_line()),
         });
-    }
-
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("Lean の証明の失敗は反例でない".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
     }
 
     fn enforces_tool_limit(&self) -> bool {

@@ -14,8 +14,7 @@
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, SolverAdapter,
-    ToolJob, Witness, WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, MEMORY_LIMIT_BYTES, MemoryLimitHit, SolverAdapter, ToolJob,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -218,18 +217,6 @@ impl SolverAdapter for TlcAdapter {
         outcome.end.tool_result = swapped.to_string();
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         stdout: &[u8],
@@ -238,18 +225,6 @@ impl SolverAdapter for TlcAdapter {
         _expected: &str,
     ) -> End {
         classify(stdout, exit_code)
-    }
-
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("TLC は証人でなくトレースを返す".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
     }
 
     fn enforces_tool_limit(&self) -> bool {

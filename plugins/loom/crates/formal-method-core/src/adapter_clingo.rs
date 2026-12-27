@@ -8,6 +8,7 @@ use crate::checks_clingo::{EXAMPLE_CHOICE, Target};
 use crate::methods::ADAPTER_CLINGO;
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, SolverAdapter, TOOL_OUTPUT_MAX_BYTES, ToolJob, fresh_work_dir,
+    not_performed,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -74,10 +75,6 @@ fn read_answers(stdout: &[u8]) -> Option<Answers> {
         }
         _ => None,
     }
-}
-
-fn not_performed(reason: &str) -> Value {
-    json!({ "performed": false, "reason": reason, "runs": [] })
 }
 
 pub struct ClingoAdapter;
