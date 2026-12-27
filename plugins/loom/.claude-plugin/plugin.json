@@ -1,6 +1,6 @@
 {
     "name": "loom",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "description": "目標を固定して作る・直す・確かめる作業のスキル群（入口は loom:router の 1 つ。要求文書・仕様書の作成、設計・テスト・実装・検査・振り返り、形式手法による検証を受ける）",
     "author": {
         "name": "yoshiysh"
