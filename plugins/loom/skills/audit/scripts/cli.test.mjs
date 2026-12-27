@@ -1,6 +1,8 @@
 // audit-cli.mjs の単体テスト: init（goal 契約の性質照合）・reframe・config・hint・status・answer・判断ログ・--context。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { cli, putContract, putFile, setup, validGoalContract } from './test-harness.mjs'
 
@@ -153,4 +155,53 @@ test('init --seeds: 不正な要素（null・空 object・非文字列）は台�
   const st = readContract(ok.state, KIND.AUDIT_STATUS, { file: 'status-default.json' })
   assert.equal(st.calibration.total, 1)
   assert.deepEqual(st.calibration.missed, ['S1'])
+})
+
+test('candidates は比較位置だけを返し、台帳・判定を持たず、解析失敗を空の成功にしない', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const pr = putFile(repo, 'pr.md', 'PR-A01 保管期間は90日')
+  const sp = putFile(repo, 'sp.md', 'SP-B01 PR-A01 60日')
+  const old = putFile(repo, 'old.md', 'PR-A01 保管期間は60日\nSP-B01 PR-A01 60日')
+  const args = ['candidates', '--target', pr, '--target', sp, '--previous', old]
+  const r = cli(...args)
+  assert.equal(r.code, 0, r.error)
+  assert.equal(r.mode, 'candidates_only')
+  assert.deepEqual(r.pairs, [['changed_pr_unchanged_sp', 0, 1]])
+  assert.equal(r.sites[1].name, 'SP-B01')
+  for (const k of ['stop', 'findings', 'coverage']) assert.equal(Object.hasOwn(r, k), false)
+  assert.equal(cli(...args, '--state', repo).code, 2)
+  assert.equal(cli('candidates').code, 2)
+  assert.notEqual(cli('candidates', '--target', putFile(repo, 'bad.rs', 'fn bad(')).code, 0)
+})
+
+for (const [eol, name] of [['\n', 'LF'], ['\r\n', 'CRLF']]) {
+  for (const last of ['', eol]) {
+    test(`candidates は code fence の後ろの変更を見落とさない（${name}・末尾改行${last ? 'あり' : 'なし'}）`, (t) => {
+      const { repo } = setup(t, { init: false, goal: null })
+      const pr = (days) => ['#### PR-AUTH-01 復元', '```sh', '# 期限の確認', '```', `復元期限は${days}日にしなければならない`].join(eol) + last
+      const sp = putFile(repo, 'sp.md', ['#### SP-AUTH-01 復元', '```sh', '# 確認', '```', 'PR-AUTH-01'].join(eol) + last)
+      const r = cli('candidates', '--target', putFile(repo, 'new.md', pr(7)), '--target', sp, '--previous', putFile(repo, 'old.md', pr(30)), '--previous', sp)
+      assert.equal(r.code, 0, r.error)
+      assert.deepEqual(r.pairs, [['changed_pr_unchanged_sp', 0, 1]])
+      assert.deepEqual([r.sites[0].end, r.sites[1].end], [5, 5])
+    })
+  }
+}
+
+test('candidates は cargo の起動・入力の失敗と stderr の理由を両方返す', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const target = putFile(repo, 'big.md', 'x\n'.repeat(500_000))
+  const bin = path.join(repo, 'bin')
+  mkdirSync(bin)
+  const before = process.env.PATH
+  t.after(() => { process.env.PATH = before })
+  process.env.PATH = bin
+  const missing = cli('candidates', '--target', target)
+  assert.equal(missing.code, 1)
+  assert.match(missing.error, /ENOENT/)
+  writeFileSync(path.join(bin, 'cargo'), '#!/bin/sh\necho "stdin を読まない理由" >&2\nexit 1\n', { mode: 0o755 })
+  const unread = cli('candidates', '--target', target)
+  assert.equal(unread.code, 1)
+  assert.match(unread.error, /EPIPE/)
+  assert.match(unread.error, /stdin を読まない理由/)
 })

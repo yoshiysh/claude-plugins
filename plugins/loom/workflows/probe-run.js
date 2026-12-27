@@ -144,8 +144,8 @@ const promptFor = (w, waveId) => `${COMMON}
 node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)} --wave ${sq(waveId)} --model ${sq(w.model)} --effort ${sq(w.effort)} --stage ${sq(w.stage)}
 ### 手順
 1. 取る命令を流す。出力が done: true なら手順を終えて返り値を返す。終了状態 3（lock 待ち切れ）なら同じ命令を流し直す。
-2. 出力の tasks の担当ごとに、query（claim と同じ --state・--call・--worker に --task <担当の id> を足す）で入力を引く。
-3. 結果の JSON を task の result_path に Write ツールで書き、submit_cmd の末尾に --task <担当の id> を足して Bash で流す。
+2. query（claim と同じ --state・--call・--worker）に、tasks が 1 件なら --task <id> を足して inputs を引く。複数なら --from 1（担当の通し番号） を足し、next が null になるまで --from <next> で次のページを引く。各ページの guide（exam の intent.guide または confirm の confirm_guide）と units はそのページの items 全件に共通。各 item は intent.id で担当に対応させる。欠けた入力は --task <id> で取り直す。
+3. 担当ごとに結果の JSON を task の result_path に Write ツールで書き、submit_cmd の末尾に --task <担当の id> を足して Bash で流す。
 4. ok が false で dropped が false なら、problems を読んで直して出し直す。
 5. 1 に戻る。claim が done を返すまで繰り返す。
 ### 返り値

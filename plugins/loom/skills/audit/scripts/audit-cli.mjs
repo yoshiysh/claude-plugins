@@ -1,10 +1,11 @@
 // audit の CLI（references/design.md「CLI」「次の 1 手と波」「全体の段と probe の契約」）。
 // 台帳と契約ファイルは ledger の openLedger・readContract だけで読み書きし、stateDir の値を node:fs に渡さない（INV-2）。
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -23,8 +24,9 @@ const NO_RESULT = '結果のファイルが無いか JSON でない'
 const WORKFLOW_STEPS = new Set(['plan', 'unit_verify', FULL_REVIEW, 'file'])
 const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 
-const REPEAT = new Set(['target', 'context'])
+const REPEAT = new Set(['target', 'context', 'previous'])
 const FLAGS = {
+  candidates: ['target', 'previous'],
   init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage', 'stage-hand'],
   reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage', 'stage-hand'],
   next: ['state'],
@@ -1178,7 +1180,27 @@ function cmdStatus(o) {
   return statusOf(L)
 }
 
+// No state or Goal: a candidate is not a finding or evidence of coverage.
+function cmdCandidates(o) {
+  if (!o.target?.length) throw fail('候補の抽出には --target が要る')
+  const sources = (paths) => [...new Set(paths.map((f) => path.resolve(f)))].map((file) => {
+    const text = read(file)
+    return { path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) }
+  })
+  const input = { targets: sources(o.target), previous: sources(o.previous || []) }
+  const cwd = path.resolve(HERE, '../../../crates/audit-graph')
+  const r = spawnSync('cargo', ['run', '--quiet', '--locked'], {
+    cwd, input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  })
+  if (r.error || r.status !== 0) {
+    const reasons = [r.error?.message, r.stderr?.trim(), r.signal].filter(Boolean)
+    throw new Error(`audit-graph: ${reasons.join(': ') || `exit ${r.status}`}`)
+  }
+  return JSON.parse(r.stdout)
+}
+
 const COMMANDS = {
+  candidates: cmdCandidates,
   init: cmdInit,
   reframe: cmdReframe,
   next: cmdNext,
