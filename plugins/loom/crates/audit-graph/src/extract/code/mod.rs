@@ -1,44 +1,229 @@
 //! Pluggable `tree-sitter`-based multi-language code extractors.
 //!
 //! Adding a new language only requires implementing `CodeExtractor` in a new submodule
-//! and registering its extensions in `for_path` / `SUPPORTED_EXTENSIONS`.
+//! and registering it in `EXTRACTORS`.
 
 pub mod js_ts;
 pub mod python;
 pub mod rust;
 
-use crate::ir::{GraphIr, Layer, Node, NodeKind, PendingDocRef, Source};
+use crate::{
+    extract::markdown::{is_item_id, words},
+    ir::{
+        GraphIr, ImportCandidate, Layer, Node, NodeKind, PendingCall, PendingDocRef, PendingImport,
+        Source,
+    },
+};
 use std::collections::BTreeSet;
 use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
-/// File extensions supported by the built-in code extractors.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    ".rs", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".py",
-];
-
 /// Trait implemented by each language-specific code extractor.
-pub trait CodeExtractor {
+pub trait CodeExtractor: Sync {
+    /// File extensions handled by this extractor, each with its leading dot.
+    fn extensions(&self) -> &'static [&'static str];
+
     fn extract(&self, file: usize, source: &Source, ir: &mut GraphIr) -> Result<(), String>;
 }
 
+/// Every built-in extractor; the only place where a language is registered.
+pub static EXTRACTORS: &[&dyn CodeExtractor] = &[
+    &rust::RustExtractor,
+    &js_ts::JavaScriptExtractor,
+    &js_ts::TypeScriptExtractor,
+    &js_ts::TsxExtractor,
+    &python::PythonExtractor,
+];
+
 /// Look up the extractor matching a file path's extension.
 pub fn for_path(path: &str) -> Option<&'static dyn CodeExtractor> {
-    if path.ends_with(".rs") {
-        Some(&rust::RustExtractor)
-    } else if path.ends_with(".tsx") {
-        Some(&js_ts::TsxExtractor)
-    } else if path.ends_with(".ts") || path.ends_with(".mts") || path.ends_with(".cts") {
-        Some(&js_ts::TypeScriptExtractor)
-    } else if path.ends_with(".js")
-        || path.ends_with(".mjs")
-        || path.ends_with(".cjs")
-        || path.ends_with(".jsx")
-    {
-        Some(&js_ts::JavaScriptExtractor)
-    } else if path.ends_with(".py") {
-        Some(&python::PythonExtractor)
-    } else {
-        None
+    EXTRACTORS
+        .iter()
+        .copied()
+        .find(|e| e.extensions().iter().any(|ext| path.ends_with(ext)))
+}
+
+/// What the language-independent helpers need to know about one grammar.
+pub struct Syntax {
+    /// Node kind of an integer literal.
+    integer: &'static str,
+    /// Node kind of a binary expression with `left` / `operator` / `right` fields.
+    binary: &'static str,
+    /// Nodes that may wrap a definition, so that its comment precedes the wrapper instead.
+    wrappers: &'static [&'static str],
+    /// Siblings that may stand between a definition and its comment.
+    skipped: &'static [&'static str],
+    /// Blocks whose first comment the grammar places before the block itself.
+    blocks: &'static [&'static str],
+    /// Whether a node nested in a function body is indexed as a definition of its own.
+    is_definition: fn(TsNode<'_>, &str) -> bool,
+    /// Simple name of the callee when the node is a call.
+    callee: fn(TsNode<'_>, &str) -> Option<String>,
+}
+
+/// One file being extracted.
+struct FileContext<'a> {
+    file: usize,
+    src: &'a str,
+    syntax: &'static Syntax,
+}
+
+/// How the body of a function-like node is registered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Function {
+    /// Named definition; definitions nested in its body are indexed on their own.
+    Named,
+    /// Titled test: nothing can call it, and its whole body belongs to it.
+    Titled,
+}
+
+impl FileContext<'_> {
+    fn text(&self, node: TsNode<'_>) -> &str {
+        node_text(node, self.src)
+    }
+
+    fn node(
+        &self,
+        ir: &GraphIr,
+        node: TsNode<'_>,
+        name: &str,
+        kind: NodeKind,
+        layer: Layer,
+    ) -> Node {
+        let occurrence = ir
+            .nodes
+            .iter()
+            .filter(|n| n.file == self.file && n.kind == kind && n.name == name)
+            .count();
+        Node {
+            file: self.file,
+            start: node.start_position().row + 1,
+            end: node.end_position().row + 1,
+            name: name.to_owned(),
+            kind,
+            layer,
+            occurrence,
+            body: Some(self.text(node).to_owned()),
+        }
+    }
+
+    /// Record item IDs referenced in the definition itself or in the comments above it.
+    fn record_doc_refs(&self, ir: &mut GraphIr, code_node: usize, node: TsNode<'_>) {
+        let comments = leading_comments(node, self.src, self.syntax);
+        let ids: BTreeSet<&str> = words(&comments)
+            .chain(words(self.text(node)))
+            .filter(|w| is_item_id(w))
+            .collect();
+        for id in ids {
+            ir.pending_doc_refs.push(PendingDocRef {
+                doc_id: id.to_owned(),
+                code_node,
+            });
+        }
+    }
+
+    /// Index a type definition.
+    fn define_type(&self, ir: &mut GraphIr, node: TsNode<'_>, name: &str, layer: Layer) {
+        let symbol = self.node(ir, node, name, NodeKind::TypeDef, layer);
+        let index = ir.push_node(symbol);
+        self.record_doc_refs(ir, index, node);
+    }
+
+    /// Index a constant definition with the calls in its initializer. Its integers are left out:
+    /// `code_integers` compares functions.
+    fn define_constant(
+        &self,
+        ir: &mut GraphIr,
+        node: TsNode<'_>,
+        value: Option<TsNode<'_>>,
+        name: &str,
+        layer: Layer,
+    ) {
+        let symbol = self.node(ir, node, name, NodeKind::ConstDef, layer);
+        let index = ir.push_node(symbol);
+        self.record_doc_refs(ir, index, node);
+        let mut calls = BTreeSet::new();
+        if let Some(value) = value {
+            self.collect_body(value, Function::Named, &mut BTreeSet::new(), &mut calls);
+        }
+        record_calls(ir, index, calls);
+    }
+
+    /// Index a function-like definition with the integers and calls in `body`.
+    fn define_function(
+        &self,
+        ir: &mut GraphIr,
+        node: TsNode<'_>,
+        body: TsNode<'_>,
+        name: &str,
+        layer: Layer,
+        function: Function,
+    ) {
+        let symbol = self.node(ir, node, name, NodeKind::Symbol, layer);
+        let index = match function {
+            Function::Named => ir.push_node(symbol),
+            Function::Titled => ir.push_uncallable_node(symbol),
+        };
+        self.record_doc_refs(ir, index, node);
+
+        let mut numbers = BTreeSet::new();
+        let mut calls = BTreeSet::new();
+        self.collect_body(body, function, &mut numbers, &mut calls);
+        for number in numbers {
+            ir.features
+                .code_integers
+                .entry(number.to_string())
+                .or_default()
+                .push(index);
+        }
+        record_calls(ir, index, calls);
+    }
+
+    fn collect_body(
+        &self,
+        node: TsNode<'_>,
+        function: Function,
+        numbers: &mut BTreeSet<u128>,
+        calls: &mut BTreeSet<String>,
+    ) {
+        if function == Function::Named && (self.syntax.is_definition)(node, self.src) {
+            return;
+        }
+        numbers.extend(self.integer(node));
+        numbers.extend(self.sum_or_difference(node));
+        calls.extend((self.syntax.callee)(node, self.src));
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            self.collect_body(child, function, numbers, calls);
+        }
+    }
+
+    fn integer(&self, node: TsNode<'_>) -> Option<u128> {
+        (node.kind() == self.syntax.integer)
+            .then(|| parse_int_literal(self.text(node)))
+            .flatten()
+    }
+
+    fn sum_or_difference(&self, node: TsNode<'_>) -> Option<u128> {
+        if node.kind() != self.syntax.binary {
+            return None;
+        }
+        let left = self.integer(node.child_by_field_name("left")?)?;
+        let right = self.integer(node.child_by_field_name("right")?)?;
+        match self.text(node.child_by_field_name("operator")?) {
+            "+" => left.checked_add(right),
+            "-" => left.checked_sub(right),
+            _ => None,
+        }
+    }
+
+    fn import(&self, ir: &mut GraphIr, binding: Option<&str>, candidates: Vec<ImportCandidate>) {
+        if !candidates.is_empty() {
+            ir.pending_imports.push(PendingImport {
+                importer_file: self.file,
+                binding: binding.map(str::to_owned),
+                candidates,
+            });
+        }
     }
 }
 
@@ -120,89 +305,59 @@ fn trim_rust_int_suffix(s: &str, hex: bool) -> &str {
     }
 }
 
-/// Extract `PR-*` / `SP-*` item IDs referenced in source/comment text.
-pub fn extract_doc_ids(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for word in text
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .filter(|w| !w.is_empty())
-    {
-        if is_doc_item_id(word) {
-            out.insert(word.to_owned());
-        }
-    }
-    out
-}
-
-fn is_doc_item_id(s: &str) -> bool {
-    let Some((kind, tail)) = s.split_once('-') else {
-        return false;
-    };
-    let (area, num) = tail.split_once('-').unwrap_or_else(|| {
-        tail.split_at(
-            tail.find(|c: char| c.is_ascii_digit())
-                .unwrap_or(tail.len()),
-        )
-    });
-    matches!(kind, "PR" | "SP")
-        && area.starts_with(|c: char| c.is_ascii_uppercase())
-        && area
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        && !num.is_empty()
-        && num.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Record doc ID references found in `text` (such as a function body or leading comments)
-/// targeting `code_node`.
-pub fn record_doc_refs(ir: &mut GraphIr, code_node: usize, text: &str) {
-    for doc_id in extract_doc_ids(text) {
-        ir.pending_doc_refs
-            .push(PendingDocRef { doc_id, code_node });
+fn record_calls(ir: &mut GraphIr, caller_node: usize, calls: BTreeSet<String>) {
+    for callee_name in calls {
+        ir.pending_calls.push(PendingCall {
+            caller_node,
+            callee_name,
+        });
     }
 }
 
-/// Helper to push a code symbol node with a per-file occurrence index.
-#[allow(clippy::too_many_arguments)]
-pub fn push_symbol(
-    ir: &mut GraphIr,
-    file: usize,
-    _basename: &str,
-    start: usize,
-    end: usize,
-    name: String,
-    kind: NodeKind,
-    layer: Layer,
-    body: String,
-) -> usize {
-    let occurrence = ir
-        .nodes
-        .iter()
-        .filter(|n| n.file == file && n.kind == kind && n.name == name)
-        .count();
-    ir.push_node(Node {
-        file,
-        start,
-        end,
-        name,
-        kind,
-        layer,
-        occurrence,
-        body: Some(body),
-    })
+fn default_layer(path: &str) -> Layer {
+    if is_test_path(path) {
+        Layer::Test
+    } else {
+        Layer::Impl
+    }
 }
 
-/// Collect preceding comment text immediately above `node` (e.g., `// PR-AUTH-01` or `/// SP-01`).
-pub fn leading_comments(node: TsNode<'_>, src: &str) -> String {
+fn is_comment(node: TsNode<'_>) -> bool {
+    node.kind().contains("comment")
+}
+
+/// Whether `comment` follows code on its own line and so describes that code instead of the
+/// next definition. An attribute is part of the definition below it.
+fn is_trailing(comment: TsNode<'_>, syntax: &Syntax) -> bool {
+    std::iter::successors(comment.prev_sibling(), TsNode::prev_sibling)
+        .find(|n| !is_comment(*n))
+        .is_some_and(|code| {
+            !syntax.skipped.contains(&code.kind())
+                && code.end_position().row == comment.start_position().row
+        })
+}
+
+/// Collect comment text immediately above `node` (e.g., `// PR-AUTH-01` or `/// SP-01`),
+/// looking past attributes and out of the statements that wrap the definition.
+fn leading_comments(node: TsNode<'_>, src: &str, syntax: &Syntax) -> String {
     let mut parts = Vec::new();
-    let mut cur = node.prev_sibling();
-    while let Some(prev) = cur {
-        if prev.kind().contains("comment") {
-            parts.push(node_text(prev, src));
-            cur = prev.prev_sibling();
-        } else {
+    let mut level = node;
+    loop {
+        let mut sibling = level.prev_sibling();
+        while let Some(prev) = sibling {
+            if is_comment(prev) && !is_trailing(prev, syntax) {
+                parts.push(node_text(prev, src));
+            } else if !syntax.skipped.contains(&prev.kind()) {
+                break;
+            }
+            sibling = prev.prev_sibling();
+        }
+        let Some(parent) = level.parent() else { break };
+        let leaves_block = sibling.is_none() && syntax.blocks.contains(&parent.kind());
+        if !(leaves_block || syntax.wrappers.contains(&parent.kind())) {
             break;
         }
+        level = parent;
     }
     parts.reverse();
     parts.join("\n")

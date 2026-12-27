@@ -1,6 +1,12 @@
 //! Markdown document extractor for `GraphIr`.
 
-use crate::ir::{EdgeKind, GraphIr, Layer, Node, NodeKind, PendingLink, RefTarget, Scope, Source};
+use crate::{
+    extract::code,
+    ir::{
+        EdgeKind, GraphIr, Layer, Node, NodeKind, PendingCodePath, PendingLink, RefTarget, Scope,
+        Source,
+    },
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PENDING_REFS: usize = 10_000;
@@ -38,7 +44,7 @@ const UNITS: &[&str] = &[
     "%",
 ];
 
-fn is_item_id(s: &str) -> bool {
+pub(crate) fn is_item_id(s: &str) -> bool {
     let Some((kind, tail)) = s.split_once('-') else {
         return false;
     };
@@ -57,7 +63,7 @@ fn is_item_id(s: &str) -> bool {
         && num.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn words(s: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
         .filter(|w| !w.is_empty())
 }
@@ -218,8 +224,9 @@ fn index_doc_grams(text: &str, index: usize, target: &mut BTreeMap<[char; 4], Ve
     }
 }
 
-fn extract_backtick_identifiers(lines: &[&str], fenced: &[bool]) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
+/// Trimmed contents of single-backtick spans outside code fences.
+fn backtick_spans<'a>(lines: &[&'a str], fenced: &[bool]) -> BTreeSet<&'a str> {
+    let mut spans = BTreeSet::new();
     for (&line, &is_fenced) in lines.iter().zip(fenced) {
         if is_fenced {
             continue;
@@ -230,20 +237,24 @@ fn extract_backtick_identifiers(lines: &[&str], fenced: &[bool]) -> BTreeSet<Str
             let Some(close) = after_open.find('`') else {
                 break;
             };
-            let span = after_open[..close].trim();
-            if span.len() >= 4
-                && span
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-                && span.chars().any(|c| c.is_ascii_alphabetic())
-                && !is_item_id(span)
-            {
-                ids.insert(span.to_owned());
-            }
+            spans.insert(after_open[..close].trim());
             rest = &after_open[close + 1..];
         }
     }
-    ids
+    spans
+}
+
+fn is_identifier(span: &str) -> bool {
+    span.len() >= 4
+        && span
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+        && span.chars().any(|c| c.is_ascii_alphabetic())
+        && !is_item_id(span)
+}
+
+fn is_code_path(span: &str) -> bool {
+    !span.contains(char::is_whitespace) && code::for_path(span).is_some()
 }
 
 /// Byte offset just past the code span opened by the backtick run at `start`,
@@ -433,12 +444,20 @@ fn index_doc_node(
     fenced: &[bool],
 ) {
     index_doc_grams(text_for_grams, index, &mut ir.features.all_doc_grams);
-    for ident in extract_backtick_identifiers(lines, fenced) {
-        ir.features
-            .doc_identifiers
-            .entry(ident)
-            .or_default()
-            .push(index);
+    for span in backtick_spans(lines, fenced) {
+        if is_identifier(span) {
+            ir.features
+                .doc_identifiers
+                .entry(span.to_owned())
+                .or_default()
+                .push(index);
+        }
+        if is_code_path(span) {
+            ir.pending_code_paths.push(PendingCodePath {
+                doc_node: index,
+                raw_path: span.to_owned(),
+            });
+        }
     }
     let quantities = extract_quantities(lines, fenced);
     if !quantities.is_empty() {

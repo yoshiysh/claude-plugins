@@ -2,31 +2,43 @@
 
 use crate::{
     extract::code::{
-        CodeExtractor, file_basename, is_test_path, leading_comments, node_text, parse_int_literal,
-        parse_tree, push_symbol, record_doc_refs,
+        CodeExtractor, FileContext, Function, Syntax, default_layer, node_text, parse_tree,
     },
-    ir::{GraphIr, Layer, NodeKind, PendingCall, PendingImport, Source},
+    ir::{GraphIr, ImportCandidate, Layer, Source},
+    path,
 };
-use std::collections::BTreeSet;
 use tree_sitter::Node as TsNode;
 
 pub struct PythonExtractor;
 
+const SYNTAX: Syntax = Syntax {
+    integer: "integer",
+    binary: "binary_operator",
+    wrappers: &["decorated_definition", "assignment", "expression_statement"],
+    skipped: &[],
+    blocks: &["block"],
+    is_definition: |node, _| matches!(node.kind(), "function_definition" | "class_definition"),
+    callee,
+};
+
 impl CodeExtractor for PythonExtractor {
+    fn extensions(&self) -> &'static [&'static str] {
+        &[".py"]
+    }
+
     fn extract(&self, file: usize, source: &Source, ir: &mut GraphIr) -> Result<(), String> {
         let tree = parse_tree(tree_sitter_python::LANGUAGE.into(), &source.text)?;
-        let basename = file_basename(&source.path);
-        let default_layer = if is_test_path(&source.path) {
-            Layer::Test
-        } else {
-            Layer::Impl
+        let context = FileContext {
+            file,
+            src: &source.text,
+            syntax: &SYNTAX,
         };
+        let importer = path::normalize(&source.path);
         walk_python(
             tree.root_node(),
-            &source.text,
-            file,
-            basename,
-            default_layer,
+            &context,
+            &importer,
+            default_layer(&source.path),
             ir,
         );
         Ok(())
@@ -35,144 +47,166 @@ impl CodeExtractor for PythonExtractor {
 
 fn walk_python(
     node: TsNode<'_>,
-    src: &str,
-    file: usize,
-    basename: &str,
+    context: &FileContext<'_>,
+    importer: &str,
     layer: Layer,
     ir: &mut GraphIr,
 ) {
     match node.kind() {
         "function_definition" => {
-            if let (Some(name_node), Some(body_node)) = (
+            if let (Some(name), Some(body)) = (
                 node.child_by_field_name("name"),
                 node.child_by_field_name("body"),
             ) {
-                let name = node_text(name_node, src).to_owned();
-                let fn_layer = if name.starts_with("test_") {
+                let name = context.text(name);
+                let layer = if name.starts_with("test_") {
                     Layer::Test
                 } else {
                     layer
                 };
-                let start = node.start_position().row + 1;
-                let end = node.end_position().row + 1;
-                let body = node_text(node, src).to_owned();
-                let comments = leading_comments(node, src);
-                let idx = push_symbol(
-                    ir,
-                    file,
-                    basename,
-                    start,
-                    end,
-                    name,
-                    NodeKind::Symbol,
-                    fn_layer,
-                    body.clone(),
-                );
-                record_doc_refs(ir, idx, &comments);
-                record_doc_refs(ir, idx, &body);
-
-                let mut numbers = BTreeSet::new();
-                let mut calls = BTreeSet::new();
-                collect_python_body(body_node, src, &mut numbers, &mut calls);
-                for n in numbers {
-                    ir.features.code_integers.entry(n).or_default().push(idx);
-                }
-                for callee in calls {
-                    ir.pending_calls.push(PendingCall {
-                        caller_node: idx,
-                        callee_name: callee,
-                    });
-                }
+                context.define_function(ir, node, body, name, layer, Function::Named);
             }
         }
         "class_definition" => {
-            if let Some(name_node) = node.child_by_field_name("name") {
-                let idx = push_symbol(
-                    ir,
-                    file,
-                    basename,
-                    node.start_position().row + 1,
-                    node.end_position().row + 1,
-                    node_text(name_node, src).to_owned(),
-                    NodeKind::TypeDef,
-                    layer,
-                    node_text(node, src).to_owned(),
-                );
-                record_doc_refs(ir, idx, &leading_comments(node, src));
-                record_doc_refs(ir, idx, node_text(node, src));
+            if let Some(name) = node.child_by_field_name("name") {
+                context.define_type(ir, node, context.text(name), layer);
             }
         }
-        "import_statement" | "import_from_statement" => {
-            let raw = node_text(node, src).trim().to_owned();
-            if !raw.is_empty() {
-                ir.pending_imports.push(PendingImport {
-                    importer_file: file,
-                    raw_specifier: raw,
-                });
+        "assignment" => {
+            if let Some(name) = node.child_by_field_name("left")
+                && name.kind() == "identifier"
+                && let Some(value) = node.child_by_field_name("right")
+                && is_module_level(node)
+            {
+                context.define_constant(ir, node, Some(value), context.text(name), layer);
             }
         }
+        "import_statement" => {
+            let mut cursor = node.walk();
+            for name in node.children_by_field_name("name", &mut cursor) {
+                let module = dotted(name, context.src);
+                let binding = alias(name, context.src).unwrap_or(module[0]);
+                let candidates = import_roots(importer)
+                    .iter()
+                    .flat_map(|dir| module_files(dir, &module, &[]))
+                    .collect();
+                context.import(ir, Some(binding), candidates);
+            }
+        }
+        "import_from_statement" => record_from_import(node, context, importer, ir),
         _ => {}
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_python(child, src, file, basename, layer, ir);
+        walk_python(child, context, importer, layer, ir);
     }
 }
 
-fn collect_python_body(
+/// Whether an assignment, possibly chained as in `A = B = 1`, is a statement of the module.
+fn is_module_level(assignment: TsNode<'_>) -> bool {
+    std::iter::successors(assignment.parent(), TsNode::parent)
+        .find(|n| n.kind() != "assignment")
+        .and_then(|statement| statement.parent())
+        .is_some_and(|scope| scope.kind() == "module")
+}
+
+/// Directories an absolute import may start from: each one above the importer, then its `src`.
+fn import_roots(importer: &str) -> Vec<String> {
+    path::directories(importer)
+        .flat_map(|dir| [dir.to_owned(), path::join(dir, "src")])
+        .collect()
+}
+
+fn alias<'a>(name: TsNode<'_>, src: &'a str) -> Option<&'a str> {
+    name.child_by_field_name("alias")
+        .map(|alias| node_text(alias, src))
+}
+
+/// Segments of a dotted name, ignoring an `as` alias.
+fn dotted<'a>(node: TsNode<'_>, src: &'a str) -> Vec<&'a str> {
+    let name = node.child_by_field_name("name").unwrap_or(node);
+    node_text(name, src).split('.').map(str::trim).collect()
+}
+
+fn module_files(dir: &str, module: &[&str], names: &[&str]) -> Vec<ImportCandidate> {
+    let base = path::join(dir, &module.join("/"));
+    let package = path::join(&base, "__init__.py");
+    let files = if module.is_empty() {
+        vec![package]
+    } else {
+        vec![format!("{base}.py"), package]
+    };
+    files
+        .into_iter()
+        .map(|file| ImportCandidate::new(file, names))
+        .collect()
+}
+
+fn record_from_import(
     node: TsNode<'_>,
-    src: &str,
-    numbers: &mut BTreeSet<String>,
-    calls: &mut BTreeSet<String>,
+    context: &FileContext<'_>,
+    importer: &str,
+    ir: &mut GraphIr,
 ) {
-    match node.kind() {
-        "function_definition" | "class_definition" => return,
-        "integer" => {
-            if let Some(v) = parse_int_literal(node_text(node, src)) {
-                numbers.insert(v.to_string());
-            }
-        }
-        "binary_operator" => {
-            if let (Some(left), Some(op), Some(right)) = (
-                node.child_by_field_name("left"),
-                node.child_by_field_name("operator"),
-                node.child_by_field_name("right"),
-            ) && left.kind() == "integer"
-                && right.kind() == "integer"
-                && let (Some(a), Some(b)) = (
-                    parse_int_literal(node_text(left, src)),
-                    parse_int_literal(node_text(right, src)),
-                )
-            {
-                let value = match node_text(op, src) {
-                    "+" => a.checked_add(b),
-                    "-" => a.checked_sub(b),
-                    _ => None,
-                };
-                if let Some(v) = value {
-                    numbers.insert(v.to_string());
-                }
-            }
-        }
-        "call" => {
-            if let Some(func) = node.child_by_field_name("function") {
-                let name = match func.kind() {
-                    "identifier" => Some(node_text(func, src).to_owned()),
-                    "attribute" => func
-                        .child_by_field_name("attribute")
-                        .map(|n| node_text(n, src).to_owned()),
-                    _ => None,
-                };
-                if let Some(n) = name {
-                    calls.insert(n);
-                }
-            }
-        }
-        _ => {}
-    }
+    let Some(module_name) = node.child_by_field_name("module_name") else {
+        return;
+    };
+    let text: String = context
+        .text(module_name)
+        .split_whitespace()
+        .collect::<String>();
+    let absolute = text.trim_start_matches('.');
+    let dots = text.len() - absolute.len();
+    let module: Vec<&str> = absolute.split('.').filter(|s| !s.is_empty()).collect();
+    let bases: Vec<String> = if dots == 0 {
+        import_roots(importer)
+    } else {
+        let mut parents = path::directories(importer);
+        parents
+            .nth(dots - 1)
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    };
+
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_python_body(child, src, numbers, calls);
+    let names: Vec<_> = node.children_by_field_name("name", &mut cursor).collect();
+    if names.is_empty() {
+        let files = |dir: &String| module_files(dir, &module, &[]);
+        context.import(ir, None, bases.iter().flat_map(files).collect());
     }
+    for name in names {
+        let binding = alias(name, context.src);
+        let name = dotted(name, context.src);
+        // `from m import n` takes `n` defined or re-exported by `m`, then the submodule `m.n`.
+        // Without either, all of `m` stands for the name.
+        let submodule = [module.as_slice(), &name].concat();
+        let files = |dir: &String| {
+            let whole = module_files(dir, &module, &name);
+            let named = whole.iter().cloned().map(|candidate| ImportCandidate {
+                requires_name: true,
+                ..candidate
+            });
+            let mut files: Vec<_> = named.collect();
+            files.extend(module_files(dir, &submodule, &[]));
+            files.extend(whole);
+            files
+        };
+        let candidates = bases.iter().flat_map(files).collect();
+        context.import(ir, Some(binding.unwrap_or(name[0])), candidates);
+    }
+}
+
+fn callee(node: TsNode<'_>, src: &str) -> Option<String> {
+    if node.kind() != "call" {
+        return None;
+    }
+    let function = node.child_by_field_name("function")?;
+    let name = match function.kind() {
+        "identifier" => function,
+        "attribute" => function.child_by_field_name("attribute")?,
+        _ => return None,
+    };
+    Some(node_text(name, src).to_owned())
 }

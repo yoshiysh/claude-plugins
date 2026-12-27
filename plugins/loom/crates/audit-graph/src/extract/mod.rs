@@ -26,9 +26,14 @@ fn extract_one(
             .extract(file, source, ir)
             .map_err(|e| format!("{}: {e}", source.path))
     } else {
+        let supported: Vec<_> = code::EXTRACTORS
+            .iter()
+            .flat_map(|extractor| extractor.extensions())
+            .copied()
+            .collect();
         Err(format!(
             "unsupported file extension (supported: .md, {}): {}",
-            code::SUPPORTED_EXTENSIONS.join(", "),
+            supported.join(", "),
             source.path
         ))
     }
