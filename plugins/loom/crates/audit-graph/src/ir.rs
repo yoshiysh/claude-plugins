@@ -6,6 +6,27 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Configurable KISS thresholds for code principle checks.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Thresholds {
+    pub max_cyclomatic: usize,
+    pub max_nesting: usize,
+    pub max_function_lines: usize,
+    pub max_parameters: usize,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            max_cyclomatic: 10,
+            max_nesting: 4,
+            max_function_lines: 80,
+            max_parameters: 5,
+        }
+    }
+}
+
 /// Snapshot input fed on stdin by `audit-cli.mjs`.
 #[derive(Debug, Deserialize)]
 pub struct Input {
@@ -63,6 +84,9 @@ pub struct Node {
     /// For `DocSection` and code symbols, 0-based occurrence of `name` within the file;
     /// otherwise 0. Together with the file it identifies the same node in another snapshot.
     pub occurrence: usize,
+    /// Whether a code symbol is publicly exported/visible (used to avoid false positives in
+    /// dead-code / YAGNI checks; always `false` for document nodes).
+    pub is_public: bool,
     /// Text of the node's own lines (for docs, traceability-table rows blanked and trailing
     /// whitespace trimmed); compared across versions to detect drift.
     pub body: Option<String>,
@@ -163,7 +187,16 @@ pub struct PendingDocRef {
     pub code_node: usize,
 }
 
-/// Inverted feature indices used for similarity / conflict / DRY candidate generation.
+/// Deterministic KISS metrics computed per code function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionMetrics {
+    pub cyclomatic: usize,
+    pub max_nesting: usize,
+    pub lines: usize,
+    pub params: usize,
+}
+
+/// Inverted feature indices used for similarity / conflict / DRY / SSoT / KISS candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
     /// 4-char window occurrences for requirement items (`PR-*`).
@@ -174,8 +207,16 @@ pub struct FeatureIndex {
     pub doc_identifiers: BTreeMap<String, Vec<usize>>,
     /// Numeric quantities per document node (`node index -> unit -> values`).
     pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
-    /// Integer literal (and simple sum/diff) occurrences for code functions.
+    /// Integer literal (and simple sum/diff) occurrences for code functions (legacy `dry` pair index).
     pub code_integers: BTreeMap<String, Vec<usize>>,
+    /// Non-trivial integer literals and constant arithmetic (`+`, `-`, `*`, `/`), excluding `0`/`1`/`2`.
+    pub code_magic_integers: BTreeMap<String, Vec<usize>>,
+    /// Non-trivial string literals (6+ chars) across code functions and constants.
+    pub code_strings: BTreeMap<String, Vec<usize>>,
+    /// Normalized AST structure hashes for functions of non-trivial size (20+ AST nodes).
+    pub code_structure_hashes: BTreeMap<u64, Vec<usize>>,
+    /// KISS metrics per code function (`node index -> FunctionMetrics`).
+    pub function_metrics: BTreeMap<usize, FunctionMetrics>,
 }
 
 /// Unified graph IR built from one snapshot set (`targets` or `previous`).

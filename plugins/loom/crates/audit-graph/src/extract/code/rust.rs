@@ -14,6 +14,7 @@ pub struct RustExtractor;
 
 const SYNTAX: Syntax = Syntax {
     integer: "integer_literal",
+    strings: &["string_literal", "raw_string_literal"],
     binary: "binary_expression",
     wrappers: &[],
     skipped: &["attribute_item"],
@@ -32,7 +33,30 @@ const SYNTAX: Syntax = Syntax {
         )
     },
     callee,
+    is_public: is_rust_public,
 };
+
+fn is_rust_public(node: TsNode<'_>, _src: &str) -> bool {
+    let mut cursor = node.walk();
+    if node
+        .children(&mut cursor)
+        .any(|c| c.kind() == "visibility_modifier")
+    {
+        return true;
+    }
+    // Methods inside `impl Trait for Type` implement a trait contract and are called dynamically.
+    let mut cur = node.parent();
+    while let Some(p) = cur {
+        if p.kind() == "impl_item" && p.child_by_field_name("trait").is_some() {
+            return true;
+        }
+        if p.kind() == "trait_item" {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
 
 impl CodeExtractor for RustExtractor {
     fn extensions(&self) -> &'static [&'static str] {

@@ -13,13 +13,24 @@ pub struct PythonExtractor;
 
 const SYNTAX: Syntax = Syntax {
     integer: "integer",
+    strings: &["string"],
     binary: "binary_operator",
     wrappers: &["decorated_definition", "assignment", "expression_statement"],
     skipped: &[],
     blocks: &["block"],
     is_definition: |node, _| matches!(node.kind(), "function_definition" | "class_definition"),
     callee,
+    is_public: is_python_public,
 };
+
+fn is_python_public(node: TsNode<'_>, src: &str) -> bool {
+    let Some(name_node) = node.child_by_field_name("name") else {
+        return false;
+    };
+    let name = node_text(name_node, src);
+    // Dunder methods (`__init__`, `__repr__`) are protocol entrypoints; `_private` is internal.
+    (name.starts_with("__") && name.ends_with("__")) || !name.starts_with('_')
+}
 
 impl CodeExtractor for PythonExtractor {
     fn extensions(&self) -> &'static [&'static str] {

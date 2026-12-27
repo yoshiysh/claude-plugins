@@ -54,6 +54,7 @@ node [SKILL_DIR]/scripts/audit-cli.mjs candidates --target <現行.md> --target 
   - `stale_downstream`: `drift_paths` のうち 2-hop 以上の両端。
   - `dry`: 整数リテラル（単純な和・差も含む）を共有する関数・メソッド・テスト。
 - `same_file_overlaps` は同一ファイル内で重複する項目・節の組、`numeric_conflicts` は共通概念を持ちながら同じ単位で数値が食い違う組。
+- `principles` は DRY（自明値 `0`/`1`/`2` を除いたマジックナンバー・加減乗除定数式の重複 `dry_magic_number`、6 文字以上の文字列リテラル重複 `dry_string_literal`、正規化 AST 構造の重複 `dry_duplicate_structure`）・SSoT（複数ファイル間の値分散 `ssot_scattered_value`、同名定数の重複定義 `ssot_duplicate_const`）・KISS（循環的複雑度 `kiss_complexity`、ネスト深度 `kiss_nesting`、関数長 `kiss_function_length`、引数数 `kiss_parameter_count` の閾値超過）・YAGNI（未参照の非公開シンボル `yagni_unreferenced`。公開 API・`main`・テストは除外）の検出結果。`certainty` で計測事実（`fact`）と意味確認が必要な候補（`lead`）を区別する。頻出文字列の足切り件数は `ignored_common_strings` に示す。
 - `drift_paths` は、旧版から変わった項目・節・コードの定義から、参照・リンク・`bridge`・`call`・`import` を辿って届く、変わっていない項目・節・定義とその経路。`bridge` は文書からコードへだけ辿るので、コードだけを変えても、結ばれた文書は出ない。リンクは、ファイル全体へのものならその全ての節、見出しへのものなら配下の節の変更でも辿る。自分のファイル全体へのリンクは辿らない。名前の定義が見つからない import とファイル全体の取り込みは、取り込み元のどの定義の変更でも辿る。`uncompared_files` は、旧版のどのファイルに当たるか一つに決まらず、節やコードの定義を旧版と比べなかった現行ファイル。旧版に同じ見出しがない節と、同じ名前の定義がないコードも比べない。同名の見出しや定義は出現順で対応づけるので、途中に足すと以降がずれ、別の節と比べる。
 - `unresolved` は入力中に定義がない参照 ID。`unresolved_links` は解決できないリンクの位置と、理由（`file_not_in_targets` は `--target` に渡していないファイルで、実在することもある。`anchor_not_found` は渡したファイルにない見出し）。
 - 頻出する特徴は比較から除き、種類数だけを示す。`prd` の 4 文字は `ignored_common_grams`、`same_file_overlaps` と `numeric_conflicts` の 4 文字は `ignored_common_doc_grams`、識別子は `ignored_common_identifiers`、`dry` の整数は `ignored_common_integers`。

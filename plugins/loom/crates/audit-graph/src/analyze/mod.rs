@@ -1,9 +1,12 @@
 //! Deterministic analyzers operating on `GraphIr`.
 //! Edges and pairs emitted here are leads for a reader, never audit verdicts.
 
+pub mod principles;
+
 use crate::{
+    analyze::principles::{PrincipleFinding, analyze_principles},
     extract::markdown::slugify,
-    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope},
+    ir::{Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds},
     path,
 };
 use serde::Serialize;
@@ -65,6 +68,7 @@ pub struct Scan {
     pub indexed: usize,
     pub ignored_common_grams: usize,
     pub ignored_common_integers: usize,
+    pub ignored_common_strings: usize,
     /// 4-char windows and identifiers skipped when comparing document nodes for
     /// `numeric_conflicts` and `same_file_overlaps`.
     pub ignored_common_doc_grams: usize,
@@ -79,6 +83,8 @@ pub struct Scan {
     /// Files whose sections or code definitions were not compared because no single `previous` file matches them
     /// (always empty without `previous`).
     pub uncompared_files: Vec<usize>,
+    /// Deterministic DRY / SSoT / KISS / YAGNI principle findings (facts and leads).
+    pub principles: Vec<PrincipleFinding>,
 }
 
 /// Bounds the work of one analysis so that oversized input fails with advice, not silently.
@@ -703,8 +709,12 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
 }
 
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
-/// and N-hop drift paths.
-pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, String> {
+/// N-hop drift paths, and coding-principle findings.
+pub fn candidates(
+    mut current: GraphIr,
+    previous: &GraphIr,
+    thresholds: &Thresholds,
+) -> Result<Scan, String> {
     let mut unresolved = current.resolve_refs();
     let (mut dependencies, unresolved_links) = resolve_markdown_links(&mut current);
     dependencies.extend(resolve_code_edges(&mut current, &mut unresolved));
@@ -759,6 +769,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
 
     let documents = compare_documents(&current)?;
     let drift = compute_drift(&current, previous, &dependencies)?;
+    let principle_report = analyze_principles(&current, thresholds)?;
     let stale_pairs: BTreeSet<(usize, usize)> =
         drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
@@ -819,6 +830,11 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
             used.insert(n);
         }
     }
+    for f in &principle_report.findings {
+        for &n in &f.sites {
+            used.insert(n);
+        }
+    }
 
     let indexed = current.nodes.len();
     let sites = current
@@ -845,6 +861,7 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         indexed,
         ignored_common_grams,
         ignored_common_integers,
+        ignored_common_strings: principle_report.ignored_common_strings,
         ignored_common_doc_grams: documents.ignored_grams,
         ignored_common_identifiers: documents.ignored_identifiers,
         sites,
@@ -855,5 +872,6 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
         same_file_overlaps: documents.same_file_overlaps,
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
+        principles: principle_report.findings,
     })
 }

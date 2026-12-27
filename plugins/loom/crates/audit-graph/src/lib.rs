@@ -11,14 +11,19 @@ pub mod ir;
 mod path;
 
 use analyze::Scan;
-use ir::Input;
+use ir::{Input, Thresholds};
 
-/// Run the `candidates_only` pipeline from raw snapshot input.
+/// Run the `candidates_only` pipeline from raw snapshot input with default thresholds.
 pub fn scan(input: Input) -> Result<Scan, String> {
+    scan_with_thresholds(input, &Thresholds::default())
+}
+
+/// Run the `candidates_only` pipeline with explicit KISS thresholds.
+pub fn scan_with_thresholds(input: Input, thresholds: &Thresholds) -> Result<Scan, String> {
     let headed = extract::markdown::heading_items(input.previous.iter().chain(&input.targets));
     let previous = extract::extract_previous(input.previous, &headed)?;
     let current = extract::extract_targets(input.targets, &headed)?;
-    analyze::candidates(current, &previous)
+    analyze::candidates(current, &previous, thresholds)
 }
 
 #[cfg(test)]
@@ -385,6 +390,7 @@ mod tests {
             kind: NodeKind::DocItem,
             layer: Layer::Prd,
             occurrence: 0,
+            is_public: false,
             body: Some("requirement".into()),
         });
         let b = ir.push_node(Node {
@@ -395,6 +401,7 @@ mod tests {
             kind: NodeKind::DocItem,
             layer: Layer::Spec,
             occurrence: 0,
+            is_public: false,
             body: Some("spec".into()),
         });
         ir.definitions.insert("PR-A01".into(), a);
@@ -1811,5 +1818,154 @@ mod tests {
             let graph = extract::extract_targets(vec![source("src/a.rs", &text)], &BTreeSet::new());
             assert_eq!(graph.unwrap().nodes[0].layer, expected, "{attribute}");
         }
+    }
+
+    #[test]
+    fn dry_magic_numbers_keep_five_or_more_copies_and_ignore_trivial_values() {
+        // 5 functions sharing magic number 86400 (including 24 * 60 * 60? here 60 * 60 = 3600)
+        // must be reported, while trivial 0/1/2 must not produce dry_magic_number findings.
+        let mut rs = String::new();
+        for i in 0..5 {
+            rs.push_str(&format!(
+                "pub fn f{i}() -> u32 {{ let _ = 0; let _ = 1; let _ = 2; 3600 }}\n"
+            ));
+        }
+        rs.push_str("pub fn calc() -> u32 { 60 * 60 }\n");
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("src/ttl.rs", &rs)],
+        })
+        .unwrap();
+        let magic: Vec<_> = result
+            .principles
+            .iter()
+            .filter(|f| f.rule == "dry_magic_number")
+            .collect();
+        assert_eq!(magic.len(), 1);
+        assert_eq!(magic[0].sites, vec![0, 1, 2, 3, 4, 5]);
+        assert!(magic[0].detail.contains("3600"));
+    }
+
+    #[test]
+    fn dry_string_literals_and_duplicate_structure_across_ts() {
+        let ts = r#"
+export function validateEmail(input: string): boolean {
+  if (!input) { return false; }
+  const trimmed = input.trim();
+  if (trimmed.length < 3) { return false; }
+  return trimmed.includes("invalid-user-domain");
+}
+export function validateAlias(raw: string): boolean {
+  if (!raw) { return false; }
+  const clean = raw.trim();
+  if (clean.length < 3) { return false; }
+  return clean.includes("invalid-user-domain");
+}
+"#;
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("src/validate.ts", ts)],
+        })
+        .unwrap();
+        assert!(
+            result
+                .principles
+                .iter()
+                .any(|f| f.rule == "dry_string_literal" && f.sites == vec![0, 1])
+        );
+        assert!(
+            result
+                .principles
+                .iter()
+                .any(|f| f.rule == "dry_duplicate_structure" && f.sites == vec![0, 1])
+        );
+    }
+
+    #[test]
+    fn ssot_detects_scattered_values_across_doc_and_code_and_duplicate_consts() {
+        let doc = "#### PR-AUTH-01 期限\nセッション期限は 30 日とする。\n";
+        let ts1 = "export const SESSION_TTL = 30;\nexport function a() { return 30; }\n";
+        let ts2 = "export const SESSION_TTL = 30;\nexport function b() { return 30; }\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![
+                source("docs/prd.md", doc),
+                source("src/a.ts", ts1),
+                source("src/b.ts", ts2),
+            ],
+        })
+        .unwrap();
+        assert!(
+            result
+                .principles
+                .iter()
+                .any(|f| f.rule == "ssot_scattered_value" && f.detail.contains("30"))
+        );
+        assert!(
+            result
+                .principles
+                .iter()
+                .any(|f| f.rule == "ssot_duplicate_const" && f.detail.contains("SESSION_TTL"))
+        );
+    }
+
+    #[test]
+    fn kiss_flags_complexity_nesting_length_and_params_as_facts_and_skips_tests() {
+        let mut long_body = String::from(
+            "pub fn bloated(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {\n",
+        );
+        long_body.push_str(
+            "  if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { return f; } } } } }\n",
+        );
+        for i in 0..12 {
+            long_body.push_str(&format!("  if a == {i} {{ return {i}; }}\n"));
+        }
+        for _ in 0..70 {
+            long_body.push_str("  let _x = 0;\n");
+        }
+        long_body.push_str("  0\n}\n");
+        let test_fn = "#[test]\nfn long_test(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {\n  if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { let _ = f; } } } } }\n}\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("src/complex.rs", &format!("{long_body}{test_fn}"))],
+        })
+        .unwrap();
+        let rules: BTreeSet<_> = result
+            .principles
+            .iter()
+            .filter(|f| f.principle == "KISS")
+            .map(|f| (f.rule, f.certainty, f.sites.clone()))
+            .collect();
+        use crate::analyze::principles::Certainty;
+        assert!(rules.contains(&("kiss_complexity", Certainty::Fact, vec![0])));
+        assert!(rules.contains(&("kiss_nesting", Certainty::Fact, vec![0])));
+        assert!(rules.contains(&("kiss_function_length", Certainty::Fact, vec![0])));
+        assert!(rules.contains(&("kiss_parameter_count", Certainty::Fact, vec![0])));
+        // Test function (index 1) must not trigger KISS noise.
+        assert!(!rules.iter().any(|(_, _, s)| s.contains(&1)));
+    }
+
+    #[test]
+    fn yagni_flags_unreferenced_private_symbols_but_excludes_public_main_and_tests() {
+        let rs = r#"
+pub fn public_api() { used_helper(); }
+fn main() { public_api(); }
+fn used_helper() {}
+fn unused_private() {}
+#[test]
+fn test_something() {}
+"#;
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("src/app.rs", rs)],
+        })
+        .unwrap();
+        let yagni: Vec<_> = result
+            .principles
+            .iter()
+            .filter(|f| f.rule == "yagni_unreferenced")
+            .collect();
+        assert_eq!(yagni.len(), 1);
+        assert_eq!(result.sites[&yagni[0].sites[0]].name, "unused_private");
     }
 }

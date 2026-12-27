@@ -27,6 +27,7 @@ const COMPILED: &[(&str, &[&str])] = &[
 
 const SYNTAX: Syntax = Syntax {
     integer: "number",
+    strings: &["string", "template_string"],
     binary: "binary_expression",
     wrappers: &[
         "lexical_declaration",
@@ -43,7 +44,19 @@ const SYNTAX: Syntax = Syntax {
             || test_parts(node, src).is_some()
     },
     callee,
+    is_public: is_js_ts_public,
 };
+
+fn is_js_ts_public(node: TsNode<'_>, _src: &str) -> bool {
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if n.kind() == "export_statement" {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
+}
 
 impl CodeExtractor for JavaScriptExtractor {
     fn extensions(&self) -> &'static [&'static str] {

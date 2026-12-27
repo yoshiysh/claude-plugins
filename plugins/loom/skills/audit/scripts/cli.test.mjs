@@ -287,6 +287,27 @@ test('candidates は TypeScript コードと文書↔コードの橋・多段ド
   assert.notEqual(cli('candidates', '--target', putFile(repo, 'bad.ts', 'function broken( {')).code, 0)
 })
 
+test('candidates は DRY・SSoT・KISS・YAGNI の原則検出結果（principles）を返す', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const pr = putFile(repo, 'docs/prd.md', '#### PR-TTL-01 期限\nキャッシュ期限は 3600 秒。\n')
+  const rs = putFile(
+    repo,
+    'src/cache.rs',
+    [
+      'pub fn api(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 { let _ = (a, b, c, d, e, f); 60 * 60 }',
+      'pub fn other() -> i32 { 3600 }',
+      'fn unused_internal() -> i32 { 3600 }',
+    ].join('\n'),
+  )
+  const r = cli('candidates', '--target', pr, '--target', rs)
+  assert.equal(r.code, 0, r.error)
+  const rules = new Set(r.principles.map((p) => p.rule))
+  assert.ok(rules.has('dry_magic_number'))
+  assert.ok(rules.has('ssot_scattered_value'))
+  assert.ok(rules.has('kiss_parameter_count'))
+  assert.ok(rules.has('yagni_unreferenced'))
+})
+
 test('candidates は文書に書いたリポジトリ相対のコードパスと、コメントだけの ID 参照から橋を張る', (t) => {
   const { repo } = setup(t, { init: false, goal: null })
   const design = putFile(repo, 'docs/design.md', '## 認証\n実装は `src/auth.ts` に置く。\n')
