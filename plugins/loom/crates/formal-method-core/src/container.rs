@@ -4,7 +4,9 @@
 
 use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
-use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
+use crate::methods::{
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3,
+};
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
 use crate::solver::{
@@ -34,6 +36,8 @@ const ENTRY: &str = include_str!("../../../containers/entry.sh");
 const ISABELLE_DOCKERFILE: &str = include_str!("../../../containers/isabelle/Dockerfile");
 const Z3_DOCKERFILE: &str = include_str!("../../../containers/z3/Dockerfile");
 const TLC_DOCKERFILE: &str = include_str!("../../../containers/tlc/Dockerfile");
+const ALLOY_DOCKERFILE: &str = include_str!("../../../containers/alloy/Dockerfile");
+const CLINGO_DOCKERFILE: &str = include_str!("../../../containers/clingo/Dockerfile");
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
@@ -111,6 +115,8 @@ impl Materials {
         match tool {
             ADAPTER_Z3 => single(ADAPTER_Z3, Z3_DOCKERFILE, 2),
             ADAPTER_TLC => single(ADAPTER_TLC, TLC_DOCKERFILE, 3),
+            ADAPTER_ALLOY => single(ADAPTER_ALLOY, ALLOY_DOCKERFILE, 3),
+            ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
@@ -1041,8 +1047,15 @@ mod tests {
 
     #[test]
     fn every_supported_arch_has_an_archive_with_a_digest() {
-        let own = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_ISABELLE, CHECK_EVIDENCE]
-            .map(|tool| Materials::of(tool, None));
+        let own = [
+            ADAPTER_Z3,
+            ADAPTER_TLC,
+            ADAPTER_ALLOY,
+            ADAPTER_CLINGO,
+            ADAPTER_ISABELLE,
+            CHECK_EVIDENCE,
+        ]
+        .map(|tool| Materials::of(tool, None));
         let leans = lean_versions();
         let leans = leans
             .iter()

@@ -1,0 +1,7 @@
+[main] ERROR kodkod.solvers.api.NativeCode - findPlatform unknown Linux aarch64
+00. check A                        0       UNSAT
+01. run   loom_premise             0    1/1     SAT
+Warning
+  0. line 3, column 46 (3,46), filename=model.als & is irrelevant because the two subexpressions are always disjoint.
+Left type = {this/N}
+Right type = {this/M}

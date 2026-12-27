@@ -230,6 +230,8 @@ fn plan_skeleton_assigns_each_check_the_adapter_of_its_models_formalism() {
         ("smt-lib", "z3"),
         ("lean4", "lean"),
         ("isabelle-hol", "isabelle"),
+        ("alloy", "alloy"),
+        ("asp", "clingo"),
     ] {
         let out = call("plan-skeleton", &input(Some(f)));
         assert_conforms(&out, "PlanSkeletonOutput");

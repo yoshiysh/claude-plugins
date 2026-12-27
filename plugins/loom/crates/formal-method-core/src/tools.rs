@@ -4,7 +4,9 @@
 use crate::checks_lean::{TOOLCHAIN_FILE, pinned_version};
 use crate::container::{PreparedImage, find_image, lean_versions};
 use crate::error::InputError;
-use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
+use crate::methods::{
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3,
+};
 use crate::schema;
 use crate::types;
 use serde::{Deserialize, Serialize};
@@ -13,7 +15,14 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-pub const ALL: [&str; 4] = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_LEAN, ADAPTER_ISABELLE];
+pub const ALL: [&str; 6] = [
+    ADAPTER_Z3,
+    ADAPTER_TLC,
+    ADAPTER_ALLOY,
+    ADAPTER_CLINGO,
+    ADAPTER_LEAN,
+    ADAPTER_ISABELLE,
+];
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

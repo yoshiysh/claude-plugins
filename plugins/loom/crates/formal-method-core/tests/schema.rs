@@ -64,10 +64,23 @@ fn enums_equal_the_current_values() {
 #[test]
 fn check_evidence_has_an_image_but_is_not_an_adapter() {
     let s = schema();
-    assert_eq!(enum_of(&s, "AdapterId"), ["z3", "tlc", "lean", "isabelle"]);
-    let mut tools = enum_of(&s, "ImageTool");
-    tools.sort();
-    assert_eq!(tools, ["check-evidence", "isabelle", "lean", "tlc", "z3"]);
+    let sorted = |name: &str| {
+        let mut values = enum_of(&s, name);
+        values.sort();
+        values
+    };
+    let adapters = ["alloy", "clingo", "isabelle", "lean", "tlc", "z3"];
+    assert_eq!(sorted("AdapterId"), adapters);
+    let tools = [
+        "alloy",
+        "check-evidence",
+        "clingo",
+        "isabelle",
+        "lean",
+        "tlc",
+        "z3",
+    ];
+    assert_eq!(sorted("ImageTool"), tools);
 }
 
 #[test]

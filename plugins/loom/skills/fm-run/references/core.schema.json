@@ -1478,7 +1478,7 @@
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、lean4 の .lean と同じディレクトリの lean-toolchain、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
+      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、alloy の .als、asp の .lp、lean4 の .lean と同じディレクトリの lean-toolchain、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {
@@ -1512,7 +1512,7 @@
       "description": "derive-graph サブコマンドの入力",
       "type": "object",
       "required": ["models"],
-      "properties": { "models": { "type": "array", "items": {} }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query を入れる（tla+ の .tla・.cfg は S 式でないので、property 辺は導かれず未確認として残る）", "type": "object" } },
+      "properties": { "models": { "type": "array", "items": {} }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query を入れる（tla+ の .tla・.cfg、alloy の .als、asp の .lp は S 式でないので、property 辺は導かれず未確認として残る）", "type": "object" } },
       "additionalProperties": false
     },
     "DeriveGraphOutput": {
@@ -1664,8 +1664,8 @@
       "additionalProperties": false
     },
     "Formalism": {
-      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、lean4→lean、isabelle-hol→isabelle）",
-      "enum": ["smt-lib", "tla+", "lean4", "isabelle-hol"]
+      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、alloy→alloy、asp→clingo、lean4→lean、isabelle-hol→isabelle）",
+      "enum": ["smt-lib", "tla+", "alloy", "asp", "lean4", "isabelle-hol"]
     },
     "PotentialProof": {
       "description": "smt-lib のモデルの性質が持つ、数量の上界のポテンシャルの候補。状態ごとの不変条件は「inequality の左辺 + offset <= 右辺」と non_negative の変数が 0 以上であることの連言。式は SMT-LIB の文字列で、受ける形は docs/design/verification-split.md の「ポテンシャルの義務」",
@@ -1713,15 +1713,15 @@
       },
       "additionalProperties": false
     },
-    "AdapterId": { "enum": ["z3", "tlc", "lean", "isabelle"] },
+    "AdapterId": { "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle"] },
     "ImageTool": {
       "description": "コンテナの image で動かす道具。check-evidence は goal の引用の検証器で、計画の検査の adapter ではない",
-      "enum": ["z3", "tlc", "lean", "isabelle", "check-evidence"]
+      "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle", "check-evidence"]
     },
     "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
     "PropertyKind": {
-      "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質",
-      "enum": ["safety", "liveness", "quantity_bound", "parametric_generality", "inductive_property"]
+      "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質、relational_structure は範囲の中のありうる関係の構造（依存・所有・権限など）の全てで成り立つ性質、rule_derivation は具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質",
+      "enum": ["safety", "liveness", "quantity_bound", "parametric_generality", "inductive_property", "relational_structure", "rule_derivation"]
     },
     "StateSpaceSize": {
       "description": "有限化した状態空間の見積り。small は時間内に列挙できる、large は有限だが列挙が重い、unbounded は有限化できない",
@@ -1738,6 +1738,8 @@
         "certificate-smt",
         "certificate-lean",
         "inductive-isabelle",
+        "relational-alloy",
+        "rules-clingo",
         "bound-small-tlc",
         "bound-small-smt",
         "finite-tlc",
@@ -1936,7 +1938,7 @@
                   "required": ["formalism", "reason_code"],
                   "properties": {
                     "formalism": { "$ref": "#/$defs/Formalism" },
-                    "reason_code": { "enum": ["smt-expressible-prefers-smt", "inductive-prefers-isabelle"] }
+                    "reason_code": { "enum": ["smt-expressible-prefers-smt", "inductive-prefers-isabelle", "relational-prefers-alloy", "rules-prefer-clingo"] }
                   },
                   "additionalProperties": false
                 }

@@ -21,6 +21,44 @@ pub fn defect(
     })
 }
 
+/// 1 つの性質の欠陥を `out` に足す関数。欠陥の key は「<渡した key>:<性質 id>」。
+pub(crate) fn property_defects(pid: &str, out: &mut Vec<Value>) -> impl FnMut(&str, String) {
+    move |key, text| {
+        let text = format!("性質 {pid} の{text}");
+        let key = format!("{key}:{pid}");
+        out.push(defect("reference", key, text, None, None));
+    }
+}
+
+/// 性質の `query_ref` の本文。拡張子が `extension` でないか、本文が無ければ `None`。
+pub(crate) fn query_text<'a>(
+    property: &Value,
+    extension: &str,
+    files: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    let query_ref = property["query_ref"].as_str()?;
+    let text = files.get(query_ref)?;
+    query_ref.ends_with(extension).then_some(text)
+}
+
+/// `blank_comments` でコメントを空白に替えた本文。照らした本文と道具の読み方が食い違う文字があれば、その理由を返す。
+pub(crate) fn ascii_source(
+    source: &str,
+    blank_comments: fn(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    if source.replace("\r\n", "\n").contains('\r') {
+        return Err("改行でない CR がある".to_string());
+    }
+    let text = blank_comments(source)?;
+    let accepted = |c: char| c.is_ascii_graphic() || " \t\r\n".contains(c);
+    match text.chars().find(|c| !accepted(*c)) {
+        Some(c) => Err(format!(
+            "コメントの外に、受けない文字 {c:?} がある（使えるのは ASCII だけ）"
+        )),
+        None => Ok(text),
+    }
+}
+
 /// 計画の検査の `input_refs` が文字列 1 つちょうどなら、その値。文字列でない要素も数える。
 pub(crate) fn sole_input_ref(check: &Value) -> Option<&str> {
     match check["input_refs"].as_array()?.as_slice() {

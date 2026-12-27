@@ -1,4 +1,4 @@
-//! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
+//! #340: `probe-tools`。検証器（z3・TLC・Alloy・clingo・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
 //! 環境（PATH・HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行環境で全経路を確かめる。
 //! どの検証器も image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
 #![cfg(unix)]
@@ -76,11 +76,11 @@ fn code(t: &Value) -> &str {
 
 #[test]
 fn nothing_installed_is_reported_as_unavailable_with_reasons() {
-    // 検証器が 1 つも無い環境: 4 つとも available:false。何も導入せず、理由コードで返す
+    // 検証器が 1 つも無い環境: 6 つとも available:false。何も導入せず、理由コードで返す
     let env = Env::empty("none");
     let out = env.probe(&json!({}));
-    assert_eq!(out["tools"].as_array().unwrap().len(), 4);
-    for id in ["z3", "tlc", "lean", "isabelle"] {
+    assert_eq!(out["tools"].as_array().unwrap().len(), 6);
+    for id in ["z3", "tlc", "lean", "isabelle", "alloy", "clingo"] {
         let t = tool(&out, id);
         assert_eq!(t["available"], json!(false), "{id}");
         assert_eq!(t["version"], Value::Null);
@@ -94,11 +94,11 @@ fn nothing_installed_is_reported_as_unavailable_with_reasons() {
     }
 }
 
-/// ローカルの z3 と java の罠を置いて、`adapter` を探す。
+/// ローカルの z3・java・clingo の罠を置いて、`adapter` を探す。
 fn probe_with_traps(adapter: &str, named: &str) -> Value {
     let e = Env::empty("trapped");
     let trap = e.home.join("called");
-    for name in ["z3", "java"] {
+    for name in ["z3", "java", "clingo"] {
         install_trap(&e.bin.join(name), &trap);
     }
     let out = e
@@ -108,10 +108,12 @@ fn probe_with_traps(adapter: &str, named: &str) -> Value {
     tool(&out, adapter).clone()
 }
 
-/// 実行体は実行環境のもの、版は image の label。TLC の版は jar の版で、java の版ではない。
+/// 実行体は実行環境のもの、版は image の label。TLC と Alloy の版は jar の版で、java の版ではない。
 #[test]
-fn z3_and_tlc_are_read_from_their_images() {
-    for adapter in ["z3", "tlc"] {
+fn tools_with_one_version_are_read_from_their_images() {
+    assert_eq!(version_of("alloy"), "6.2.0");
+    assert_eq!(version_of("clingo"), "5.8.3");
+    for adapter in ["z3", "tlc", "alloy", "clingo"] {
         let rt = Runtime::of(&temp_path(adapter), &[(adapter, "exit 1")]);
         let t = probe_with_traps(adapter, rt.exe.to_str().unwrap());
         assert_eq!(t["available"], json!(true), "{t}");
@@ -124,8 +126,8 @@ fn z3_and_tlc_are_read_from_their_images() {
 }
 
 #[test]
-fn a_z3_or_tlc_that_cannot_run_is_reported_with_the_way_to_fix_it() {
-    for adapter in ["z3", "tlc"] {
+fn a_tool_that_cannot_run_is_reported_with_the_way_to_fix_it() {
+    for adapter in ["z3", "tlc", "alloy", "clingo"] {
         for mode in ["missing", "down"] {
             let rt = Runtime::of(&temp_path(mode), &[(adapter, "exit 1")]).set("image", mode);
             let t = probe_with_traps(adapter, rt.exe.to_str().unwrap());

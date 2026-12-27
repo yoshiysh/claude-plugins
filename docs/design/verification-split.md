@@ -25,6 +25,8 @@
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
   - [TLC の実行（#383）](#tlc-の実行383)
+  - [Alloy の実行](#alloy-の実行)
+  - [clingo の実行](#clingo-の実行)
   - [ポテンシャルの義務（#477）](#ポテンシャルの義務477)
   - [補題の照合](#補題の照合)
   - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
@@ -81,11 +83,11 @@ flowchart TD
 | 0a | `request` | `out/request.json` | `ContractRequest` | Rust `intake` | 依頼 JSON | 外部契約 SP-001 固定 |
 | 0b | `manifest` | `out/manifest.json` | `ContractManifest` | Rust `intake` | `request`、対象ファイル群 | 対象取得・指紋固定 |
 | 1 | `inventory` | `out/inventory.json` | `ContractInventory` | Rust `check-inventory`（下書きは `fm-extract`） | `request`, `manifest` | 対象種別ごとの抽出規則 |
-| 2a | `model` | `out/models/<model_id>.json` | `ContractModel` | `fm-model` | `inventory`, `manifest` | 手法別モデル化（SMT-LIB / TLA+ / Alloy 等） |
+| 2a | `model` | `out/models/<model_id>.json` | `ContractModel` | `fm-model` | `inventory`, `manifest` | 手法別モデル化（SMT-LIB / TLA+ / Alloy / ASP 等） |
 | 2b | `mapping` | `out/mapping.json` | `ContractMapping` | `fm-model` | `inventory`, `model` | 要求・性質・モデルの対応表 |
 | 3 | `partitions` | `out/partitions.json` | `ContractPartitions` | `fm-decompose` | `model`, `mapping`, `request` | 分割戦略・合成規則 |
 | 4 | `plan` | `out/plan.json` | `ContractPlan` | `fm-plan` | `model`, `mapping`, `partitions` | 道具候補・変異戦略・計画単体検証 |
-| 5 | `checks` | `out/checks/<check_id>.json` | `ContractChecks` | Rust `run-checks` | `plan`, `model` | `SolverAdapter`（Z3 / cvc5 / TLC / Lean 等） |
+| 5 | `checks` | `out/checks/<check_id>.json` | `ContractChecks` | Rust `run-checks` | `plan`, `model` | `SolverAdapter`（Z3 / cvc5 / TLC / Alloy / clingo / Lean 等） |
 | 6 | `reviews` | `out/reviews/<aspect>.json` | `ContractReviews` | `fm-review` | `request`, `manifest`, `inventory`, `model`, `mapping`, `partitions`, `plan`, `checks` | 確認観点の追加・差し替え |
 | 7 | `causes` | `out/causes.json` | `ContractCauses` | `fm-diagnose` | `request`, `manifest`, `inventory`, `model`, `checks`, `reviews` | 診断規則の拡張 |
 | 8 | `result` | `out/result.json`（表示: `report.md`） | `ContractResult` | Rust `aggregate` / `render` | `0〜7` の全契約 | 外部契約 SP-003 固定 |
@@ -202,17 +204,19 @@ flowchart TD
 
 | 決める物 | 置き場 | 理由 |
 |---|---|---|
-| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`lean4`・`isabelle-hol` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
-| 手法から adapter（`z3`・`tlc`・`lean`・`isabelle`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
+| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`alloy`・`asp`・`lean4`・`isabelle-hol` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
+| 手法から adapter（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
 | 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材）の判断だけをする |
 | 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | image の探し方と理由を静的に固定し、黙って別手法にしない |
 
-- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
+- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`・`relational_structure`・`rule_derivation`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
   1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`（「[補題の照合](#補題の照合)」の形）、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
   2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、素材や SMT で書けるかによらず `smt-lib` に回さない。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。
   3. 証明の素材があるなら、数量の上界で素材が `potential`、かつ「[ポテンシャルの義務（#477）](#ポテンシャルの義務477)」の形で書ける（`smt_expressible` が `true`）ときだけ `smt-lib`（`certificate-smt`）、それ以外は `lean4`（`certificate-lean`）。どちらも無界の証明。
   4. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
   5. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）選べる。安全性で SMT で書けるなら `smt-lib`（`finite-smt`。有限の展開による範囲を限った検査）、書けない安全性と活性は `tla+`（`finite-tlc`）。無界なら選べない（`unbounded-needs-certificate`）。
+  6. 素材が無く、ありうる関係の構造の全てで成り立つ性質（`relational_structure`）は、状態空間が無界でなければ `alloy`（`relational-alloy`。範囲を限った検査）。無界なら 5 と同じに選べない。SMT で書けるかによらず `alloy` にし、`not_chosen` に `tla+` と `smt-lib` を `relational-prefers-alloy` で残す（理由は [Alloy の実行](#alloy-の実行)）。要素の数によらず成り立つと言いたい性質は、この種類でなく `parametric_generality` にする。
+  7. 素材が無く、具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質（`rule_derivation`）は、状態空間が無界でなければ `asp`（`rules-clingo`。書いた事実の範囲を限った検査）。無界なら 5 と同じに選べない。SMT で書けるかによらず `asp` にし、`not_chosen` に `tla+` と `smt-lib` を `rules-prefer-clingo` で残す（理由は [clingo の実行](#clingo-の実行)）。状態が変わっていく性質と、計算や大小の比較が要る性質は `safety`、事実の一覧でなくありうる全ての構造について言う性質は `relational_structure` にする。
   選ばなかった手法は、選定の出力の `not_chosen`（手法と理由コード）に残す。SMT で書ける安全性・数量の上界は `tla+` を `smt-expressible-prefers-smt` で選ばない。TLC が要らず、CI のように検証器が z3 だけの環境でも `未実行` にならないためで、`tla+` の方が向く性質（SMT で書けない）は `tla+` に振る。黙って別の手法に切り替えない（`not_chosen` は `selection[].chosen.reason` に写す）。
   選べない性質は SP-FORMALMETHOD-007 に従い、`excluded_property_ids`・`blocked` に入れて検査を作らず、集約で `no_suitable_tool` として `未実行` にする。理由コードは `selection` に残る（結果へは運ばない）。
 - **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
@@ -291,6 +295,139 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - 安全性で、有限の範囲か限った長さの検査で足りる。
 - TLC が時間の上限に当たり、z3 の有限の展開でも扱えない。
 - 公平性・`ENABLED`・再帰演算子を使わない。
+
+### Alloy の実行
+
+関係の構造（依存・所有・権限・割り当てなど）について、ありうる全ての構造で成り立つかを、要素の数を限って確かめる。`run-checks` は `alloy` の検査を `AlloyAdapter` で流す。
+
+**選ぶ理由**: 関係への量化、推移閉包、多重度を直接書け、要素を入れ替えただけの構造を省いて SAT で探す。TLC は構造を 1 つずつ列挙するので、要素が少し増えるだけで終わらない。z3 の有限の展開では、推移閉包を手で書き下すことになる。
+
+| 問題（arm64 の Mac のコンテナで 1 回ずつ） | TLC | Alloy 6.2.0（sat4j） |
+|---|---|---|
+| 閉路の無い全ての依存関係に、依存の無い要素がある。要素 4 | 1 秒 | — |
+| 同、要素 5 | 50 秒で打ち切り | 1 秒未満 |
+| 同、要素 8 | — | 1 秒 |
+| 具体的な 300 要素・約 900 辺の依存に閉路が無い | 1 秒 | 50 秒で打ち切り |
+
+TLC のモデルは、全ての関係から閉路の無いものを選ぶ素直な書き方で、最適化は試していない。
+
+**扱わないもの**（`check-model` が拒む）
+
+- **整数と個数**（`Int`・`#`・`sum`・数字など）: 既定の幅が 4 bit で桁あふれするため。Alloy は `open` が無くても `util/integer` を読むので、それが定義する名前（`max`・`next`・`plus`・`gt` など。一覧の正本は `checks_alloy.rs`）、`fun/max` のような `/` の付く名前、整数を含む集合 `univ`・`iden` も拒む。数量は z3 で扱う。多重度は `one`・`lone`・`some`・`no`・`disj` で書く。
+- **文字列**（`String`・`"`）: 本文に文字列が無いと `String` は空になり、それを持つ要素も作れず、何も調べずに通るため。
+- **状態の変化**（`var`・`'`・`always` などの時相の演算子）: TLC と z3 で扱う。
+- **他のファイルと、それを暗に読む書き方**（`module`・`open`・`enum`）: 流す本文を 1 ファイルで完結させるため。
+
+具体的な大量の事実は静的に拒まないが、上の表のとおり遅いので `asp`（[clingo の実行](#clingo-の実行)）で扱う。
+
+**入力**: 性質は `query_ref`（`.als` 1 つ）、`alloy_check`（確かめる `assert` の名前）、`alloy_premise`（性質が何かを言っている状況を書いた `pred` の名前）を持つ。検査の `input_refs` は `query_ref` 1 つちょうど。`.als` は次の形にする。
+
+- `assert <alloy_check> { … }` と `pred <alloy_premise> { … }` を、1 つずつ持つ。どちらも本文が空でなく（空の `assert` は必ず成り立つ）、`pred` に引数は無い。
+- 波括弧の外に `let` を書かない。同名の macro が `pred` より先に使われ、前提の確かめが別の式になるため。
+- 本文は `check <alloy_check> for <N>` で終わる。N は 1 以上の数で、どの種類の要素も N 個以下の構造を全て調べる。`but`・`exactly`・`expect`・ラベル（`名前:`）は受けない。種類ごとの数を許すと、一部の構造を調べないまま `成功` になるためである。
+- command はこの 1 つだけにする。`run` は書かない。
+
+照合は、コメント（`//`・`--`・`/* */`）を空白に替えた本文で行う。流すのも、元のファイルではなくこの本文にする。コメントの読み方が Alloy と食い違って、照合から漏れた宣言が流れるのを防ぐためである。閉じていないコメント、単独の CR、コメントの外の ASCII でない文字は拒む。正本は `checks_alloy.rs` で、`run-checks` は流す前に今の本文でやり直す。
+
+**前提の確かめ**: 前提が矛盾していると、どの `check` も通る。`run-checks` は写した本文の末尾に、同じ範囲の `run` を足す。中身は「宣言した全ての種類の要素が 1 つ以上あり、かつ `alloy_premise` が成り立つ」。書き手に `run` を書かせると、空の構造だけで満たせてしまうためである。
+
+**実行と判定**（正本は `adapter_alloy.rs`）
+
+`exec -s sat4j -t json -o <作業>/out <仕様>` で、`check` と足した `run` を 1 回の起動で流す。終了コードと、出力の `receipt.json` の両方を見る。Alloy は、前提が矛盾していても終了コード 0 で終わり、`check` を解けずに落ちたときは、`receipt.json` の上では反例なしと区別が付かず、終了コードだけが違う（どちらも実測）ためである。
+
+| 終了コード | `check` の反例 | 足した `run` の例 | 判定 |
+|---|---|---|---|
+| 0 | 無い | ある | `成功`。ただし Alloy の警告があれば `実行失敗` |
+| 0 | ある | どちらでも | `反例` |
+| 0 | 無い | 無い | `実行失敗`。前提が成り立つ構造が範囲に無く、何も示していない |
+| 0 | `receipt.json` が無い・読めない・大きすぎるか、command の名前・種類・本文が、流した 2 つとちょうど一致しない | | `実行失敗`（読めない出力） |
+| 0 以外 | | | `実行失敗`（構文や型の誤り、異常終了） |
+
+- **警告**: 「常に空の式」などの型の警告は、終了コードに表れず、標準エラーの `Warning` で始まる行の下に出る（実測）。書き誤りで何も調べていない印なので、`成功` にせず、理由を `static_checks` に残す。
+- **記録**: 道具の標準出力は空なので、`settle` が `receipt.json` を標準出力の代わりに記録に入れる。反例は、そこから違反した構造を `counterexample` に写す。z3 のような再実行での確認は無い。前提が成り立たないときの理由は `static_checks` に残す。`成功` のときの `static_checks` には、前提の確かめを通ったことと、節の切り取りと変異が無いことの両方を書く。
+- **上限**: Alloy に時間の上限の指定は無いので、TLC と同じく検査ごとの時間で止める。heap も TLC と同じ値にする。使い切ると、TLC と同じ終了コード 3 と標準出力の行で終わる（heap 64 MiB で実測）。
+- **solver**: Java だけで動く `sat4j` に固定する。native の solver は arch ごとに有無が違う。
+
+**既知の制約**
+
+- 性質の変異は流せず、検出能力は未確認になる。節の切り取り（SP-FORMALMETHOD-012 の静的な確認）も、SMT の節の操作なので無い。
+- `alloy_premise` が性質の前提を正しく写しているかと、式の意味が出典と合うかは、機械で決まらない。fm-review の `fidelity` が見る。
+- どの種類の要素も同時に存在できる構造が要る。排他の種類を持つモデル（`no A or no B` など）は、正しくても `実行失敗` になるので、モデルを分ける。
+- 種類ごとに数を変えられない。1 つの種類だけ多く要る性質は、N を全体で上げる。
+
+### clingo の実行
+
+具体的な事実の一覧（依存・権限・設定など）と、それに当てはめる規則から、起きてはいけないことが導かれないかを確かめる。規則には「反する事実が無ければ成り立つ」という例外を書ける。`run-checks` は `clingo` の検査（手法は `asp`、解集合プログラミング）を `ClingoAdapter` で流す。Prolog 系から 1 つ足すのは利用者の決定（2026-12-27）。
+
+**選ぶ理由**: 事実と規則を、出典とほぼ同じ形で書ける。TLC でも確かめられるが、到達や例外を状態の変化として書き直すことになる。z3 では、事実に無いものを偽とする式を手で書くことになる。Alloy は具体的な大量の事実に向かない（[Alloy の実行](#alloy-の実行) の表の 4 行目）。
+
+| 依存に閉路が無いこと（arm64 の Mac のコンテナで 1 回ずつ。1 要素から最大 3 辺） | TLC（2 worker） | clingo |
+|---|---|---|
+| 300 要素（TLC の書き方が違うので、Alloy の表とは比べられない） | 6 秒 | 1 秒未満 |
+| 1000 要素 | 7 秒 | 1 秒 |
+| 2000 要素 | 15 秒 | 1 秒 |
+
+Prolog 系の他の処理系は選ばなかった（2026-12-27 に確認）。
+
+| 処理系 | 理由 |
+|---|---|
+| [SWI-Prolog](https://github.com/SWI-Prolog/swipl-devel/releases) | 規則の順で止まらなくなることがあり、「導けない」を結論に使うには、止まることを別に示す必要がある |
+| [Soufflé](https://github.com/souffle-lang/souffle/releases) | 公式の配布物が x86-64 だけ |
+
+**入力**: 性質は次の 3 つを持つ。検査の `input_refs` は `query_ref` 1 つちょうど。
+
+- `query_ref`: 事実と規則を書いた `.lp` 1 つ。
+- `clingo_violation`: 起きてはいけないことの述語の名前。
+- `clingo_example`: 違反の例。本文に足すと違反が起きる事実を、`.lp` と同じ書き方で並べた文字列（例: `dep(p,q). dep(q,p).`）。
+
+`.lp` に書けるのは次の 2 つだけで、ほかは `check-model` が拒む。
+
+- 事実 `述語(引数, …).` と、規則 `述語(引数, …) :- 条件, ….`。引数の無い述語は括弧を付けない。
+- 条件は、述語、`not` を 1 つ付けた述語、`項 = 項`、`項 != 項` のどれか。
+
+述語の名前と定数は ASCII の小文字で始まる英数字と `_`、変数は大文字で始まる英数字と `_`、`_` 1 文字だけは「何でもよい」を表す。`_x` のように `_` で始まる名前は、clingo が定数と読むので受けない。数は 9 桁以下の 10 進の整数で、余分な 0 は付けない。引数と項は、変数・`_`・定数・数のどれか 1 つにする。`not` は名前に使えず、`loom_example` は `run-checks` が使う。
+
+| 拒む書き方 | 理由 |
+|---|---|
+| 計算・大小の比較・範囲（`X+1`・`X < 3`・`1..9`） | 32 bit で桁あふれしても警告が無い（実測）。数でない値への計算は、その規則を黙って外す。計算や大小の比較が要る性質は、`rule_derivation` でなく `safety` か `quantity_bound` として選び直す |
+| 引数の中の括弧（`f(X)`） | 値が際限なく増え、終わらないことがある。計算と括弧が無ければ、値は本文に書いたものだけなので必ず止まる |
+| 頭の無い規則、選択 `{ }`、`;`、`:`、`#` で始まる指示、頭に複数の述語 | 反する答えを消したり、答えを増やしたりする |
+| 否定を通って自分に戻る規則（`a :- not b.` と `b :- not a.` など） | 答えが 1 つに決まらない。戻らなければ、答えは必ずちょうど 1 つになる。述語の名前ごとの依存で、引数の数を区別せずに見る |
+| 文字列 `"…"`、`%* … *%` のコメント | 字句の読み方を単純に保つ。名前は小文字の識別子に直して書く |
+
+加えて、次の形を求める。
+
+- `clingo_violation` を頭に持つのは、条件を持つ規則ちょうど 1 つ。複数あると、違反の例がそのうち 1 つしか確かめないためである。違反の形が複数あれば、性質を分ける。
+- `clingo_example` は、変数を含まない事実が 1 つ以上。使える述語は、本文に同じ引数の数の事実があり、条件つきの規則の頭には無いものだけ。途中の結論を例に書いて規則を飛ばすことと、本文に無い述語名を規則と例の両方に書き誤ることを防ぐ。
+
+行のコメント `%` は空白に替え、流すのもこの本文にする（理由は Alloy と同じ）。単独の CR と、コメントの外の ASCII でない文字は拒む。正本は `checks_clingo.rs` で、流す前に今の本文でやり直す。
+
+**違反の例の確かめ**: 規則の書き忘れや名前の誤りがあると、違反は何があっても導かれず、「違反なし」に見える。`run-checks` は本文の末尾に、選択 `{ loom_example }.`、例の事実ごとの規則 `<事実> :- loom_example.`、違反と `loom_example` だけを出力する `#show` を足す。答えは、例を足さないものと足したものの、ちょうど 2 つになる。
+
+**実行と判定**（正本は `adapter_clingo.rs`）
+
+`--outf=2 --warn=all 0 <本文>` で全ての答えを求める。標準出力の JSON と終了コードの両方を見る。
+
+| 終了コード | 例を足さない答え | 例を足した答え | 判定 |
+|---|---|---|---|
+| 30（最後まで調べた） | 違反が無い | 違反がある | `成功`。ただし標準エラーに何か出ていれば `実行失敗` |
+| 30 | 違反がある | どちらでも | `反例`。例を足さない答えの違反を `counterexample` に写す |
+| 30 | 違反が無い | 違反が無い | `実行失敗`。違反の規則が働くことを示せず、何も示していない |
+| 30 | JSON が読めないか、答えがこの 2 つちょうどでないか、`#show` に無い述語がある | | `実行失敗`（読めない出力） |
+| 30 以外 | | | `実行失敗`（構文の誤り 65、メモリ不足 33 など） |
+
+- **標準エラー**: 述語の書き誤りは、終了コードに表れず `info: atom does not occur in any rule head` とだけ出る（実測）。何も調べていない印なので `成功` にしない。
+- **理由**: 例で違反が起きないことと標準エラーの出力は、`static_checks` に理由を残す。`成功` のときは、違反の例の確かめを通ったことと、節の切り取りと変異が無いことの両方を書く。
+- **上限**: 検査ごとの時間とコンテナのメモリの上限で止める。
+
+**既知の制約**
+
+- 示すのは、書いた事実についてだけ。事実の一覧・規則・違反の例が出典と合うかは、fm-review の `fidelity` が見る。
+- 事実も、それを頭に持つ規則も無い述語（引数の数が違えば別の述語）を条件に使うと、標準エラーに出るので `実行失敗` になる。`not` の条件なら、その条件だけを外す。`not` の無い条件なら、必ず成り立たないので、その規則を丸ごと外す。それが違反の規則なら、今の事実では起きようが無いので、検査を作らず `形式検証でない確認` に理由を残す。
+- 例外の例外を 1 つの述語で書く形（`active` を `defeated` で決め、`defeated` を `active` で決める）は、否定を通って戻るので受けない。段ごとに別の述語に分ける。段の数が決まらなければ扱えないので、`形式検証でない確認` に残す。
+- 違反の例が確かめるのは、違反に至る 1 つの経路だけ。途中の述語に規則が複数あるときは、書き誤りの起きやすい経路（繰り返したどるものなど）を通る例にする。どの経路を通るかは `fidelity` が見る。
+- 導かれた違反が非常に多く、標準出力が共通の上限（1 MiB）を超えると、`反例` でなく `未実行` になる。
+- 性質の変異は流せず、検出能力は未確認になる。
 
 ### Isabelle/HOL のモデルと計画（#431）
 
@@ -501,7 +638,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 場合 | 判定 | `detected_by` |
 |---|---|---|
 | 入口がメモリ不足での停止を記録した | 答えが無かったときと同じ（下の規則） | `実行側` |
-| TLC が heap を使い切って自分で終わった | 実行失敗 | `道具` |
+| TLC か Alloy が heap を使い切って自分で終わった | 実行失敗 | `道具` |
 
 - 上限を超えた実行の出力は、道具の結果として受け取らない。`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても捨て、答えが無かったときと同じ終わり方にする。結果を得る前に止めた実行になるので、判定は SP-FORMALMETHOD-011 の今の文のまま決まる。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
   - 先に別の理由で止めていれば、その理由の終わり方にする。依頼元の期限と道具の時間の上限なら `時間切れ`、中断と出力の上限なら `未実行`。
@@ -510,9 +647,9 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - 上限は環境に依存する内部の選択なので、仕様には書かない（PR-CONSUMER-033）。
 - 上限を超えた検査の終わり方は、どれも判定のオラクル（`tests/formal/formal-method-spec/enum_table.txt`）に既にある状態で、判定も一致するので、足す状態は無い。
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
-- TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
+- TLC と Alloy には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、TLC は heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
-**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。入口が記録したメモリ不足を含む記録は再利用されず、次の `run-checks` が流し直す。TLC が自分の heap を使い切った記録は再利用されるので、流し直すには `force: true` を渡す。
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。入口が記録したメモリ不足を含む記録は再利用されず、次の `run-checks` が流し直す。TLC か Alloy が自分の heap を使い切った記録は再利用されるので、流し直すには `force: true` を渡す。
 
 **限界**
 
@@ -542,6 +679,8 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 ホスト                                         コンテナ（起動ごとに作って消す）
 fm-run ─→ formal-method-core ─┬─→ z3
                               ├─→ TLC
+                              ├─→ Alloy
+                              ├─→ clingo
                               ├─→ Lean（版ごとに image を分ける）
                               ├─→ Isabelle
 goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
@@ -562,6 +701,8 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 |---|---|---|---|
 | z3 | Alpine | 公式の glibc 版の実行体と、それが要る共有ライブラリだけを、`debian:trixie-slim` の builder 段から写す | [Alpine 3.25 の package](https://pkgs.alpinelinux.org/packages?name=z3&branch=v3.25) は 5.4.1 で、固定した版と違う。glibc のライブラリを一緒に写せば、[公式の実行体](https://github.com/Z3Prover/z3/releases/tag/z3-5.3.3) が Alpine でも動く |
 | TLC | Alpine | `jlink` で要る module に絞った Java 21 と `tla2tools.jar` | [公式の Java 21 の Alpine 版](https://hub.docker.com/_/eclipse-temurin/tags?name=21-jre-alpine) は amd64・arm64 の両方がある。17 の Alpine 版には arm64 が見当たらない |
+| Alloy | Alpine | `jlink` で要る module に絞った Java 21 と `org.alloytools.alloy.dist.jar` | TLC と同じ |
+| clingo | Alpine | [PyPI のソースの配布物](https://pypi.org/project/clingo/5.8.3/#files)（5.8.3）から、Python と Lua を外して静的にリンクした実行体を作る（arm64 の Mac で 35 秒、5.3 MB。実測） | 1 つの sha256 で両方の arch に使える。公式の GitHub の release に Linux の実行体が無く、PyPI の wheel は Python が要る。Alpine 3.25 の package（5.8.2）は、更新されると古い版を取れなくなる |
 | Lean | `debian:trixie-slim` | 公式の Linux の配布物から、証明の確認に要らないものを外す | 公式の対応環境は [glibc 2.26 以上（x86-64）・2.27 以上（aarch64）](https://lean-lang.org/doc/reference/latest/platforms/)。musl 版は [提供しない判断](https://github.com/leanprover/lean4/issues/2931)。`debian:trixie-slim` の glibc は 2.41（実測） |
 | check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
@@ -607,7 +748,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | メモリ不足で止められたかを読めず、終了コードが 0 でない | `実行失敗`（異常終了）。メモリ不足かもしれないので、証明の失敗と確定しない。`proof.result` は `no_evidence` にして理由を書き、「流し直す失敗」の印を付ける |
 | 上のどれでもない | 終了コードと出力を、今の adapter の規則で判定する |
 
-- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（依頼元の期限・中断で止めていないのに「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。依頼元の期限・中断で止めた起動には、始まる前でも後でも印を付けない。TLC が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の、判定が `未実行` でない記録を `未実行` で上書きしない。起動した後に `未実行` になった記録（メモリ不足など）は、その理由の `未実行` に置き換えてよい。判定は同じで、環境が戻れば流し直されるためである。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
+- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（依頼元の期限・中断で止めていないのに「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。依頼元の期限・中断で止めた起動には、始まる前でも後でも印を付けない。TLC か Alloy が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の、判定が `未実行` でない記録を `未実行` で上書きしない。起動した後に `未実行` になった記録（メモリ不足など）は、その理由の `未実行` に置き換えてよい。判定は同じで、環境が戻れば流し直されるためである。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
 - **続きの確かめ**: 義務や前提の確かめが始まらなかったときは、理由で分ける（`obligation_run.rs` の `ask`）。依頼元の期限は `時間切れ`、他の中断は `未実行`、起動の失敗は `実行失敗`（異常終了）。実行環境の失敗で答えが出なかったときは、`proof.result` を `no_evidence` にし、`proof.detail` にその理由を書いて、モデルの直しを案内しない。
 - **時間**: 道具ごとの上限は「始めた」から数える。義務の確かめの残り時間と `elapsed_ms` も、道具の時間の合計で数える。起動には別の上限を置く。依頼元の上限は、起動も含めて今と同じ期限で切る。記録には、起動の時間を準備、道具の時間を検査として分けて残す（SP-FORMALMETHOD-013）。
 - **止め方**: 名前を指定してコンテナを止める。起動の途中では効かないので、効くまで繰り返す（実測では 172 回目で効いた）。停止のコマンドが戻らない場合も含めて、止めるのに掛ける時間の全体に上限を置き、過ぎたら client を終わらせて戻り、残ったコンテナの名前を記録に残す。client が終わった後に停止が失敗したときは、実行環境が image の問い合わせに答えたときだけ、コンテナはもう無いとみなす。止めた後にも置き場を読み、メモリ不足の記録があれば上の順で優先する。
@@ -633,9 +774,9 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 3 | z3 と TLC の切り替え | 既存のテストがコンテナで通り、`tools.rs` にローカルの探索が残らない |
 | 4 | リポジトリ自身の形式モデル（`tests/formal/`）の検査を同じ image に寄せ、ローカルへの道具の導入を無くす | `make check` が、ローカルの検証器なしで通る |
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
-| 6 | Alloy・Prolog 系など（利用者の依頼。Prolog 系の処理系は未定） | 道具ごとに、選ぶ理由と扱う性質を決めてから足す |
+| 6 | [Alloy](#alloy-の実行) と [clingo](#clingo-の実行) を足す | 実物の Alloy と clingo で、正しいモデルが `成功`、反例のあるモデルが `反例` になり、前提の矛盾・構文の誤りが `成功` にならない |
 
-検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
+検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
 
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 

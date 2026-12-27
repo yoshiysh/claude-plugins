@@ -14,8 +14,7 @@
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, SolverAdapter,
-    ToolJob, Witness, WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, MEMORY_LIMIT_BYTES, MemoryLimitHit, SolverAdapter, ToolJob,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -23,7 +22,7 @@ use serde_json::{Value, json};
 pub const TLC_ID: &str = "tlc";
 
 /// JVM の heap の上限。残りの 1/4 は heap の外の分に空ける。
-const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
+pub(crate) const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
 
 /// image の中の tla2tools.jar（`containers/tlc/Dockerfile`）。
 const JAR: &str = "/opt/tla/tla2tools.jar";
@@ -161,6 +160,18 @@ pub(crate) fn state_counts(stdout: &[u8]) -> Option<StateCounts> {
     })
 }
 
+/// 自分の heap を使い切った JVM。`-XX:+ExitOnOutOfMemoryError` を付けると、終了コード 3 とこの行で終わる。
+pub(crate) fn own_heap_exhausted(stdout: &[u8], exit_code: Option<i32>) -> Option<MemoryLimitHit> {
+    let exhausted = exit_code == Some(3)
+        && String::from_utf8_lossy(stdout)
+            .lines()
+            .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
+    exhausted.then_some(MemoryLimitHit {
+        detected_by: "道具",
+        limit_bytes: HEAP_LIMIT_BYTES,
+    })
+}
+
 impl SolverAdapter for TlcAdapter {
     fn id(&self) -> &'static str {
         TLC_ID
@@ -206,18 +217,6 @@ impl SolverAdapter for TlcAdapter {
         outcome.end.tool_result = swapped.to_string();
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         stdout: &[u8],
@@ -228,36 +227,16 @@ impl SolverAdapter for TlcAdapter {
         classify(stdout, exit_code)
     }
 
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("TLC は証人でなくトレースを返す".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
-    }
-
     fn enforces_tool_limit(&self) -> bool {
         true
     }
 
-    /// `-XX:+ExitOnOutOfMemoryError` の JVM は、終了コード 3 とこの行で終わる。
     fn own_memory_limit_hit(
         &self,
         stdout: &[u8],
         exit_code: Option<i32>,
     ) -> Option<MemoryLimitHit> {
-        let exhausted = exit_code == Some(3)
-            && String::from_utf8_lossy(stdout)
-                .lines()
-                .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
-        exhausted.then_some(MemoryLimitHit {
-            detected_by: "道具",
-            limit_bytes: HEAP_LIMIT_BYTES,
-        })
+        own_heap_exhausted(stdout, exit_code)
     }
 
     fn no_static_check_reason(&self, mutation_ids: &[&str]) -> Option<String> {

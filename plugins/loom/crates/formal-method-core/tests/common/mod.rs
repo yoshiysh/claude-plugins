@@ -3,6 +3,10 @@
 #![allow(dead_code)]
 
 #[cfg(unix)]
+pub mod alloy;
+#[cfg(unix)]
+pub mod clingo;
+#[cfg(unix)]
 pub mod container;
 #[cfg(unix)]
 pub mod executable;
@@ -10,6 +14,8 @@ pub mod executable;
 pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;
+#[cfg(unix)]
+pub mod sole_query;
 pub mod temp;
 #[cfg(unix)]
 pub mod tlc;

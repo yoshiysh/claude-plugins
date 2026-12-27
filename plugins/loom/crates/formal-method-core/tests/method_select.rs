@@ -6,12 +6,14 @@ use common::{assert_conforms, assert_deterministic, assert_input_error_value, ca
 use serde_json::{Value, json};
 
 const SUB: &str = "select-method";
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 7] = [
     "safety",
     "liveness",
     "quantity_bound",
     "parametric_generality",
     "inductive_property",
+    "relational_structure",
+    "rule_derivation",
 ];
 const SIZES: [&str; 4] = ["small", "large", "unbounded", "unknown"];
 const CERTS: [&str; 5] = [
@@ -230,6 +232,54 @@ fn inductive_properties_always_go_to_isabelle() {
     }
 }
 
+/// 関係の構造は Alloy、事実と規則からの導出は clingo。SMT で書けるかによらない。無界なら選べず、素材があれば Lean の証明にする。
+#[test]
+fn relations_and_rules_have_their_own_tools_unless_unbounded_or_certified() {
+    for (kind, formalism, adapter, code, unchosen_code) in [
+        (
+            "relational_structure",
+            "alloy",
+            "alloy",
+            "relational-alloy",
+            "relational-prefers-alloy",
+        ),
+        (
+            "rule_derivation",
+            "asp",
+            "clingo",
+            "rules-clingo",
+            "rules-prefer-clingo",
+        ),
+    ] {
+        for smt in [false, true] {
+            for size in ["small", "large", "unknown"] {
+                let label = format!("{kind} {size} {smt}");
+                let mut s = pick(kind, size, "none", smt);
+                assert_eq!(s["formalism"], json!(formalism), "{label}");
+                assert_eq!(s["adapter"], json!(adapter), "{label}");
+                assert_eq!(s["guarantee"], json!("範囲を限った検査"), "{label}");
+                assert_eq!(s["reason_code"], json!(code), "{label}");
+                let unchosen = s["not_chosen"].as_array_mut().unwrap();
+                unchosen.sort_by_key(|n| n["formalism"].to_string());
+                let want = ["smt-lib", "tla+"]
+                    .map(|f| json!({ "formalism": f, "reason_code": unchosen_code }));
+                assert_eq!(*unchosen, want, "{label}");
+            }
+            let s = pick(kind, "unbounded", "none", smt);
+            assert_eq!(s["adapter"], Value::Null, "{kind} {smt}");
+            assert_eq!(s["reason_code"], json!("unbounded-needs-certificate"));
+            for cert in &CERTS[1..] {
+                for size in SIZES {
+                    let s = pick(kind, size, cert, smt);
+                    let label = format!("{kind} {cert} {size}");
+                    assert_eq!(s["reason_code"], json!("certificate-lean"), "{label}");
+                    assert_eq!(s["adapter"], json!("lean"), "{label}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn unbounded_state_machine_without_certificate_has_no_suitable_method() {
     // 有限化できず素材も無い安全性・活性は、範囲を限った検査にも落とさない（黙って別手法にしない）
@@ -242,7 +292,7 @@ fn unbounded_state_machine_without_certificate_has_no_suitable_method() {
 
 #[test]
 fn every_combination_is_consistent_with_the_invariants() {
-    // 200 通りの全組合せ: 手法・adapter・保証・理由コードの対応と、選んではいけない組合せの不在
+    // 280 通りの全組合せ: 手法・adapter・保証・理由コードの対応と、選んではいけない組合せの不在
     let mut props = Vec::new();
     for k in KINDS {
         for sz in SIZES {
@@ -256,7 +306,7 @@ fn every_combination_is_consistent_with_the_invariants() {
     let out = call(SUB, &json!({ "properties": props }));
     assert_conforms(&out, "SelectMethodOutput");
     let sels = out["selections"].as_array().unwrap();
-    assert_eq!(sels.len(), 200);
+    assert_eq!(sels.len(), 280);
     for (p, s) in props_iter(sels) {
         let (kind, size, cert) = (p[0], p[1], p[2]);
         let adapter = s["adapter"].as_str();
@@ -265,22 +315,26 @@ fn every_combination_is_consistent_with_the_invariants() {
         // 手法・adapter・保証は 3 つとも null か、3 つとも値を持つ
         assert_eq!(adapter.is_some(), formalism.is_some(), "{p:?}");
         assert_eq!(adapter.is_some(), guarantee.is_some(), "{p:?}");
-        // 写像: smt-lib→z3、tla+→tlc、lean4→lean、isabelle-hol→isabelle
+        // 写像: smt-lib→z3、tla+→tlc、alloy→alloy、asp→clingo、lean4→lean、isabelle-hol→isabelle
         match (formalism, adapter) {
             (Some("smt-lib"), Some("z3"))
             | (Some("tla+"), Some("tlc"))
+            | (Some("alloy"), Some("alloy"))
+            | (Some("asp"), Some("clingo"))
             | (Some("lean4"), Some("lean"))
             | (Some("isabelle-hol"), Some("isabelle"))
             | (None, None) => {}
             other => panic!("写像に合わない {other:?} {p:?}"),
         }
-        // 素材なしの有限化した検査（tla+・finite-smt・bound-small-smt）の保証は範囲を限った検査。それ以外は無界の証明
+        // 素材なしの有限化した検査（tla+・alloy・asp・finite-smt・bound-small-smt）の保証は範囲を限った検査。それ以外は無界の証明
         let bounded = matches!(
             s["reason_code"].as_str(),
             Some("finite-smt" | "bound-small-smt")
         );
         match formalism {
-            Some("tla+") => assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}"),
+            Some("tla+" | "alloy" | "asp") => {
+                assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}")
+            }
             Some(_) if bounded => assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}"),
             Some(_) => assert_eq!(guarantee, Some("無界の証明"), "{p:?}"),
             None => {}
@@ -299,6 +353,14 @@ fn every_combination_is_consistent_with_the_invariants() {
         // 数量の上界を、素材なしで小さくない構成の TLC に流さない
         if kind == "quantity_bound" && cert == "none" && size != "small" {
             assert_eq!(adapter, None, "{p:?}");
+        }
+        // Alloy と clingo は、素材が無く、状態空間が無界でない、自分の種類だけ（既存の種類の選択を変えない）
+        let bounded_kind = (cert == "none" && size != "unbounded").then_some(kind);
+        for (own, tool) in [
+            ("relational_structure", "alloy"),
+            ("rule_derivation", "clingo"),
+        ] {
+            assert_eq!(adapter == Some(tool), bounded_kind == Some(own), "{p:?}");
         }
         // Isabelle は帰納的性質だけ（既存の種類の選択を変えない）。帰納的性質を列挙で済ませない
         if adapter == Some("isabelle") {

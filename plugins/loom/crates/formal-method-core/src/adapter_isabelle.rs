@@ -9,9 +9,7 @@
 
 use crate::checks_isabelle::{HOL_THEORIES, ROOT, Subject, check_references};
 use crate::isabelle_source::{rewrite_target, theory_name};
-use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
-};
+use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter, ToolJob, fresh_work_dir};
 use crate::storage::sha256_bytes;
 use crate::types::IsabelleTarget;
 use crate::verdict::End;
@@ -382,11 +380,7 @@ pub fn stage(
     tool_version: &str,
 ) -> Result<IsabelleJob, String> {
     let fail = |e: std::io::Error| format!("Isabelle の作業ディレクトリを作れない: {e}");
-    if work_dir.exists() {
-        fs::remove_dir_all(work_dir).map_err(fail)?;
-    }
-    fs::create_dir_all(work_dir).map_err(fail)?;
-    let work_dir = work_dir.canonicalize().map_err(fail)?;
+    let work_dir = fresh_work_dir(work_dir).map_err(fail)?;
     let path = work_dir.display().to_string();
     if !path.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
         || path.contains(['\\', '$', ':', '"', '\'', '~'])
@@ -526,11 +520,11 @@ pub(crate) fn ended(tool_result: &str) -> End {
     }
 }
 
-/// 終了コードだけの読み。成功は `settle` が根拠を確かめて決める。
-pub(crate) fn unproved_end(exit_code: Option<i32>) -> End {
+/// 終了コードだけの読み。`finished` は、道具が最後まで調べたときの値。成功は `settle` が根拠を確かめて決める。
+pub(crate) fn unproved_end(exit_code: Option<i32>, finished: i32) -> End {
     let mut end = ended("なし");
     match exit_code {
-        Some(0) => end.unreadable_output = true,
+        Some(code) if code == finished => end.unreadable_output = true,
         Some(_) => end = ended("判定以外のエラー"),
         None => end.abnormal_exit = true,
     }
@@ -574,18 +568,6 @@ impl SolverAdapter for IsabelleAdapter {
         ]
     }
 
-    fn answer_result(
-        &self,
-        _answer: &str,
-        _expected: &str,
-    ) -> (&'static str, Option<&'static str>) {
-        ("判定できない", None)
-    }
-
-    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
-        None
-    }
-
     fn decode_end(
         &self,
         _stdout: &[u8],
@@ -593,7 +575,7 @@ impl SolverAdapter for IsabelleAdapter {
         _with_model: bool,
         _expected: &str,
     ) -> End {
-        unproved_end(exit_code)
+        unproved_end(exit_code, 0)
     }
 
     fn settle(&self, spec: &ExecutionSpec, outcome: &mut ExecutionOutcome) {
@@ -624,18 +606,6 @@ impl SolverAdapter for IsabelleAdapter {
             tool_version: Some(job.tool_version.clone()),
             receipt,
         });
-    }
-
-    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
-        None
-    }
-
-    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
-        Err("Isabelle の証明の失敗は反例でない".to_string())
-    }
-
-    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
-        None
     }
 
     fn enforces_tool_limit(&self) -> bool {

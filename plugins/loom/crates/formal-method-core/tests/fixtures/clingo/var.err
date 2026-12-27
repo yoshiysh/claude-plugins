@@ -1,0 +1,5 @@
+var.lp:2:1-25: error: unsafe variables in:
+  user(Z):-[#inc_base];loom_example.
+var.lp:2:6-7: note: 'Z' is unsafe
+
+*** ERROR: (clingo): grounding stopped because of errors

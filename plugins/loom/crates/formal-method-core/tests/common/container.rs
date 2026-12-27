@@ -73,9 +73,12 @@ impl Runtime {
         write_executable(&exe, include_str!("fake-runtime.pl"));
         write_executable(&root.join("image/tool"), &format!("#!/bin/sh\n{tool}\n"));
         let rt = Self { root, exe };
-        let versions: String = ["z3", "tlc", "isabelle", "lean", "check-evidence"]
+        let versions: String = tools()
+            .keys()
+            .map(String::as_str)
+            .chain(["check-evidence"])
             .map(|id| format!("{id} {}\n", version_of(id)))
-            .concat();
+            .collect();
         rt.set("images", images).set("versions", &versions)
     }
 
@@ -218,16 +221,24 @@ pub fn fingerprint_of(input: &Value) -> String {
     print
 }
 
-/// 道具の版。image の材料（`tools.json`）から引く。Lean と引用の照合は、対応する版を複数持てるので `lean::VERSION`。
-pub fn version_of(adapter: &str) -> &'static str {
-    static TOOLS: OnceLock<Value> = OnceLock::new();
-    let tools = TOOLS.get_or_init(|| {
+/// image の材料（`tools.json`）。
+fn tools() -> &'static serde_json::Map<String, Value> {
+    static TOOLS: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
+    TOOLS.get_or_init(|| {
         let path = Path::new(super::MANIFEST_DIR).join("../../containers/tools.json");
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
-    });
+    })
+}
+
+/// 道具の版。image の材料（`tools.json`）から引く。Lean と引用の照合は、対応する版を複数持てるので `lean::VERSION`。
+pub fn version_of(adapter: &str) -> &'static str {
     match adapter {
         "lean" | "check-evidence" => super::lean::VERSION,
-        _ => tools[adapter]["version"].as_str().unwrap(),
+        _ => {
+            let tool = tools().get(adapter);
+            let tool = tool.unwrap_or_else(|| panic!("tools.json に {adapter} が無い"));
+            tool["version"].as_str().unwrap()
+        }
     }
 }
 
