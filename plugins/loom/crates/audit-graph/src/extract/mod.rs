@@ -11,15 +11,18 @@ pub mod markdown;
 pub mod rust;
 
 use crate::ir::{GraphIr, Source};
+use std::collections::BTreeSet;
 
 /// Extract a list of target snapshots into a single `GraphIr`.
-pub fn extract_targets(targets: Vec<Source>) -> Result<GraphIr, String> {
+/// `headed` is the `markdown::heading_items` of every snapshot being compared, so that a line
+/// reads the same way in each of them.
+pub fn extract_targets(targets: Vec<Source>, headed: &BTreeSet<String>) -> Result<GraphIr, String> {
     let mut ir = GraphIr::default();
     for (file, source) in targets.into_iter().enumerate() {
         if source.path.ends_with(".rs") {
             rust::extract(file, &source, &mut ir).map_err(|e| format!("{}: {e}", source.path))?;
         } else if source.path.ends_with(".md") {
-            markdown::extract(file, &source, &mut ir)
+            markdown::extract(file, &source, headed, &mut ir)
                 .map_err(|e| format!("{}: {e}", source.path))?;
         } else {
             return Err(format!("expected .md or .rs: {}", source.path));
@@ -30,13 +33,17 @@ pub fn extract_targets(targets: Vec<Source>) -> Result<GraphIr, String> {
 }
 
 /// Extract previous markdown snapshots into a `GraphIr` for drift comparison.
-pub fn extract_previous(previous: Vec<Source>) -> Result<GraphIr, String> {
+pub fn extract_previous(
+    previous: Vec<Source>,
+    headed: &BTreeSet<String>,
+) -> Result<GraphIr, String> {
     let mut ir = GraphIr::default();
     for (file, source) in previous.into_iter().enumerate() {
         if !source.path.ends_with(".md") {
             return Err(format!("expected .md: {}", source.path));
         }
-        markdown::extract(file, &source, &mut ir).map_err(|e| format!("{}: {e}", source.path))?;
+        markdown::extract(file, &source, headed, &mut ir)
+            .map_err(|e| format!("{}: {e}", source.path))?;
         ir.files.push(source.path);
     }
     Ok(ir)

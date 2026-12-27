@@ -26,6 +26,7 @@ pub struct Source {
 pub enum Layer {
     Prd,
     Spec,
+    Doc,
     Impl,
 }
 
@@ -33,6 +34,7 @@ pub enum Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NodeKind {
     DocItem,
+    DocSection,
     Symbol,
 }
 
@@ -45,8 +47,12 @@ pub struct Node {
     pub name: String,
     pub kind: NodeKind,
     pub layer: Layer,
-    /// Item text with traceability-table rows blanked and trailing whitespace trimmed
-    /// (`None` for code symbols); compared across versions to detect drift.
+    /// For `DocSection`, 0-based occurrence of `name` among the file's headings that are neither
+    /// items nor inside one, counting those too empty to index; otherwise 0.
+    /// Together with the file it identifies the same section in another snapshot.
+    pub occurrence: usize,
+    /// Text of the node's own lines with traceability-table rows blanked and trailing whitespace
+    /// trimmed (`None` for code symbols); compared across versions to detect drift.
     pub body: Option<String>,
 }
 
@@ -55,6 +61,7 @@ pub struct Node {
 pub enum EdgeKind {
     ExplicitRef,
     TableLink,
+    MarkdownLink,
 }
 
 /// Resolved edge between two node indices in `GraphIr::nodes`.
@@ -65,11 +72,42 @@ pub struct Edge {
     pub to: usize,
 }
 
-/// Inverted feature indices used for similarity / DRY candidate generation.
+/// Downstream end of a named reference: another item, or a section, which has no unique name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RefTarget {
+    Id(String),
+    Node(usize),
+}
+
+/// Lines a markdown link can point at (1-based, inclusive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Scope {
+    pub file: usize,
+    pub start: usize,
+    pub end: usize,
+    /// Node representing the scope; `None` when it exists but holds nothing indexed.
+    pub node: Option<usize>,
+}
+
+/// Markdown link recorded during extraction before all files are indexed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingLink {
+    pub from_node: usize,
+    pub line: usize,
+    pub raw_target: String,
+}
+
+/// Inverted feature indices used for similarity / conflict / DRY candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
     /// 4-char window occurrences for requirement items (`PR-*`).
     pub doc_grams: BTreeMap<[char; 4], Vec<usize>>,
+    /// 4-char window occurrences across all document nodes (`DocItem` + `DocSection`).
+    pub all_doc_grams: BTreeMap<[char; 4], Vec<usize>>,
+    /// Backtick-quoted identifier occurrences across document nodes.
+    pub doc_identifiers: BTreeMap<String, Vec<usize>>,
+    /// Numeric quantities per document node (`node index -> unit -> values`).
+    pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
     /// Integer literal (and simple sum/diff) occurrences for code functions.
     pub code_integers: BTreeMap<String, Vec<usize>>,
 }
@@ -79,10 +117,15 @@ pub struct FeatureIndex {
 pub struct GraphIr {
     pub files: Vec<String>,
     pub nodes: Vec<Node>,
+    /// `PR-*`/`SP-*` ID to node index.
     pub definitions: BTreeMap<String, usize>,
-    /// Keyed by `(from_id, to_id)` so the pair count matches deduplicated references
+    /// Every heading outside code fences, indexed as a node or not (`(file_idx, slug)`).
+    pub anchors: BTreeMap<(usize, String), Scope>,
+    /// Keyed by `(from_id, to)` so the pair count matches deduplicated references
     /// even when the same pair appears in both inline text and traceability tables.
-    pub pending_refs: BTreeMap<(String, String), BTreeSet<EdgeKind>>,
+    pub pending_refs: BTreeMap<(String, RefTarget), BTreeSet<EdgeKind>>,
+    /// Pending markdown links `[label](path#anchor)` to resolve once all files are loaded.
+    pub pending_links: Vec<PendingLink>,
     pub edges: BTreeSet<Edge>,
     pub features: FeatureIndex,
 }
@@ -95,10 +138,10 @@ impl GraphIr {
         index
     }
 
-    /// Record a pending named reference between `from_id` and `to_id`.
-    pub fn insert_ref(&mut self, kind: EdgeKind, from_id: String, to_id: String) {
+    /// Record a pending named reference from `from_id` to `to`.
+    pub fn insert_ref(&mut self, kind: EdgeKind, from_id: String, to: RefTarget) {
         self.pending_refs
-            .entry((from_id, to_id))
+            .entry((from_id, to))
             .or_default()
             .insert(kind);
     }
@@ -107,26 +150,25 @@ impl GraphIr {
     /// `edges` and returning the unresolved IDs.
     pub fn resolve_refs(&mut self) -> BTreeSet<String> {
         let mut unresolved = BTreeSet::new();
-        for ((from_id, to_id), kinds) in &self.pending_refs {
-            for id in [from_id, to_id] {
-                if !self.definitions.contains_key(id) {
+        for ((from_id, target), kinds) in &self.pending_refs {
+            let mut lookup = |id: &String| {
+                let node = self.definitions.get(id).copied();
+                if node.is_none() {
                     unresolved.insert(id.to_owned());
                 }
-            }
-            if let (Some(&from), Some(&to)) =
-                (self.definitions.get(from_id), self.definitions.get(to_id))
-            {
+                node
+            };
+            let from = lookup(from_id);
+            let to = match target {
+                RefTarget::Id(id) => lookup(id),
+                RefTarget::Node(index) => Some(*index),
+            };
+            if let (Some(from), Some(to)) = (from, to) {
                 for &kind in kinds {
                     self.edges.insert(Edge { kind, from, to });
                 }
             }
         }
         unresolved
-    }
-
-    /// Look up the body stored on a named definition.
-    pub fn body_of(&self, id: &str) -> Option<&str> {
-        let &idx = self.definitions.get(id)?;
-        self.nodes[idx].body.as_deref()
     }
 }

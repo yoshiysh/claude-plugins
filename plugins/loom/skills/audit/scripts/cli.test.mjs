@@ -245,3 +245,25 @@ test('candidates はビルド済みバイナリを再利用し、相対 CARGO_TA
   assert.equal(failed.code, 1)
   assert.match(failed.error, /build の失敗理由/)
 })
+
+test('candidates は一般見出しのリンク切れ・数値齟齬・同一ファイル重複・多段ドリフトを返す', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const prOld = putFile(repo, 'old/prd.md', '#### PR-AUTH-01 復元\nアカウントの復元期限は 30 日とする。\n')
+  const prNew = putFile(repo, 'cur/prd.md', '#### PR-AUTH-01 復元\nアカウントの復元期限は 7 日とする。\n#### PR-AUTH-02 猶予\nアカウントの復元期限は 30 日とする。\n')
+  const sp = putFile(repo, 'cur/spec.md', '#### SP-AUTH-01 仕様\nPR-AUTH-01 に従い 30 日保持する。\n')
+  const design = putFile(repo, 'cur/design.md', '## 認証設計\nSP-AUTH-01 を実装する設計。\n')
+  const readme = putFile(repo, 'cur/README.md', '## 運用\n[認証設計](design.md#認証設計) と [欠落](missing.md) を参照。\n')
+  const r = cli(
+    'candidates',
+    '--target', prNew, '--target', sp, '--target', design, '--target', readme,
+    '--previous', prOld, '--previous', sp, '--previous', design, '--previous', readme,
+  )
+  assert.equal(r.code, 0, r.error)
+  assert.deepEqual(r.unresolved, [])
+  assert.deepEqual(r.unresolved_links, [{ file: 3, line: 2, target: 'missing.md', reason: 'file_not_in_targets' }])
+  assert.deepEqual(r.uncompared_files, [])
+  assert.deepEqual(r.same_file_overlaps, [[0, 1]])
+  assert.ok(r.numeric_conflicts.some((c) => c.unit === '日' && c.value_a === '7' && c.value_b === '30'))
+  assert.ok(r.drift_paths.some((d) => d.from === 0 && d.to === 4 && d.path.length === 4))
+  assert.ok(r.pairs.some(([kind, a, b]) => kind === 'stale_downstream' && a === 0 && b === 4))
+})
