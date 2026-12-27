@@ -104,6 +104,8 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
      [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>] [--graph on|off]
    ```
 
+   `--graph`（`init` の既定は `on`。`reframe` で省けば前の指定を保つ）は同梱の `crates/audit-graph` を使って単位ごとの参照（`context`）を 1〜2 hop の近傍へ絞り込み、静的な検出結果を `file` 段の `hints` と `probe` の照合意図へ渡す（対象ファイル自体は削らず全件読む。解析失敗時は自動で全量 `context` にフォールバックし、`graph_fallback` として出来事に残す）。`--graph off` で無効化できる。
+
    loom の段の手（手 2・4 の LLM）から呼ぶときは、手の返り値の `audit.phase` を `--phase` に、`audit.stage_hand` を JSON で `--stage-hand` に渡す。`next` が `complete` で止まったら `CLI write-findings --state <stateDir> --stage <stage> --run <n> --entry <n> --round <n> --hand <2|4>` で、合格を止める反例を段の記録に、残り（追加の提案と、前の決定を新しい根拠なしに逆にする指摘を含む）を follow-up の記録に書く（`complete` の前は拒む。[段の手](references/design.md#段の手p2c)）。
 
 2. `CLI next --state <stateDir>` を流す。

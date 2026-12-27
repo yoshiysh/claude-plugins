@@ -100,6 +100,18 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml
 ```
 
+`audit` が使う Rust の CLI `crates/audit-graph` も同じ仕組みです（`candidates` コマンドと、`--graph on` の監査で利用します。`--graph` の既定が `on` なのは `init` だけで、`reframe` で省くと前の値を保ち、`next` は `--graph` を受けず台帳の値を使います）。Rust の toolchain（`crates/audit-graph/Cargo.toml` の `rust-version` 以上）と初回の依存取得に crates.io への接続が要ります。ネットワークが無いか plugin root に書けないときは、どちらもできる環境で run の前に、下のコマンドを流してください。`audit` の本体実行時にバイナリを作れない・実行できない場合は、参照（`context`）を絞らず全量渡しへフォールバックし、出来事 `graph_fallback` に残して監査を続けます（`--graph off` で明示的に無効化もできます）。
+
+```sh
+cargo build --release --locked --manifest-path <plugin root>/crates/audit-graph/Cargo.toml
+```
+
+`CARGO_TARGET_DIR` を使うときは plugin root への書き込みは要りません。上の `cargo build` の代わりに、ネットワークがあり出力先に書ける環境で、run と同じ plugin root と同じ `CARGO_TARGET_DIR`（絶対パス）のまま次を一度流してください。実行時は `<CARGO_TARGET_DIR>/audit-graph-<hash>/` の下を探し、hash は crate の実パスから決まるので、手で build した binary や別の場所の plugin で作った binary は使われません。
+
+```sh
+node <plugin root>/skills/audit/scripts/audit-cli.mjs candidates --target <任意の .md>
+```
+
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
@@ -127,6 +139,6 @@ JSON
 - `references/common-obligations.md`: fm-* の内部スキル共通の義務の正本
 - `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `draft` が文書の静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
-- `crates/audit-graph/`: `audit` が使う Rust の CLI。`candidates` は要求・仕様・コードの比較候補の抽出に、`init`・`reframe`・`next` は既定（`--graph on`）で参照の絞り込みと静的な検出に使う。実行体が無いか source より古ければ実行中に build し、作れなければ絞り込まずに監査を続けて出来事に残す
+- `crates/audit-graph/`: `audit` が使う Rust の CLI。`candidates` は要求・仕様・コードの比較候補の抽出に使い、`--graph on` の監査で参照の絞り込みと静的な検出に使う。実行体が無いか source より古ければ実行中に build し、作れなければ絞り込まずに監査を続けて出来事に残す
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
 - `lean/`: 引用元と版を照合する Lean の証明と検証 CLI（`check-evidence` の image の材料）
