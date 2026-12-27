@@ -267,3 +267,22 @@ test('candidates は一般見出しのリンク切れ・数値齟齬・同一フ
   assert.ok(r.drift_paths.some((d) => d.from === 0 && d.to === 4 && d.path.length === 4))
   assert.ok(r.pairs.some(([kind, a, b]) => kind === 'stale_downstream' && a === 0 && b === 4))
 })
+
+test('candidates は TypeScript コードと文書↔コードの橋・多段ドリフトを抽出し、構文エラーを拒む', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const prOld = putFile(repo, 'old/prd.md', '#### PR-AUTH-01 復元\n復元期限は 30 日。\n')
+  const prNew = putFile(repo, 'cur/prd.md', '#### PR-AUTH-01 復元\n復元期限は 7 日。\n')
+  const sp = putFile(repo, 'cur/spec.md', '#### SP-AUTH-01 仕様\nPR-AUTH-01 を `verify_token` で実装する。\n')
+  const authTs = putFile(repo, 'cur/src/auth.ts', '// SP-AUTH-01\nexport function verify_token(d: number) { return d <= 30; }\n')
+  const testTs = putFile(repo, 'cur/src/auth.test.ts', "import { verify_token } from './auth';\ntest('expiry', () => { verify_token(30); });\n")
+  const r = cli(
+    'candidates',
+    '--target', prNew, '--target', sp, '--target', authTs, '--target', testTs,
+    '--previous', prOld, '--previous', sp, '--previous', authTs, '--previous', testTs,
+  )
+  assert.equal(r.code, 0, r.error)
+  assert.ok(r.pairs.some(([kind, a, b]) => kind === 'bridge' && a === 1 && b === 2))
+  assert.ok(r.pairs.some(([kind, a, b]) => kind === 'call' && a === 2 && b === 3))
+  assert.ok(r.drift_paths.some((d) => d.from === 0 && d.to === 3 && d.path.length === 4))
+  assert.notEqual(cli('candidates', '--target', putFile(repo, 'bad.ts', 'function broken( {')).code, 0)
+})

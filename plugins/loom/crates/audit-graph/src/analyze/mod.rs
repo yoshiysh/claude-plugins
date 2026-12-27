@@ -239,6 +239,157 @@ fn resolve_markdown_links(ir: &mut GraphIr) -> (Vec<DocLink>, BTreeSet<Unresolve
     (resolved, unresolved)
 }
 
+fn strip_code_extension(path: &str) -> &str {
+    for ext in crate::extract::code::SUPPORTED_EXTENSIONS {
+        if let Some(stem) = path.strip_suffix(ext) {
+            return stem;
+        }
+    }
+    path
+}
+
+fn resolve_code_file_by_specifier(
+    files: &[String],
+    from_file: usize,
+    raw_specifier: &str,
+) -> Option<usize> {
+    if raw_specifier.starts_with('.') || raw_specifier.contains('/') {
+        if let Some(idx) = resolve_file_index(files, from_file, raw_specifier) {
+            return Some(idx);
+        }
+        let target_stem =
+            strip_code_extension(&normalize_rel_path(&files[from_file], raw_specifier)).to_owned();
+        let mut matches = files
+            .iter()
+            .enumerate()
+            .filter(|&(i, f)| {
+                i != from_file && strip_code_extension(&normalize_rel_path("", f)) == target_stem
+            })
+            .map(|(i, _)| i);
+        let first = matches.next()?;
+        if matches.next().is_none() {
+            return Some(first);
+        }
+        return None;
+    }
+
+    let tokens: BTreeSet<&str> = raw_specifier
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    *w,
+                    "use" | "pub" | "crate" | "super" | "self" | "mod" | "import" | "from" | "as"
+                )
+        })
+        .collect();
+    let mut matches = files
+        .iter()
+        .enumerate()
+        .filter(|&(i, f)| {
+            if i == from_file || f.ends_with(".md") {
+                return false;
+            }
+            let base = f.rsplit(['/', '\\']).next().unwrap_or(f);
+            let stem = strip_code_extension(base);
+            tokens.contains(stem)
+        })
+        .map(|(i, _)| i);
+    let first = matches.next()?;
+    if matches.next().is_none() {
+        return Some(first);
+    }
+    None
+}
+
+fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) {
+    // 1. Function/method calls (`callee -> caller`).
+    for call in std::mem::take(&mut ir.pending_calls) {
+        if let Some(targets) = ir.symbol_defs.get(&call.callee_name) {
+            for &callee_node in targets {
+                if callee_node != call.caller_node {
+                    ir.edges.insert(Edge {
+                        kind: EdgeKind::Call,
+                        from: callee_node,
+                        to: call.caller_node,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Module/file imports (`imported_file_entry -> importer_file_entry`).
+    for imp in std::mem::take(&mut ir.pending_imports) {
+        let Some(&importer_entry) = ir.file_entry_nodes.get(&imp.importer_file) else {
+            continue;
+        };
+        if let Some(target_file) =
+            resolve_code_file_by_specifier(&ir.files, imp.importer_file, &imp.raw_specifier)
+            && let Some(&imported_entry) = ir.file_entry_nodes.get(&target_file)
+            && imported_entry != importer_entry
+        {
+            ir.edges.insert(Edge {
+                kind: EdgeKind::Import,
+                from: imported_entry,
+                to: importer_entry,
+            });
+        }
+    }
+
+    // 3. Cross-layer bridges from code comments referencing doc IDs (`doc_node -> code_node`).
+    for r in std::mem::take(&mut ir.pending_doc_refs) {
+        if let Some(&doc_node) = ir.definitions.get(&r.doc_id) {
+            if doc_node != r.code_node {
+                ir.edges.insert(Edge {
+                    kind: EdgeKind::CrossLayerBridge,
+                    from: doc_node,
+                    to: r.code_node,
+                });
+            }
+        } else {
+            unresolved.insert(r.doc_id);
+        }
+    }
+
+    // 4. Cross-layer bridges from doc backtick identifiers matching code symbols or code files.
+    let mut bridge_edges = Vec::new();
+    for (ident, doc_nodes) in &ir.features.doc_identifiers {
+        if let Some(sym_nodes) = ir.symbol_defs.get(ident) {
+            for &doc_node in doc_nodes {
+                for &sym_node in sym_nodes {
+                    if doc_node != sym_node {
+                        bridge_edges.push(Edge {
+                            kind: EdgeKind::CrossLayerBridge,
+                            from: doc_node,
+                            to: sym_node,
+                        });
+                    }
+                }
+            }
+        }
+        if !ident.ends_with(".md")
+            && let Some(first_doc) = doc_nodes.first().copied()
+            && let Some(target_file) =
+                resolve_file_index(&ir.files, ir.nodes[first_doc].file, ident)
+            && !ir.files[target_file].ends_with(".md")
+            && let Some(&code_entry) = ir.file_entry_nodes.get(&target_file)
+        {
+            for &doc_node in doc_nodes {
+                if doc_node != code_entry {
+                    bridge_edges.push(Edge {
+                        kind: EdgeKind::CrossLayerBridge,
+                        from: doc_node,
+                        to: code_entry,
+                    });
+                }
+            }
+        }
+    }
+    for edge in bridge_edges {
+        ir.edges.insert(edge);
+    }
+}
+
 /// Pair current files with previous ones by longest common path suffix.
 /// Files left ambiguous at their longest suffix are not paired at all.
 fn match_files(current: &[String], previous: &[String]) -> BTreeMap<usize, usize> {
@@ -294,27 +445,33 @@ fn compute_drift(
         return Ok(drift);
     }
     let files = match_files(&current.files, &previous.files);
-    let old_sections: BTreeMap<_, _> = previous
+    let old_by_file_key: BTreeMap<_, _> = previous
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.kind == NodeKind::DocSection)
-        .map(|(i, n)| ((n.file, n.name.as_str(), n.occurrence), i))
+        .filter(|(_, n)| n.kind != NodeKind::DocItem)
+        .map(|(i, n)| ((n.file, n.kind, n.name.as_str(), n.occurrence), i))
         .collect();
     let mut uncompared = BTreeSet::new();
     let mut changed = BTreeSet::new();
     let mut unchanged = BTreeSet::new();
     for (idx, node) in current.nodes.iter().enumerate() {
         let old = match node.kind {
-            NodeKind::Symbol => None,
             NodeKind::DocItem => previous.definitions.get(&node.name),
             NodeKind::DocSection => match files.get(&node.file) {
-                Some(&file) => old_sections.get(&(file, node.name.as_str(), node.occurrence)),
+                Some(&file) => {
+                    old_by_file_key.get(&(file, node.kind, node.name.as_str(), node.occurrence))
+                }
                 None => {
                     uncompared.insert(node.file);
                     None
                 }
             },
+            NodeKind::Symbol | NodeKind::TypeDef | NodeKind::ConstDef => {
+                files.get(&node.file).and_then(|&file| {
+                    old_by_file_key.get(&(file, node.kind, node.name.as_str(), node.occurrence))
+                })
+            }
         };
         let Some(&old) = old else { continue };
         if node.body == previous.nodes[old].body {
@@ -419,11 +576,7 @@ fn share<'a>(
 
 /// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
 fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
-    let total = ir
-        .nodes
-        .iter()
-        .filter(|n| n.kind != NodeKind::Symbol)
-        .count();
+    let total = ir.nodes.iter().filter(|n| n.kind.is_doc()).count();
     let mut budget = Budget::new();
     let mut shared = BTreeMap::new();
     let ignored_grams = share(
@@ -478,8 +631,9 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
 /// Compute candidate pairs, unresolved references, numeric conflicts, same-file overlaps,
 /// and N-hop drift paths.
 pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, String> {
-    let unresolved = current.resolve_refs();
+    let mut unresolved = current.resolve_refs();
     let (doc_links, unresolved_links) = resolve_markdown_links(&mut current);
+    resolve_code_edges(&mut current, &mut unresolved);
 
     let mut pairs = BTreeSet::new();
     let mut budget = Budget::new();
@@ -545,11 +699,29 @@ pub fn candidates(mut current: GraphIr, previous: &GraphIr) -> Result<Scan, Stri
     for ((a, b), kinds) in edge_pairs {
         let is_pr_sp =
             current.nodes[a].layer == Layer::Prd && current.nodes[b].layer == Layer::Spec;
-        let named = kinds.iter().any(|&kind| kind != EdgeKind::MarkdownLink);
-        let kind = match (named, is_pr_sp && stale_pairs.contains(&(a, b))) {
-            (false, _) => "doc_link",
-            (true, true) => "changed_pr_unchanged_sp",
-            (true, false) => "trace",
+        let kind = if is_pr_sp
+            && kinds
+                .iter()
+                .any(|&k| matches!(k, EdgeKind::ExplicitRef | EdgeKind::TableLink))
+        {
+            if stale_pairs.contains(&(a, b)) {
+                "changed_pr_unchanged_sp"
+            } else {
+                "trace"
+            }
+        } else if kinds.contains(&EdgeKind::CrossLayerBridge) {
+            "bridge"
+        } else if kinds
+            .iter()
+            .any(|&k| matches!(k, EdgeKind::ExplicitRef | EdgeKind::TableLink))
+        {
+            "trace"
+        } else if kinds.contains(&EdgeKind::MarkdownLink) {
+            "doc_link"
+        } else if kinds.contains(&EdgeKind::Call) {
+            "call"
+        } else {
+            "import"
         };
         link(kind, a, b)?;
     }

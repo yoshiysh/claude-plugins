@@ -952,4 +952,73 @@ mod tests {
         .unwrap();
         assert_eq!(result.pairs.len(), 6_000);
     }
+
+    #[test]
+    fn multi_language_extraction_and_cross_layer_bridge_drift() {
+        let pr = |days| format!("#### PR-AUTH-01 復元\n復元期限は {days} 日とする。\n");
+        let sp = "#### SP-AUTH-01 復元仕様\nPR-AUTH-01 に従い `verify_token` で期限を検証する。\n";
+        let ts_auth = "// SP-AUTH-01\nexport function verify_token(days: number): boolean {\n  return days <= 30;\n}\n";
+        let ts_test = "import { verify_token } from './auth';\ntest('token expiry', () => {\n  verify_token(30);\n});\n";
+        let py_util = "def check_retry():\n    return 30\n";
+        let result = scan(Input {
+            previous: vec![
+                source("docs/prd.md", &pr(30)),
+                source("docs/spec.md", sp),
+                source("src/auth.ts", ts_auth),
+                source("src/auth.test.ts", ts_test),
+                source("scripts/util.py", py_util),
+            ],
+            targets: vec![
+                source("docs/prd.md", &pr(7)),
+                source("docs/spec.md", sp),
+                source("src/auth.ts", ts_auth),
+                source("src/auth.test.ts", ts_test),
+                source("scripts/util.py", py_util),
+            ],
+        })
+        .unwrap();
+        // PR(0) -> SP(1) -> verify_token(2) -> token expiry(3)
+        assert!(result.pairs.contains(&("changed_pr_unchanged_sp", 0, 1)));
+        assert!(result.pairs.contains(&("bridge", 1, 2)));
+        assert!(result.pairs.contains(&("call", 2, 3)));
+        assert!(result.pairs.contains(&("dry", 2, 3)));
+        assert!(result.pairs.contains(&("dry", 2, 4)));
+        assert!(
+            result
+                .drift_paths
+                .iter()
+                .any(|d| d.from == 0 && d.to == 3 && d.path == vec![0, 1, 2, 3])
+        );
+    }
+
+    #[test]
+    fn rust_trait_default_method_and_unresolved_code_doc_ref() {
+        let rs = "trait Policy {\n    // SP-MISSING-99\n    fn default_ttl(&self) -> u32 { 42 }\n}\nfn caller(p: &dyn Policy) { p.default_ttl(); }\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("src/policy.rs", rs)],
+        })
+        .unwrap();
+        assert_eq!(result.unresolved, vec!["SP-MISSING-99"]);
+        assert!(result.pairs.contains(&("call", 0, 1)));
+    }
+
+    #[test]
+    fn reject_syntax_errors_across_languages() {
+        for bad in [
+            source("bad.rs", "fn broken("),
+            source("bad.ts", "export function broken( {"),
+            source("bad.js", "function broken( {"),
+            source("bad.py", "def broken(\n"),
+            source("bad.txt", "unsupported"),
+        ] {
+            assert!(
+                scan(Input {
+                    targets: vec![bad],
+                    previous: vec![],
+                })
+                .is_err()
+            );
+        }
+    }
 }

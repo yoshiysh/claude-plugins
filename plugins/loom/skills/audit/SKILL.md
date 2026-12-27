@@ -48,8 +48,11 @@ node [SKILL_DIR]/scripts/audit-cli.mjs candidates --target <現行.md> --target 
   - `prd`: 別ファイルの要求同士の連続 4 文字共有。
   - `trace`: 対応表（要求 ID・仕様項目 ID の列）や、仕様・一般見出し節の本文からの明示参照。`changed_pr_unchanged_sp` は、そのうち旧版と比べ要求だけ変わった組。
   - `doc_link`: ID の参照を伴わない Markdown リンク（`.md` / `#anchor`）。リンク先の範囲の代表 1 つとの組で示す。
+  - `bridge`: コードコメント内の ID 参照や、文書内のバッククォート識別子・コードファイルパスによる文書↔コードの橋。
+  - `call`: 関数・メソッド間の呼び出し（Rust・JS/TS・Python）。
+  - `import`: ファイル・モジュール間の import / use / mod 依存（Rust・JS/TS・Python）。
   - `stale_downstream`: `drift_paths` のうち 2-hop 以上の両端。
-  - `dry`: 整数リテラル（単純な和・差も含む）を共有する関数・impl メソッド。
+  - `dry`: 整数リテラル（単純な和・差も含む）を共有する関数・メソッド（Rust・JS/TS・Python、trait デフォルトメソッド含む）。
 - `same_file_overlaps` は同一ファイル内で重複する項目・節の組、`numeric_conflicts` は共通概念を持ちながら同じ単位で数値が食い違う組。
 - `drift_paths` は、旧版から変わった項目・節から参照とリンクを辿って届く、変わっていない項目・節とその経路。リンクは、ファイル全体へのものならその全ての節、見出しへのものなら配下の節の変更でも辿る。自分のファイル全体へのリンクは辿らない。`uncompared_files` は、旧版のどのファイルに当たるか一つに決まらず、節を旧版と比べなかった現行ファイル。旧版に同じ見出しがない節も比べない。同名の見出しは出現順で対応づけるので、途中に足すと以降がずれ、別の節と比べる。
 - `unresolved` は入力中に定義がない参照 ID。`unresolved_links` は解決できないリンクの位置と、理由（`file_not_in_targets` は `--target` に渡していないファイルで、実在することもある。`anchor_not_found` は渡したファイルにない見出し）。
