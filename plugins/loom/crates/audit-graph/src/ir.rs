@@ -30,9 +30,10 @@ impl Default for Thresholds {
     }
 }
 
-/// Configurable forbidden dependency rule between normalized file path prefixes.
-/// A violation occurs when a file matching `from_prefix` depends on a file matching
-/// `forbidden_target_prefix`.
+/// Configurable forbidden dependency rule between file path prefixes.
+/// A violation occurs when a file under `from_prefix` depends on a file under
+/// `forbidden_target_prefix`. A prefix names a file or directory from the start of the path, so it
+/// must be written in the same form (absolute or relative) as `Source::path`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryRule {
@@ -275,6 +276,10 @@ pub struct GraphIr {
     /// Pending doc ID references found inside code comments/bodies.
     pub pending_doc_refs: Vec<PendingDocRef>,
     pub edges: BTreeSet<Edge>,
+    /// `(from, to)` of the `Import` edges whose two ends are both identified: the only definition
+    /// of the imported name, and a definition containing that name. The ends of the others may be
+    /// same-named definitions or the first one standing for a whole file.
+    pub exact_imports: BTreeSet<(usize, usize)>,
     pub name_uses: NameUses,
     pub features: FeatureIndex,
 }

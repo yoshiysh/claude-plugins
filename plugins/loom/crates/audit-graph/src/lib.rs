@@ -18,11 +18,6 @@ pub fn scan(input: Input) -> Result<Scan, String> {
     scan_with_options(input, &Thresholds::default(), &[])
 }
 
-/// Run the `candidates_only` pipeline with explicit KISS thresholds.
-pub fn scan_with_thresholds(input: Input, thresholds: &Thresholds) -> Result<Scan, String> {
-    scan_with_options(input, thresholds, &[])
-}
-
 /// Run the `candidates_only` pipeline with explicit KISS thresholds and boundary rules.
 pub fn scan_with_options(
     input: Input,
@@ -39,6 +34,7 @@ pub fn scan_with_options(
 mod tests {
     use super::*;
     use crate::analyze::LinkFailure;
+    use crate::analyze::principles::Certainty;
     use crate::ir::Source;
     use std::collections::BTreeSet;
 
@@ -2702,5 +2698,271 @@ fn test_something() {}
             .collect();
         assert!(drift_targets.contains("認証設計"));
         assert!(drift_targets.contains("verify"));
+    }
+
+    #[test]
+    fn code_drift_does_not_leave_a_document_for_the_other_code_it_describes() {
+        let old = "export function alpha_fn() { return 1; }\n";
+        let new = "export function alpha_fn() { return 2; }\n";
+        let beta = "export function beta_fn() { return 3; }\nexport function use_beta() { return beta_fn(); }\n";
+        for readme in [
+            "## 機能\n`alpha_fn` と `beta_fn` を提供する。\n",
+            "## 機能\n`src/alpha.ts` と `src/beta.ts` に置く。\n",
+        ] {
+            // The document still leads to the documents depending on it.
+            let guide = "## 案内\n[機能](README.md#機能) を参照。\n";
+            let version = |alpha| {
+                [
+                    ("README.md", readme),
+                    ("guide.md", guide),
+                    ("src/alpha.ts", alpha),
+                    ("src/beta.ts", beta),
+                ]
+            };
+            let result = scan_versions(&version(old), &version(new));
+            let expected = [("alpha_fn", "機能"), ("alpha_fn", "案内")];
+            assert_eq!(drifts(&result), expected, "{readme}");
+        }
+    }
+
+    /// The code leads to the design in two hops, the documents in three, and only the latter
+    /// makes the design a reason to look at the code it describes.
+    #[test]
+    fn a_document_downstream_of_the_change_leads_to_its_code_even_if_code_reaches_it_first() {
+        let version = |pr| {
+            [
+                ("prd.md", pr),
+                ("spec.md", "#### SP-AUTH-01 仕様\nPR-AUTH-01 を満たす。\n"),
+                ("guide.md", "## 案内\nSP-AUTH-01 を読む。\n"),
+                (
+                    "design.md",
+                    "## 設計\n[案内](guide.md#案内) の `alpha_fn` と `beta_fn`。\n",
+                ),
+                (
+                    "src/a.ts",
+                    "// PR-AUTH-01\nexport function alpha_fn() {}\nexport function beta_fn() {}\n",
+                ),
+            ]
+        };
+        let result = scan_versions(
+            &version("#### PR-AUTH-01 認証\n旧\n"),
+            &version("#### PR-AUTH-01 認証\n新\n"),
+        );
+        let reached = drifts(&result).into_iter().map(|(_, to)| to);
+        assert_eq!(
+            reached.collect::<Vec<_>>(),
+            ["SP-AUTH-01", "案内", "設計", "alpha_fn", "beta_fn"]
+        );
+    }
+
+    #[test]
+    fn a_document_quoting_a_code_path_drifts_on_any_definition_of_the_file() {
+        let auth = |login, logout| {
+            format!(
+                "export function login() {{ return {login}; }}\nexport function logout() {{ return {logout}; }}\n"
+            )
+        };
+        let old = auth(1, 1);
+        for (new, changed) in [(auth(2, 1), "login"), (auth(1, 2), "logout")] {
+            let version = |auth| {
+                [
+                    ("design.md", "## 設計\n実装は `src/auth.ts` に置く。\n"),
+                    // Specifications are upstream of the code and do not follow it.
+                    (
+                        "spec.md",
+                        "#### SP-AUTH-01 仕様\n実装は `src/auth.ts` に置く。\n",
+                    ),
+                    ("src/auth.ts", auth),
+                ]
+            };
+            let result = scan_versions(&version(&old), &version(&new));
+            assert_eq!(drifts(&result), [(changed, "設計")]);
+        }
+    }
+
+    #[test]
+    fn cycles_closed_only_by_a_shared_name_are_leads() {
+        let result = scan_targets(&[
+            (
+                "src/parser.rs",
+                "use crate::lexer::Lexer;\npub struct Parser { lexer: Lexer }\nimpl Parser { pub fn new() -> Self { Parser { lexer: Lexer::new() } } }\n",
+            ),
+            (
+                "src/lexer.rs",
+                "pub struct Lexer { buf: Vec<u8> }\nimpl Lexer { pub fn new() -> Self { Lexer { buf: Vec::new() } } }\n",
+            ),
+        ]);
+        let cycles = &result.structure.cycles;
+        let scopes: Vec<_> = cycles.iter().map(|c| (c.scope, c.certainty)).collect();
+        assert_eq!(
+            scopes,
+            [("file", Certainty::Lead), ("node", Certainty::Lead)]
+        );
+    }
+
+    #[test]
+    fn an_imported_cycle_stays_a_fact_inside_a_larger_one_closed_by_a_shared_name() {
+        let result = scan_targets(&[
+            (
+                "src/a.ts",
+                "import { b } from './b';\nexport function a() { return b(); }\n",
+            ),
+            (
+                "src/b.ts",
+                "import { a } from './a';\nexport function b() { a(); setup(); }\n",
+            ),
+            (
+                "src/c.ts",
+                "import { a } from './a';\nexport function setup() { return a(); }\n",
+            ),
+        ]);
+        let cycles = result.structure.cycles.iter();
+        let found: Vec<_> = cycles
+            .map(|c| (c.scope, c.certainty, &c.members[..]))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("file", Certainty::Fact, &[0, 1][..]),
+                ("file", Certainty::Lead, &[0, 1, 2]),
+                ("node", Certainty::Fact, &[0, 1]),
+                ("node", Certainty::Lead, &[0, 1, 2]),
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_that_do_not_identify_a_definition_give_only_file_level_facts() {
+        for (a, b) in [
+            // `start` uses the function `run`, not the method of the same name.
+            (
+                "import { run } from './b';\nexport function start() { return run(); }\n",
+                "import { start } from './a';\nexport function run() { return 1; }\nexport class Job { run() { return start(); } }\n",
+            ),
+            // The first definitions stand for the files, but use only the second ones.
+            (
+                "import * as b from './b';\nexport function a1() { return b.b2(); }\nexport function a2() { return 1; }\n",
+                "import * as a from './a';\nexport function b1() { return a.a2(); }\nexport function b2() { return 1; }\n",
+            ),
+        ] {
+            let input = Input {
+                previous: vec![],
+                targets: vec![source("src/a.ts", a), source("src/b.ts", b)],
+            };
+            let rule = BoundaryRule {
+                from_prefix: "src/a.ts".into(),
+                forbidden_target_prefix: "src/b.ts".into(),
+                reason: None,
+            };
+            let structure = scan_with_options(input, &Thresholds::default(), &[rule])
+                .unwrap()
+                .structure;
+            let facts = structure
+                .cycles
+                .iter()
+                .filter(|c| c.certainty == Certainty::Fact);
+            assert_eq!(facts.map(|c| c.scope).collect::<Vec<_>>(), ["file"], "{a}");
+            assert!(structure.cycles.iter().any(|c| c.scope == "node"), "{a}");
+            let mut violations = structure.boundary_violations.iter().peekable();
+            assert!(violations.peek().is_some(), "{a}");
+            assert!(violations.all(|v| v.certainty == Certainty::Fact), "{a}");
+        }
+    }
+
+    #[test]
+    fn a_boundary_violation_is_a_fact_only_when_the_dependency_is_imported() {
+        let test = "export function setup() { return 1; }\n";
+        for (app, certainty) in [
+            (
+                "function setup() {}\nexport function run() { setup(); }\n",
+                Certainty::Lead,
+            ),
+            // The files are tied, but `run` is not known to use the definition standing for the test.
+            (
+                "import * as t from './app.test';\nexport function run() { t.setup(); }\n",
+                Certainty::Lead,
+            ),
+            (
+                "import { setup } from './app.test';\nexport function run() { setup(); }\n",
+                Certainty::Fact,
+            ),
+        ] {
+            let result = scan_targets(&[("src/app.js", app), ("src/app.test.js", test)]);
+            let violations = result.structure.boundary_violations.iter();
+            let found: Vec<_> = violations.map(|v| (v.rule.as_str(), v.certainty)).collect();
+            assert_eq!(
+                found,
+                [("builtin:impl_depends_on_test", certainty)],
+                "{app}"
+            );
+        }
+    }
+
+    /// Scan `src/infra/domain/x.ts` importing `src/infra/db.ts` below `root` with one rule.
+    fn violated(root: &str, from: &str, forbidden: &str) -> Result<bool, String> {
+        let input = Input {
+            previous: vec![],
+            targets: vec![
+                source(
+                    &format!("{root}src/infra/domain/x.ts"),
+                    "import { query } from '../db';\nexport function x() { return query(); }\n",
+                ),
+                source(
+                    &format!("{root}src/infra/db.ts"),
+                    "export function query() { return 1; }\n",
+                ),
+            ],
+        };
+        let rule = BoundaryRule {
+            from_prefix: from.into(),
+            forbidden_target_prefix: forbidden.into(),
+            reason: None,
+        };
+        let result = scan_with_options(input, &Thresholds::default(), &[rule])?;
+        Ok(!result.structure.boundary_violations.is_empty())
+    }
+
+    #[test]
+    fn boundary_prefixes_match_whole_segments_from_the_start_of_the_path() {
+        for (root, from, forbidden, expected) in [
+            ("", "src/infra/domain", "src/infra/db.ts", true),
+            ("", "./src/infra/domain/", "src/infra", true),
+            (
+                "/home/app/",
+                "/home/app/src/infra/domain",
+                "/home/app/src",
+                true,
+            ),
+            ("", "domain", "src/infra", false),
+            ("", "src/infra/dom", "src/infra", false),
+            ("/home/app/", "app", "/home/app/src", false),
+            ("/home/app/", "src/infra/domain", "src/infra", false),
+        ] {
+            assert_eq!(
+                violated(root, from, forbidden),
+                Ok(expected),
+                "{root} {from} {forbidden}"
+            );
+        }
+        for empty in ["", ".", "/"] {
+            assert!(violated("", empty, "src").is_err(), "{empty:?}");
+            assert!(violated("", "src", empty).is_err(), "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn calling_a_documented_function_does_not_document_the_caller() {
+        let result = scan_targets(&[
+            ("design.md", "## 設計\n`hash_value` で要約する。\n"),
+            (
+                "src/a.ts",
+                "export function hash_value() { return 1; }\nexport function delete_account() { return hash_value(); }\n",
+            ),
+        ]);
+        let orphans = result.structure.layer_orphans.iter();
+        let found: Vec<_> = orphans
+            .map(|o| (o.kind, result.sites[&o.node].name.as_str()))
+            .collect();
+        assert_eq!(found, [("impl_without_doc", "delete_account")]);
     }
 }

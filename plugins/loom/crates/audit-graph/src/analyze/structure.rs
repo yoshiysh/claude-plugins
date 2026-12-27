@@ -1,11 +1,18 @@
 //! Deterministic structural and dependency graph diagnostics operating on `GraphIr`.
 //!
 //! Includes:
-//! - Cycle detection (Tarjan SCC) at both node and file levels (`Certainty::Fact` equivalent).
+//! - Cycle detection (Tarjan SCC) at both node and file levels.
 //! - Layer / module boundary violations (`BoundaryRule` + built-in `Impl -> Test` rule).
 //! - Hub and bottleneck ranking by multi-layer downstream reach and fan-in/fan-out.
 //! - Cross-layer coverage orphans (unimplemented specs, undocumented public impls, untested public impls).
+//!
+//! Cycles and boundary violations are `Certainty::Fact` only when they rest on explicit references,
+//! links and imports. Whatever needs another edge is a `Certainty::Lead`: calls join every
+//! definition sharing a simple name, and bridges do not record whether they come from such a name or
+//! from an ID or a path. An import always ties two files, but ties two definitions only when it is
+//! in `GraphIr::exact_imports`.
 
+use super::{check_candidates, principles::Certainty};
 use crate::{
     ir::{BoundaryRule, EdgeKind, GraphIr, Layer, NodeKind},
     path,
@@ -19,14 +26,17 @@ const MAX_BOTTLENECKS: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Cycle {
     pub scope: &'static str,
+    pub certainty: Certainty,
+    /// Node indices for the `node` scope, file indices for the `file` scope.
     pub members: Vec<usize>,
 }
 
-/// Confirmed dependency edge violating a configured `BoundaryRule` or built-in layer rule.
+/// Dependency violating a configured `BoundaryRule` or built-in layer rule.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct BoundaryViolation {
     pub dependent: usize,
     pub dependency: usize,
+    pub certainty: Certainty,
     pub rule: String,
     pub detail: String,
 }
@@ -122,18 +132,10 @@ fn find_sccs(vertex_count: usize, adj: &BTreeMap<usize, BTreeSet<usize>>) -> Vec
     st.sccs
 }
 
-fn path_matches_prefix(normalized_path: &str, raw_prefix: &str) -> bool {
-    let prefix = path::normalize(raw_prefix);
-    let prefix = prefix.trim_end_matches('/');
-    if prefix.is_empty() {
-        return false;
-    }
-    normalized_path == prefix
-        || normalized_path
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.starts_with('/'))
-        || normalized_path.contains(&format!("/{prefix}/"))
-        || normalized_path.ends_with(&format!("/{prefix}"))
+/// Whether the normalized `path` is `prefix` itself or lies in that directory.
+fn is_under(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn bfs_reach(start: usize, adj: &BTreeMap<usize, BTreeSet<usize>>) -> BTreeSet<usize> {
@@ -154,14 +156,82 @@ fn bfs_reach(start: usize, adj: &BTreeMap<usize, BTreeSet<usize>>) -> BTreeSet<u
     visited
 }
 
+/// Whether every edge of this kind comes from a reference naming at least the target file, rather
+/// than from a simple name that unrelated definitions may share.
+fn is_explicit(kind: EdgeKind) -> bool {
+    match kind {
+        EdgeKind::ExplicitRef | EdgeKind::TableLink | EdgeKind::MarkdownLink | EdgeKind::Import => {
+            true
+        }
+        EdgeKind::Call | EdgeKind::CrossLayerBridge => false,
+    }
+}
+
+/// Cycles among the explicit edges as facts, then those that need the other edges as leads.
+/// Finding the facts separately keeps them visible inside a larger cycle closed by a shared name.
+fn find_cycles(
+    scope: &'static str,
+    vertex_count: usize,
+    explicit: &BTreeMap<usize, BTreeSet<usize>>,
+    all: &BTreeMap<usize, BTreeSet<usize>>,
+) -> Vec<Cycle> {
+    let facts = find_sccs(vertex_count, explicit);
+    let mut leads = find_sccs(vertex_count, all);
+    leads.retain(|members| !facts.contains(members));
+    let cycle = |certainty| {
+        move |members| Cycle {
+            scope,
+            certainty,
+            members,
+        }
+    };
+    let facts = facts.into_iter().map(cycle(Certainty::Fact));
+    facts
+        .chain(leads.into_iter().map(cycle(Certainty::Lead)))
+        .collect()
+}
+
+/// Normalize a configured prefix, rejecting one that would never match any file.
+fn normalize_prefix(raw: &str) -> Result<String, String> {
+    let prefix = path::normalize(raw);
+    if prefix.is_empty() {
+        return Err(format!(
+            "boundary_rules: prefix {raw:?} names no file or directory"
+        ));
+    }
+    Ok(prefix)
+}
+
+/// Certainty of the dependency `from -> to`. Decided per pair rather than per edge, so that a call
+/// and an import between the same two give one finding.
+fn certainty(explicit: &BTreeMap<usize, BTreeSet<usize>>, from: usize, to: usize) -> Certainty {
+    if explicit.get(&from).is_some_and(|tos| tos.contains(&to)) {
+        Certainty::Fact
+    } else {
+        Certainty::Lead
+    }
+}
+
 /// Run structural diagnostics on `ir`.
-pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> StructureReport {
+pub fn analyze_structure(
+    ir: &GraphIr,
+    boundary_rules: &[BoundaryRule],
+) -> Result<StructureReport, String> {
+    let rules = boundary_rules
+        .iter()
+        .map(|rule| {
+            let from = normalize_prefix(&rule.from_prefix)?;
+            Ok((rule, from, normalize_prefix(&rule.forbidden_target_prefix)?))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let node_count = ir.nodes.len();
     let file_count = ir.files.len();
 
     let mut forward_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut reverse_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut explicit_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut explicit_file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
 
     for edge in &ir.edges {
         forward_adj.entry(edge.from).or_default().insert(edge.to);
@@ -171,22 +241,27 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
         if from_file != to_file {
             file_adj.entry(from_file).or_default().insert(to_file);
         }
+        if is_explicit(edge.kind) {
+            if edge.kind != EdgeKind::Import || ir.exact_imports.contains(&(edge.from, edge.to)) {
+                explicit_adj.entry(edge.from).or_default().insert(edge.to);
+            }
+            if from_file != to_file {
+                explicit_file_adj
+                    .entry(from_file)
+                    .or_default()
+                    .insert(to_file);
+            }
+        }
     }
 
     // 1. Cycles (node-level and file-level Tarjan SCC).
-    let mut cycles = Vec::new();
-    for members in find_sccs(node_count, &forward_adj) {
-        cycles.push(Cycle {
-            scope: "node",
-            members,
-        });
-    }
-    for members in find_sccs(file_count, &file_adj) {
-        cycles.push(Cycle {
-            scope: "file",
-            members,
-        });
-    }
+    let mut cycles = find_cycles("node", node_count, &explicit_adj, &forward_adj);
+    cycles.extend(find_cycles(
+        "file",
+        file_count,
+        &explicit_file_adj,
+        &file_adj,
+    ));
     cycles.sort();
 
     // 2. Boundary violations (configured rules + built-in Impl -> Test rule).
@@ -203,6 +278,7 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
             violations.insert(BoundaryViolation {
                 dependent,
                 dependency,
+                certainty: certainty(&explicit_adj, dependency, dependent),
                 rule: "builtin:impl_depends_on_test".into(),
                 detail: format!(
                     "impl `{}` depends on test `{}`",
@@ -215,10 +291,8 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
         if dep_file == target_file {
             continue;
         }
-        for rule in boundary_rules {
-            if path_matches_prefix(dep_file, &rule.from_prefix)
-                && path_matches_prefix(target_file, &rule.forbidden_target_prefix)
-            {
+        for (rule, from, forbidden) in &rules {
+            if is_under(dep_file, from) && is_under(target_file, forbidden) {
                 let label = format!("{} -> {}", rule.from_prefix, rule.forbidden_target_prefix);
                 let reason = rule
                     .reason
@@ -228,6 +302,12 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
                 violations.insert(BoundaryViolation {
                     dependent,
                     dependency,
+                    // The rule is about files, whichever definitions carry the dependency.
+                    certainty: certainty(
+                        &explicit_file_adj,
+                        ir.nodes[dependency].file,
+                        ir.nodes[dependent].file,
+                    ),
                     rule: label,
                     detail: format!("{dep_file} depends on {target_file}{reason}"),
                 });
@@ -295,9 +375,14 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
         }
         if node.layer == Layer::Impl && node.kind == NodeKind::Symbol && node.is_public {
             if has_docs {
-                let upstream = bfs_reach(idx, &reverse_adj);
-                let has_doc_ancestor = upstream.iter().any(|&u| ir.nodes[u].kind.is_doc());
-                if !has_doc_ancestor {
+                // Bridges join a document directly to the code it describes. Going further would
+                // count the documents of whatever this function calls.
+                let has_doc = reverse_adj
+                    .get(&idx)
+                    .into_iter()
+                    .flatten()
+                    .any(|&u| ir.nodes[u].kind.is_doc());
+                if !has_doc {
                     layer_orphans.push(LayerOrphan {
                         kind: "impl_without_doc",
                         node: idx,
@@ -322,11 +407,13 @@ pub fn analyze_structure(ir: &GraphIr, boundary_rules: &[BoundaryRule]) -> Struc
         }
     }
     layer_orphans.sort();
+    check_candidates(violations.len())?;
+    check_candidates(layer_orphans.len())?;
 
-    StructureReport {
+    Ok(StructureReport {
         cycles,
         boundary_violations: violations.into_iter().collect(),
         bottlenecks,
         layer_orphans,
-    }
+    })
 }

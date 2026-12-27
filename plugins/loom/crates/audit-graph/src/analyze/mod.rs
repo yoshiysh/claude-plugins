@@ -16,7 +16,7 @@ use crate::{
     path,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 const MAX_COMPARISONS: usize = 1_000_000;
 const MAX_CANDIDATES: usize = 10_000;
@@ -164,7 +164,8 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
-/// Resolved markdown link or import: a change anywhere in `scope` may require updating `from`.
+/// Resolved markdown link, import, or code path quoted in a general document: a change anywhere in
+/// `scope` may require updating `from`.
 struct Dependency {
     scope: Scope,
     from: usize,
@@ -317,19 +318,20 @@ impl<'a> Imports<'a> {
         }
     }
 
+    /// Definitions using the imported name, when any is known.
+    fn users(&self, import: &'a PendingImport) -> Option<&BTreeSet<usize>> {
+        let name = import.binding.as_deref()?;
+        self.words.get(&(import.importer_file, name))
+    }
+
     /// Definitions using the imported name, or the file entry when none is known to use it.
-    fn importers(&self, import: &PendingImport) -> Vec<usize> {
-        let file = import.importer_file;
-        let users = import
-            .binding
-            .as_deref()
-            .and_then(|name| self.words.get(&(file, name)));
-        match users {
+    fn importers(&self, import: &'a PendingImport) -> Vec<usize> {
+        match self.users(import) {
             Some(users) => users.iter().copied().collect(),
             None => self
                 .ir
                 .file_entry_nodes
-                .get(&file)
+                .get(&import.importer_file)
                 .copied()
                 .into_iter()
                 .collect(),
@@ -420,6 +422,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 2. Imports (`imported definition or file entry -> importing definition`).
     let imports = Imports::new(ir, files);
     let mut import_edges = Vec::new();
+    let mut exact_imports = BTreeSet::new();
     let mut used = BTreeSet::new();
     let mut importing_files: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for import in &ir.pending_imports {
@@ -432,6 +435,13 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
                 .entry(file)
                 .or_default()
                 .insert(import.importer_file);
+        }
+        if imported.files.is_empty()
+            && imported.definitions.len() == 1
+            && let Some(&from) = imported.definitions.first()
+        {
+            let users = imports.users(import).into_iter().flatten();
+            exact_imports.extend(users.map(|&to| (from, to)));
         }
         let mut sources = imported.definitions;
         for file in imported.files {
@@ -449,6 +459,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     }
     let files = imports.files;
     ir.edges.extend(import_edges);
+    ir.exact_imports = exact_imports;
     // An import of a whole file (`use m::*`, `import * as m`) does not tell what it is for, so
     // the names used by the importing file do.
     for (index, node) in ir.nodes.iter().enumerate() {
@@ -502,6 +513,13 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
                 from: quoted.doc_node,
                 to: entry,
             });
+            // The document describes the whole file, not only the definition standing for it.
+            if ir.nodes[quoted.doc_node].layer == Layer::Doc {
+                dependencies.push(Dependency {
+                    scope: ir.file_scope(file),
+                    from: quoted.doc_node,
+                });
+            }
         }
     }
     dependencies
@@ -542,6 +560,63 @@ fn match_files(current: &[String], previous: &[String]) -> BTreeMap<usize, usize
         }
     }
     matched
+}
+
+/// Breadth-first walk from one changed node, remembering how each node was first reached.
+struct Walk {
+    /// Nodes in the order they were reached, beginning with the start.
+    reached: Vec<usize>,
+    parent: BTreeMap<usize, usize>,
+}
+
+impl Walk {
+    fn new(start: usize) -> Self {
+        Self {
+            reached: vec![start],
+            parent: BTreeMap::new(),
+        }
+    }
+
+    /// Reach the neighbors of `node` that `enter` accepts.
+    fn step(
+        &mut self,
+        node: usize,
+        adj: &BTreeMap<usize, BTreeSet<usize>>,
+        enter: impl Fn(usize) -> bool,
+        budget: &mut Budget,
+    ) -> Result<(), String> {
+        for &next in adj.get(&node).into_iter().flatten() {
+            budget.spend()?;
+            if enter(next) && next != self.reached[0] && !self.parent.contains_key(&next) {
+                self.parent.insert(next, node);
+                self.reached.push(next);
+            }
+        }
+        Ok(())
+    }
+
+    /// Step from every node reached at or after position `first`, including those added meanwhile.
+    fn follow(
+        &mut self,
+        first: usize,
+        adj: &BTreeMap<usize, BTreeSet<usize>>,
+        enter: impl Fn(usize) -> bool,
+        budget: &mut Budget,
+    ) -> Result<(), String> {
+        let mut index = first;
+        while let Some(&node) = self.reached.get(index) {
+            self.step(node, adj, &enter, budget)?;
+            index += 1;
+        }
+        Ok(())
+    }
+
+    fn path(&self, to: usize) -> Vec<usize> {
+        let mut path: Vec<usize> =
+            std::iter::successors(Some(to), |node| self.parent.get(node).copied()).collect();
+        path.reverse();
+        path
+    }
 }
 
 struct Drift {
@@ -600,49 +675,48 @@ fn compute_drift(
     }
 
     let mut budget = Budget::new();
-    let mut adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let is_doc = |node: usize| current.nodes[node].kind.is_doc();
+    let mut downstream: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    // Documents to update when a code definition changes. Kept apart from `downstream` because a
+    // document reached this way says nothing about the other code it describes.
+    let mut describing: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for edge in &current.edges {
-        adj.entry(edge.from).or_default().insert(edge.to);
-        // General docs (design docs, READMEs) describe code, so code changes also
-        // reach unchanged `Layer::Doc` nodes bridged to them (PR/Spec stay upstream-only).
+        downstream.entry(edge.from).or_default().insert(edge.to);
+        // Only general documents (design docs, READMEs) follow the code they describe; PR/SP items
+        // stay upstream of it.
         if edge.kind == EdgeKind::CrossLayerBridge && current.nodes[edge.from].layer == Layer::Doc {
-            adj.entry(edge.to).or_default().insert(edge.from);
+            describing.entry(edge.to).or_default().insert(edge.from);
         }
     }
     for Dependency { scope, from } in dependencies {
         for (idx, node) in current.nodes.iter().enumerate() {
             if node.file == scope.file && node.start <= scope.end && scope.start <= node.end {
                 budget.spend()?;
-                adj.entry(idx).or_default().insert(*from);
+                let targets = if node.kind.is_code() && is_doc(*from) {
+                    &mut describing
+                } else {
+                    &mut downstream
+                };
+                targets.entry(idx).or_default().insert(*from);
             }
         }
     }
     for &start in &changed {
-        let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut queue = VecDeque::from([start]);
-        let mut visited = BTreeSet::from([start]);
-        while let Some(u) = queue.pop_front() {
-            for &v in adj.get(&u).into_iter().flatten() {
-                budget.spend()?;
-                if !visited.insert(v) {
-                    continue;
-                }
-                parent.insert(v, u);
-                queue.push_back(v);
-                if unchanged.contains(&v) {
-                    let mut path = vec![v];
-                    while let Some(&p) = parent.get(path.last().unwrap()) {
-                        path.push(p);
-                    }
-                    path.reverse();
-                    drift.paths.push(DriftPath {
-                        from: start,
-                        to: v,
-                        path,
-                    });
-                    check_candidates(drift.paths.len())?;
-                }
-            }
+        let mut walk = Walk::new(start);
+        walk.follow(0, &downstream, |_| true, &mut budget)?;
+        // Then the documents describing the code reached, and the documents depending on those.
+        let documents = walk.reached.len();
+        for index in 0..documents {
+            walk.step(walk.reached[index], &describing, |_| true, &mut budget)?;
+        }
+        walk.follow(documents, &downstream, is_doc, &mut budget)?;
+        for &to in walk.reached.iter().filter(|n| unchanged.contains(n)) {
+            drift.paths.push(DriftPath {
+                from: start,
+                to,
+                path: walk.path(to),
+            });
+            check_candidates(drift.paths.len())?;
         }
     }
     drift.paths.sort();
@@ -810,7 +884,6 @@ pub fn candidates(
     let documents = compare_documents(&current)?;
     let drift = compute_drift(&current, previous, &dependencies)?;
     let principle_report = analyze_principles(&current, thresholds)?;
-    let structure = analyze_structure(&current, boundary_rules);
     let stale_pairs: BTreeSet<(usize, usize)> =
         drift.paths.iter().map(|d| (d.from, d.to)).collect();
 
@@ -851,6 +924,8 @@ pub fn candidates(
         };
         link(kind, a, b)?;
     }
+    // After the loop above, which bounds the number of edges to walk here.
+    let structure = analyze_structure(&current, boundary_rules)?;
     for d in &drift.paths {
         if d.path.len() >= 3 {
             link("stale_downstream", d.from, d.to)?;
