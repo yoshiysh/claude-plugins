@@ -317,3 +317,31 @@ test('candidates は文書に書いたリポジトリ相対のコードパスと
   assert.equal(r.code, 0, r.error)
   assert.deepEqual(r.pairs, [['bridge', 0, 2], ['bridge', 1, 2]])
 })
+
+test('candidates は循環依存・境界違反・ボトルネック・層間孤立の構造診断（structure）を返す', (t) => {
+  const { repo } = setup(t, { init: false, goal: null })
+  const files = {
+    'docs/design.md': '## 設計\n`alpha_fn` を提供する。\n',
+    'src/a.ts': "import { beta_fn } from './b';\nexport function alpha_fn() { return beta_fn(); }\n",
+    'src/b.ts': "import { alpha_fn } from './a';\nimport { fixture } from './b.test';\nexport function beta_fn() { return alpha_fn() + fixture(); }\n",
+    'src/b.test.ts': 'export function fixture() { return 1; }\n',
+  }
+  const targets = Object.entries(files).flatMap(([name, text]) => ['--target', putFile(repo, name, text)])
+  const r = cli('candidates', ...targets)
+  assert.equal(r.code, 0, r.error)
+  const { cycles, boundary_violations: violations, bottlenecks, layer_orphans: orphans } = r.structure
+  assert.deepEqual(cycles, [
+    { scope: 'file', certainty: 'fact', members: [1, 2] },
+    { scope: 'node', certainty: 'fact', members: [1, 2] },
+  ])
+  assert.deepEqual(violations.map(({ detail, ...rest }) => rest), [
+    { dependent: 2, dependency: 3, certainty: 'fact', rule: 'builtin:impl_depends_on_test' },
+  ])
+  assert.deepEqual(bottlenecks[0], { node: 0, fan_in: 1, fan_out: 0, downstream_reach: 2, downstream_layers: 2 })
+  assert.deepEqual(orphans.map(({ detail, ...rest }) => rest), [
+    { kind: 'impl_without_doc', node: 2 },
+    { kind: 'impl_without_test', node: 1 },
+    { kind: 'impl_without_test', node: 2 },
+  ])
+  for (const { detail } of [...violations, ...orphans]) assert.equal(typeof detail, 'string')
+})
