@@ -71,16 +71,17 @@ class Execution(unittest.TestCase):
                 (root / "plugins" / p).mkdir(parents=True)
         self.calls = {}  # 作業先の名前（回の添字）→ 起動コマンド
 
-    def fake(self, version=None):
-        version = version or subprocess.CompletedProcess([], 0, "9.9.9 (Claude Code)\n", "")
+    def fake(self, version=None, node=None):
+        done = subprocess.CompletedProcess
+        probes = {"claude --version": version or done([], 0, "9.9.9 (Claude Code)\n", ""),
+                  "node -p process.execPath": node or done([], 0, NODE + "\n", "")}
 
         def run(cmd, **kwargs):
-            if cmd[0] == "node":
-                return subprocess.CompletedProcess(cmd, 0, NODE + "\n", "")
-            if cmd == ["claude", "--version"]:
-                if isinstance(version, Exception):
-                    raise version
-                return version
+            reply = probes.get(" ".join(cmd))
+            if isinstance(reply, Exception):
+                raise reply
+            if reply:
+                return reply
             self.calls[int(kwargs["cwd"].name)] = cmd
             return subprocess.CompletedProcess(cmd, 0)
         return mock.patch.object(run_models.subprocess, "run", run)
@@ -122,19 +123,21 @@ class Execution(unittest.TestCase):
             # loom の CLI が子に渡すコマンドは node の絶対 path で始まる。
             self.assertIn(f"Bash({NODE}:*)", cmd[cmd.index("--allowedTools") + 1].split())
 
-    def test_unknown_version_stops_before_any_run(self):
+    def test_unknown_version_or_node_stops_before_any_run(self):
         done = subprocess.CompletedProcess
-        for name, version in {
-            "コマンドが無い": FileNotFoundError("claude"),
-            "応答しない": subprocess.TimeoutExpired("claude", 60),
-            "失敗": done([], 1, "9.9.9\n", "boom"),
+        failures = {
+            "コマンドが無い": FileNotFoundError("command"),
+            "応答しない": subprocess.TimeoutExpired("command", 60),
+            "失敗": done([], 1, "value\n", "boom"),
             "空": done([], 0, "\n", ""),
-        }.items():
-            with self.subTest(name), self.fake(version):
-                with self.assertRaisesRegex(SystemExit, "claude --version"):
-                    self.main()
-                self.assertEqual(self.calls, {})
-                self.assertEqual(list(self.out.iterdir()), [])
+        }
+        for target, command in (("version", "claude --version"), ("node", "node -p process.execPath")):
+            for name, reply in failures.items():
+                with self.subTest(target=target, case=name), self.fake(**{target: reply}):
+                    with self.assertRaisesRegex(SystemExit, command):
+                        self.main()
+                    self.assertEqual(self.calls, {})
+                    self.assertEqual(list(self.out.iterdir()), [])
 
 
 if __name__ == "__main__":
