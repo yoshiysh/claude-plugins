@@ -56,18 +56,29 @@ def prompt(plugin, version, prefix, case):
 {case}"""
 
 
-def claude_version():
+def probe(cmd):
+    """コマンドの標準出力。値が取れなければ止まる。"""
+    name = " ".join(cmd)
     try:
-        proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise SystemExit(f"claude --version を実行できない: {e}")
-    version = proc.stdout.strip()
-    if proc.returncode or not version:
-        raise SystemExit(f"claude --version から版を取れない（exit {proc.returncode}）: {proc.stderr.strip()}")
-    return version
+        raise SystemExit(f"{name} を実行できない: {e}")
+    out = proc.stdout.strip()
+    if proc.returncode or not out:
+        raise SystemExit(f"{name} から値を取れない（exit {proc.returncode}）: {proc.stderr.strip()}")
+    return out
 
 
-def run(i, out_dir, roots, prefix, cases):
+def claude_version():
+    return probe(["claude", "--version"])
+
+
+def node_path():
+    """node の実体の絶対 path。loom の CLI は process.execPath で組んだコマンドを子に渡すので、許可に足す。"""
+    return probe(["node", "-p", "process.execPath"])
+
+
+def run(i, out_dir, roots, prefix, cases, node):
     version, case, _ = SCHEDULE[i]
     plugin = roots[version] / "plugins/loom"
     work = out_dir / str(i)
@@ -80,7 +91,7 @@ def run(i, out_dir, roots, prefix, cases):
            "--plugin-dir", str(plugin.parent / "workflow"),
            "--plugin-dir", str(plugin), "--no-session-persistence",
            "--permission-mode", "acceptEdits", "--allowedTools",
-           "Read Edit Write Glob Grep Bash(node:*) Bash(ls:*) Bash(mkdir:*) "
+           "Read Edit Write Glob Grep Bash(node:*) " + f"Bash({node}:*) " + "Bash(ls:*) Bash(mkdir:*) "
            "Bash(pwd:*) Bash(cat:*) Workflow Skill Agent",
            "--output-format", "stream-json", "--verbose", "--", text]
     start = time.monotonic()
@@ -108,10 +119,11 @@ def main(argv):
             return 2
     prefix, cases = inputs()
     conditions = {"model": MODEL, "effort": EFFORT, "claude_version": claude_version()}
+    node = node_path()
     (out_dir / "conditions.json").write_text(
         json.dumps(conditions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     with cf.ThreadPoolExecutor(5) as pool:
-        list(pool.map(lambda i: run(i, out_dir, roots, prefix, cases), range(len(SCHEDULE))))
+        list(pool.map(lambda i: run(i, out_dir, roots, prefix, cases, node), range(len(SCHEDULE))))
     return 0
 
 

@@ -59,7 +59,7 @@ out=$(mktemp -d)
 python3 tests/loom-convergence/run_models.py "$out" <旧版のルート> <新版のルート>
 ```
 
-`$out` に実行の条件（`conditions.json`。モデル・effort・`claude --version` の出力）と、回ごとの prompt（`p<i>`）、stream-json の記録（`l<i>`）、stderr（`e<i>`）、秒（`t<i>`）、作業先（`<i>/`）が残る。回 `i` の版・ケース・試行は `score.py` の `SCHEDULE` が決める。版が取れなければ 18 回を始めずに止まる。
+`$out` に実行の条件（`conditions.json`。モデル・effort・`claude --version` の出力）と、回ごとの prompt（`p<i>`）、stream-json の記録（`l<i>`）、stderr（`e<i>`）、秒（`t<i>`）、作業先（`<i>/`）が残る。回 `i` の版・ケース・試行は `score.py` の `SCHEDULE` が決める。版か node の path が取れなければ 18 回を始めずに止まる。
 
 限界: Claude Code の子の起動数の上限 40 は prompt の指示で、CLI の引数では強制できない。時間の上限 60 分は subprocess の timeout で打ち切る。起動数は記録から事後に数え、超過した回は未完了とする。Codex での実行は別途で、このスクリプトは扱わない。
 
