@@ -266,7 +266,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 ## description の競合解消
 
 - Claude Code でモデルが読む description は router だけ（#341）。Codex で隠したスキルの description が文脈から外れるかは未確認で、残りうる（下の「未確認の前提」）。router の description が、通しの依頼（作る・直す・確かめる）と、索引の playbook に振り分ける単体の依頼の両方の入口になる。
-- 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。prd-spec と fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
+- 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
 
 ## 入口と playbook（#341）
 
@@ -278,9 +278,9 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 - `body` の出力（静的に決まるので CLI が組む）：
   - 1 行目は `SKILL_DIR=<兄弟のディレクトリの実体の絶対 path>`。
   - 続けて兄弟の SKILL.md の frontmatter を除いた本文。本文の中の `[SKILL_DIR]` は 1 行目の path に置き換えて出す。相対のリンク（`references/design.md` など）は 1 行目の path から解く（router の手順の頭に 1 文で書く）。
-  - 出力は Bash の結果に全文が載る大きさに収める。Bash の結果に載るのは既定で約 30,000 字までで、超えた分はセッションのディレクトリのファイルに置かれ、モデルは Read で読み直す（[tools-reference](https://code.claude.com/docs/en/tools-reference) の Output limits）。そうなると作業ディレクトリの外の Read の経路に戻るので、`body` の出力の上限を 30,000 字とし、超える本文は出さずに終了コード 0 以外で返す（止まる）。今の最大は prd-spec の SKILL.md の 15,053 字（2026-12-09 に `wc -m` で測った）で、`[SKILL_DIR]` の置き換えで増える分を足しても半分ほど。上限はテスト F で照らし、超えたら本文を references に分ける（best-practices の段階的開示）。
+  - 出力は Bash の結果に全文が載る大きさに収める。Bash の結果に載るのは既定で約 30,000 字までで、超えた分はセッションのディレクトリのファイルに置かれ、モデルは Read で読み直す（[tools-reference](https://code.claude.com/docs/en/tools-reference) の Output limits）。そうなると作業ディレクトリの外の Read の経路に戻るので、`body` の出力の上限を 30,000 字とし、超える本文は出さずに終了コード 0 以外で返す（止まる）。今の最大は router の SKILL.md の 17,375 字（2026-12-26 に `wc -m` で測った）で、`[SKILL_DIR]` の置き換えで増える分を足しても 6 割ほど。上限はテスト F で照らし、超えたら本文を references に分ける（best-practices の段階的開示）。
   - 引数は `^[a-z0-9-]+$` に合い、ledger の隣（`../`）にそのディレクトリと `SKILL.md` があるときだけ受ける。それ以外は終了コード 0 以外で、理由を 1 行で返す。名前を固定の一覧と比べない（ディレクトリを読んで決める）。
-- 使う所：router の並びの 6（goal・design・test・implement・verify・audit）と playbook の 12、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
+- 使う所：router の並びの 6（goal・design・test・implement・verify・audit）と playbook の 11、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
 - 名前つき Workflow の呼び出し（`Workflow({ name: "loom:<name>-run" })`）と、Workflow の役に渡す `skillDir` は変えない。Skill tool を通らないため。
 
 ### 許可
@@ -300,7 +300,6 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 - router を除く全てのスキルに `agents/openai.yaml` を置き、`policy.allow_implicit_invocation: false` にする（[build-skills](https://learn.chatgpt.com/docs/build-skills)：置き場はスキルのディレクトリの `agents/openai.yaml`、既定は `true`、`false` なら Codex は依頼から暗黙には呼ばず、`$skill` の明示の呼び出しは残る）。中身は `policy` の 1 区画だけにし、`interface` と `dependencies` は置かない（どの欄が必須かは文書に無く、要るのは暗黙の呼び出しを止めることだけ）。
 - router には置かない（既定の `true` のまま）。
 - 置き場は `plugins/loom/skills/<dir>/agents/openai.yaml`。Codex の marketplace（`.agents/plugins/marketplace.json` の `./plugins/loom`）と `.codex-plugin/plugin.json` は変えない。`.agents/skills/<dir>` は symlink なので同じファイルが見える。前例は `plugins/notion/skills/notion-organize-knowledge/agents/openai.yaml`（`true` の例）。
-- prd-spec は `agents/` に役の手引き（`*.md`）を持つ。`openai.yaml` はその隣に置き、`*.md` を数える既存の検査（role-map との照合など）に入らないことをテストの担当が確かめる。fm-run は `agents/` を持たないので新しく作る。
 - Codex でも兄弟の本文は `body` で出す（node を流すだけ）。
 
 ### 名前つき Workflow の meta
@@ -308,7 +307,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 利用者の決定（2026-12-09）：#341 の中で、Workflow 9 本の `meta.description` と `whenToUse` を最小にし、呼び出し候補に残る文字を減らす。縮めた形は、Workflow の書き方の正本（[skill-writing-guide](../../../../skill-creator/skills/skill-creator-best-practices/references/skill-writing-guide.md#meta-の任意フィールドと-agent-の-opts) の `whenToUse`：args が無いと落ちる script は、どのスキルから呼ぶかと「直接は起動しない」を書く）から外れない形にする。
 
 - 名前で呼ぶのに要るのは `meta.name`（`<plugin>:<meta.name>` で解く）と、空でない literal の `meta.description` だけ。Claude Code は `meta` を `name` と `description` を持つ literal の object にすることを求め、literal でない値を含むと `/<name>` を補完から外す（[workflows](https://code.claude.com/docs/en/workflows) の Edit a saved script。description が無いときの振る舞いは書かれていない）。workflow plugin の runner は `meta requires name and description` で拒む（`dynamic-workflow-runner/scripts/runtime/source.mjs:38`）。
-- そこで `meta.name`・`phases`・`requirements`・`limits` は変えず、`meta.description` を `'<呼ぶスキルのディレクトリ名> の波を流す'`、`whenToUse` を `'<呼ぶスキルのディレクトリ名> から呼ぶ。直接は起動しない'` の 1 文ずつにする（例 `'goal の波を流す'` と `'goal から呼ぶ。直接は起動しない'`）。9 本はどれも args の波の行か workspace を要るので、全てに `whenToUse` を置く（今は prd-spec.js だけが持つ）。prd-spec.js の今の `whenToUse` にある呼び直しの手順は、prd-spec の SKILL.md の「## 中継」が正本で、写しだったので落とす。
+- そこで `meta.name`・`phases`・`requirements`・`limits` は変えず、`meta.description` を `'<呼ぶスキルのディレクトリ名> の波を流す'`、`whenToUse` を `'<呼ぶスキルのディレクトリ名> から呼ぶ。直接は起動しない'` の 1 文ずつにする（例 `'goal の波を流す'` と `'goal から呼ぶ。直接は起動しない'`）。どれも args の波の行か workspace を要るので、全てに `whenToUse` を置く。
 - 残る文字は 9 本で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は今のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
 - 既存の検査との関係：`tests/workflow-callers.test.mjs` は名前と Codex の分類だけを照らし、description を見ないので変えない。`tests/workflow-source-native-meta.test.mjs` と各スキルの meta のテスト（`loom-locate-workflow.test.mjs` など）は name・phases・requirements・limits を照らし、description を見ないので変えない。runner の `source.mjs` の空でない description の要求は満たす。
 
@@ -319,13 +318,13 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 | frontmatter | `name: router`、description（下の条件）。`disable-model-invocation`・`user-invocable`・`allowed-tools` は置かない |
 | 手順の頭 | 求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと `goal`・`design` を単体で使えることを返す。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
 | `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 6（goal・design・test・implement・verify・audit。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目にあれば、その名前を `body` に渡す。ほかの値は「## playbook」の行か [create.md](create.md) の手順で流す |
-| `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・prd-spec・fm-run の 12）。依頼が通しの依頼でなく、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う |
+| `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・fm-run の 11）。依頼が通しの依頼でなく、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う |
 
 description の条件：
 - 1,024 字以内（[best-practices](../../../../skill-creator/skills/skill-creator-best-practices/references/best-practices.md) の必須ルール）。要の用途を前に置く。
-- 通しの依頼の例と、索引の playbook の入口になる語（目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・ファイルの特定・status の読み出し・要求文書と仕様書・形式検証）を含む。prd-spec と fm-run の今の description が取っていた依頼（PRD・要件定義・仕様書・形式検証・SMT の語を含む依頼）を落とさない。依頼例を「」で書くときは兄弟の依頼例と同じ文にしない（E の重複の照合）。
+- 通しの依頼の例と、要求文書・仕様書だけの依頼の語、索引の playbook の入口になる語（目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・ファイルの特定・status の読み出し・形式検証）を含む。要求文書・仕様書と形式検証の依頼（PRD・要件定義・仕様書・形式検証・SMT の語を含む依頼）を落とさない。依頼例を「」で書くときは兄弟の依頼例と同じ文にしない（E の重複の照合）。
 - `対象外:` を持つ（1 体で 1 回で済む小さな変更、このリポジトリの差分・PR のレビュー）。
-- 語を含むかは静的なテストにしない。語が並んでいることは、その依頼で router が選ばれることの代理の指標でしかないため（[skill-design-patterns](../../../../../docs/design/skill-design-patterns.md#機械で確かめる) の、代理の指標を根拠にしない行）。選ばれることは trigger の eval で確かめる（[best-practices](../../../../skill-creator/skills/skill-creator-best-practices/references/best-practices.md) §6「description 最適化ループ」）。prd-spec の `evals/trigger-evals.json` を router の `evals/trigger-evals.json` に移し、索引の 12 と、通しの依頼の playbook のそれぞれに選ばれるべき依頼を 1 つ以上足す（移したのは #341 の「実装で変えるもの」）。移すときは全ての行のラベルを router の立場で判じ直す。prd-spec の負例でも、loom の別の流れに当たる依頼は router の正例になる（例：「仕様書どおりに UserService クラスを実装して」は prd-spec には負例、router には implement か create に振り分ける正例）。router の負例として残すのは、loom のどの流れにも当たらない依頼（description の `対象外:` に当たるものを含む）だけ。eval は LLM の実行なので `make test` には入れず、description を変えたときに流す。
+- 語を含むかは静的なテストにしない。語が並んでいることは、その依頼で router が選ばれることの代理の指標でしかないため（[skill-design-patterns](../../../../../docs/design/skill-design-patterns.md#機械で確かめる) の、代理の指標を根拠にしない行）。選ばれることは trigger の eval で確かめる（[best-practices](../../../../skill-creator/skills/skill-creator-best-practices/references/best-practices.md) §6「description 最適化ループ」）。prd-spec の `evals/trigger-evals.json` を router の `evals/trigger-evals.json` に移し、索引の全ての行と、通しの依頼の playbook のそれぞれに選ばれるべき依頼を 1 つ以上足す（移したのは #341 の「実装で変えるもの」）。移すときは全ての行のラベルを router の立場で判じ直す。prd-spec の負例でも、loom の別の流れに当たる依頼は router の正例になる（例：「仕様書どおりに UserService クラスを実装して」は prd-spec には負例、router には implement か create に振り分ける正例）。router の負例として残すのは、loom のどの流れにも当たらない依頼（description の `対象外:` に当たるものを含む）だけ。eval は LLM の実行なので `make test` には入れず、description を変えたときに流す。
 
 兄弟の frontmatter は `disable-model-invocation: true` を足すだけで、description は残す（利用者の `/` の一覧に出る。リポジトリの規則で必須）。description の中の「（loom）」は「（loom:router）」にする。
 
@@ -413,18 +412,18 @@ description の条件：
 |---|---|
 | `body audit` | 終了コード 0。1 行目が `SKILL_DIR=` と audit のディレクトリの実体の絶対 path。続く本文が audit の SKILL.md の frontmatter の後と、`[SKILL_DIR]` を置き換えたことを除いて一致し、`[SKILL_DIR]` が残らない。frontmatter の行（`name:`・`description:`）を含まない |
 | `body` を `.agents/skills/ledger` の symlink 越しの path と `plugins/loom/skills/ledger` の path の両方から流す | 1 行目の path が同じ実体を指す |
-| 12 の playbook と `loom` の全ての名前 | どれも終了コード 0 |
+| 11 の playbook と `loom` の全ての名前 | どれも終了コード 0 |
 | `body foo`（無いディレクトリ） | 終了コード 0 以外、理由の 1 行、本文を出さない |
 | `body ../x`・`body /etc`・`body audit/..`・`body Audit`・引数なし | 終了コード 0 以外、本文を出さない |
 | fixture：`SKILL.md` の無いディレクトリ | 終了コード 0 以外 |
-| 12 の playbook と `loom` の全ての名前 | 出力が 30,000 字以下 |
+| 11 の playbook と `loom` の全ての名前 | 出力が 30,000 字以下 |
 | fixture：frontmatter の後が 30,001 字の `SKILL.md` | 終了コード 0 以外、本文を出さない |
 
 **G. 名前つき Workflow の meta**
 
 | 入力 | 期待 |
 |---|---|
-| 本物の `plugins/loom/workflows/*.js` | どの `meta.description` も `^([a-z0-9-]+) の波を流す$` に、どの `whenToUse` も `^([a-z0-9-]+) から呼ぶ。直接は起動しない$` に合い、2 つの名前が同じで、そのディレクトリが `plugins/loom/skills/` にあり、そのスキルの SKILL.md が `loom:<meta.name>` の名前の呼び出しを持つ。`meta.name` の集合が今の 9 つ（`workflow-callers.test.mjs` の 8 と `prd-spec-run`）と等しい |
+| 本物の `plugins/loom/workflows/*.js` | どの `meta.description` も `^([a-z0-9-]+) の波を流す$` に、どの `whenToUse` も `^([a-z0-9-]+) から呼ぶ。直接は起動しない$` に合い、2 つの名前が同じで、そのディレクトリが `plugins/loom/skills/` にあり、そのスキルの SKILL.md が `loom:<meta.name>` の名前の呼び出しを持つ。`meta.name` の集合が今の 8 つ（`workflow-callers.test.mjs` の 8）と等しい |
 | fixture：description を長い文に戻す | 落ちる |
 | fixture：`whenToUse` を消す | 落ちる（書き方の正本の要求） |
 | fixture：description と `whenToUse` の名前が違う | 落ちる |
@@ -448,7 +447,7 @@ description の条件：
 | router を除く 18 のスキル | `agents/openai.yaml` を足す（`policy:` の下に `allow_implicit_invocation: false` だけ） |
 | `plugins/loom/workflows/*.js`（9 本） | `meta.description` を `'<呼ぶスキル> の波を流す'` に、`whenToUse` を `'<呼ぶスキル> から呼ぶ。直接は起動しない'` にする（prd-spec.js は置き換え、ほかの 8 本は足す） |
 | `prd-spec/evals/trigger-evals.json` | router の `evals/trigger-evals.json` に移し、全ての行のラベルを router の立場で判じ直し、索引の 12 と通しの依頼の流れに選ばれるべき依頼を足す |
-| `locate/evals/evals.json`・`fm-run/evals/evals.json`・`prd-spec/evals/evals.json` | 「<スキル> が発動し」の期待を「router が <playbook> に振り分け」に直す。手順と出力の期待は変えない |
+| `locate/evals/evals.json`・`fm-run/evals/evals.json`・`prd-spec/evals/evals.json` | 「<スキル> が発動し」の期待を「router が <playbook> に振り分け」に直す。手順と出力の期待は変えない。`prd-spec` の分は loom の `evals/evals.json` に移し、問いで止まる期待を、settle の問いと自律判断の開示に改めた |
 | `docs/design/verification-split.md:103` | fm-run の `disable-model-invocation` の欄を `true`（`loom:router` の playbook）に |
 | `plugins/loom/README.md` | 収録スキルの表（router だけを通常入口、ほかは playbook として `disable-model-invocation: true` と書く）、使い方を `/loom:router` に。`body` の allow rule（「許可」の「allow rule の形」の 1 つ）を書く |
 | `plugins/loom/.claude-plugin/plugin.json`・`plugins/loom/.codex-plugin/plugin.json`・`README.md`（直下） | 「router loom」を「router（`loom:router`）」に（2 つの plugin.json の共通欄は L2 が一致を照らす） |
@@ -481,7 +480,7 @@ description の条件：
 | 記録 | `PostToolUse`（Bash）で、`body` が実際に出した本文の `SKILL_DIR=` の行から名前を取り、`${CLAUDE_PLUGIN_DATA}/playbooks/<session_id>` に 1 行足す。subagent（`agent_id` がある）は除く | 拒まれた・失敗した `body` を数えない。会話の transcript は形式が内部のもので版ごとに変わると文書にあるので読まない。ledger の CLI は何も書かないまま保つ |
 | 戻す時 | `SessionStart` の `compact` | 圧縮の後の文脈に足せる。`PreCompact` の出力は要約への指示になり、本文は残らない |
 | 戻すもの | 新しく読んだ順に、丸ごと入る本文。入らない名前は `body` のコマンドだけを挙げる。本文は途中で切らない。2 本は別のプロセスが出すので、片方が欠けるか組が違うときに気づけるよう、各本の見出しに組の名前と出し直し方を書く | 索引と path だけでは、読み直すまで規則が効かない |
-| 上限 | 1 つの hook の出力の字数と本数を `playbook-memory.mjs` の `PART_LIMIT` と `PARTS` で決める。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。今の本数で最長の prd-spec まで入る。path を展開しないのは、量を install 先に依らせないため |
+| 上限 | 1 つの hook の出力の字数と本数を `playbook-memory.mjs` の `PART_LIMIT` と `PARTS` で決める。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。今の本数で最長の fm-run まで入る。path を展開しないのは、量を install 先に依らせないため |
 | router | 戻さない。最後の節まで文脈に無ければ `body loom` で出すよう 1 行で伝える | Claude Code 2.1.357 は 19,628 字の router の本文を全て付け直した。文書は各スキルの先頭の 5,000 tokens までとするので、版や本文の長さで欠けうる |
 | 失敗 | 終了状態 0 で何も出さない。記録の無いセッションにも出さない | 利用者の作業を止めない |
 

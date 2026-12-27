@@ -3,10 +3,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
+import { standingOf } from '../.agents/skills/draft/scripts/draft-core.mjs'
+import { elementDigests } from '../.agents/skills/flow/scripts/flow-core.mjs'
+import { baseFlow } from '../.agents/skills/flow/scripts/flow-fixture.mjs'
+import { canonicalJson, sha256 } from '../.agents/skills/settle/scripts/settle-core.mjs'
+import { seedTriageContracts } from './helpers/flow-triage-seed.mjs'
 import { seedProbeAnswer, seedSettleInputs } from './helpers/settle-seed.mjs'
 
 const CLI = path.resolve(import.meta.dirname, '../.agents/skills/settle/scripts/settle-cli.mjs')
@@ -317,7 +322,7 @@ test('推奨の 4 欄: 欠けた推奨・options に無い推奨は何も書か�
   assert.equal(status(ctx).questions[0].recommendation, none.recommendation)
 })
 
-test('answer（問いの停止 = Resume）: 回答を問いの裁定に写し、周を 1 つ使って complete まで進む', (t) => {
+test('answer（問いの停止 = Resume）: 候補の label の回答を問いの裁定に写し、周を 1 つ使って complete まで進む', (t) => {
   const ctx = setup(t, {}, 3)
   ingest(ctx, [question()])
   answer(ctx)
@@ -325,12 +330,12 @@ test('answer（問いの停止 = Resume）: 回答を問いの裁定に写し、
   assert.equal(answerCmd(ctx, []).code, 2, '欠けた問いは拒む')
   assert.equal(answerCmd(ctx, [{ id: 'RS-1', text: 'a' }, { id: 'RS-9', text: 'x' }]).code, 2, '知らない id は拒む')
   assert.deepEqual(counters(ctx), before, '拒んだら何も書かない')
-  const a = answerCmd(ctx, [{ id: 'RS-1', text: 'a にする' }])
+  const a = answerCmd(ctx, [{ id: 'RS-1', text: 'a' }])
   assert.equal(a.code, 0, a.err)
   assert.equal(a.json.by, 'user')
   const after = counters(ctx)
   assert.deepEqual(after, { ...before, rounds: before.rounds + 1 })
-  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS).resolutions[0].answer, 'a にする')
+  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS).resolutions[0].answer, 'a')
   const b = run('begin', '--state', ctx.state)
   assert.equal(b.json.stop, 'complete', JSON.stringify(b.json))
 })
@@ -400,4 +405,419 @@ test('推奨の 4 欄は、後の周で書き直した問いにも載る（契�
   assert.equal(answer(ctx).json.cause, 'question')
   const q = status(ctx).questions[0]
   assert.deepEqual([q.has_recommendation, q.recommendation, q.evidence, q.risk], [ADVICE.has_recommendation, ADVICE.recommendation, ADVICE.evidence, ADVICE.risk])
+})
+
+// ---------------- 引用・組・自由記述の回答（loom-p10-366 の設計 §1〜§3） ----------------
+
+const contracts = (ctx) => ['resolutions.json', 'status.json'].map((n) => { try { return readFileSync(path.join(ctx.state, 'out', 'settle', n), 'utf8') } catch { return null } })
+const resolutionsIn = (ctx) => readContract(ctx.state, KIND.SETTLE_RESOLUTIONS)?.resolutions ?? []
+const ruling = (ctx, id) => resolutionsIn(ctx).find((x) => x.id === id)
+const begin = (ctx) => {
+  const b = run('begin', '--state', ctx.state)
+  assert.equal(b.code, 0, b.err)
+  return b.json
+}
+// 今の束の意図を、裁定・決定・要素の ID か、組は 'pair' で引く。
+const intentOf = (ctx, key) => {
+  const hit = queryOf(ctx).intents.find((x) => (key === 'pair' ? x.kind === 'settle_pair' : /^I-[a-z]+-(.*)$/.exec(x.id)?.[1] === key))
+  assert.ok(hit, `束に ${key} の意図が無い: ${intentsOf(ctx).join(', ')}`)
+  return hit
+}
+const snapOf = (ctx, key) => {
+  const { file, start, end } = intentOf(ctx, key).readable_files[0]
+  return readFileSync(file, 'utf8').split('\n').slice(start - 1, end).join('\n')
+}
+// 今の束に、verdicts（ID か 'pair' → verdict）以外は合格を返して取り込む。
+const judge = (ctx, verdicts = {}) => {
+  const a = answer(ctx, Object.fromEntries(Object.entries(verdicts).map(([k, v]) => [intentOf(ctx, k).id, v])))
+  assert.equal(a.code, 0, a.err)
+  return a.json
+}
+const wave = (ctx, list, verdicts) => {
+  const g = ingest(ctx, list)
+  assert.equal(g.code, 0, g.err)
+  return judge(ctx, verdicts)
+}
+const reply = (ctx, rows, ...extra) => {
+  const a = answerCmd(ctx, Object.entries(rows).map(([id, text]) => ({ id, text })), ...extra)
+  assert.equal(a.code, 0, a.err)
+}
+// ingest が拒み（2）、契約（rounds・fails を含む）を変えないこと。
+const rejectsWithoutWriting = (ctx, list, pattern = /./) => {
+  const before = contracts(ctx)
+  const r = ingest(ctx, list)
+  assert.equal(r.code, 2, '拒まない')
+  assert.match(r.err, pattern)
+  assert.deepEqual(contracts(ctx), before, '拒んだのに契約が変わった')
+}
+const requestOf = (ctx) => `${ctx.state}.request.md`
+const answeredBy = (id, about, value, ...quotes) => ({ id, about, ruling: 'answered_by', value, cycle: 0, evidence: quotes.map((quote) => ({ file: 'request.md', ...(quote === null ? {} : { quote }) })) })
+const T1 = { open: 'O-T1' }
+
+// ---- §1 引用 ----
+
+for (const [what, quotes, passes] of [
+  ['依頼文に在る', ['q を決める'], true],
+  ['2 件のうち 1 件が依頼文に在る', ['q を決める', 'RS-1 の値'], true],
+  ['どこにも無い', ['承認は要らない'], false],
+  ['どの evidence も引用を持たない', [null, null], false],
+]) {
+  test(`answered_by の引用（${what}）: ${passes ? '検証に進む' : '何も書かずに拒み、直して出し直せば通る'}`, (t) => {
+    const ctx = setup(t)
+    const good = answeredBy('RS-1', T1, 'v', 'q を決める')
+    if (passes) assert.equal(wave(ctx, [answeredBy('RS-1', T1, 'v', ...quotes)]).stop, 'complete')
+    else {
+      rejectsWithoutWriting(ctx, [answeredBy('RS-1', T1, 'v', ...quotes)], /RS-1/)
+      assert.equal(wave(ctx, [good]).stop, 'complete')
+    }
+    assert.equal(status(ctx).rounds, 0)
+  })
+}
+
+test('answered_by の引用: 最後の周でも、拒否は周を使わず、直して出し直せば complete', (t) => {
+  const ctx = setup(t, {}, 1)
+  wave(ctx, [internal()], { 'RS-1': 'insufficient_grounds' })
+  assert.equal(status(ctx).rounds, 1)
+  rejectsWithoutWriting(ctx, [answeredBy('RS-1', T1, 'v', '無い文')])
+  assert.equal(wave(ctx, [answeredBy('RS-1', T1, 'v', 'q を決める')]).stop, 'complete')
+})
+
+test('precedent の evidence は照合元に無くても拒まない', (t) => {
+  const ctx = setup(t)
+  assert.equal(wave(ctx, [{ ...answeredBy('RS-1', T1, 'v', '過去の文書の文'), ruling: 'precedent' }]).stop, 'complete')
+})
+
+test('begin は resolver に、照合元の一覧・goal から引ける文・回答の記録と goal の契約の path を渡す', (t) => {
+  const ctx = setup(t)
+  const goalFile = path.join(ctx.state, 'out', 'goal', 'goal.json')
+  mkdirSync(path.dirname(goalFile), { recursive: true })
+  writeFileSync(goalFile, JSON.stringify({
+    schema: 1, text: '目標', version: 'gv1', criteria: [], constraints: [], unmet: [], sources: { request: '/r.md', decisions: null, spec: null },
+    goal: [{ id: 'G1', text: '成果の言い換え', cites: [{ source: 'request', quote: '引用した文' }] }], decisions: [{ id: 'D1', text: '会話で決めた文', cites: [] }],
+  }))
+  const b = begin(ctx)
+  assert.ok(b.sources?.some((x) => x.kind === 'request' && x.path === requestOf(ctx)), JSON.stringify(b.sources))
+  assert.deepEqual([...b.goal_quotes].sort(), ['会話で決めた文', '引用した文'].sort())
+  assert.equal(b.goal_file, goalFile)
+  assert.ok(path.isAbsolute(b.answers_file))
+})
+
+test('入力の文書が triage の後に変わっていれば、answered_by の ingest は拒む', (t) => {
+  const ctx = setup(t)
+  writeFileSync(requestOf(ctx), 'q を決める。書き換えた。')
+  rejectsWithoutWriting(ctx, [answeredBy('RS-1', T1, 'v', 'q を決める')])
+})
+
+// ---- §2 組 ----
+
+const decision = (id, targets, o = {}) => ({ id, topic: 't', value: `${id} の本文`, why: 'w', source: 'input', quote: 'q', ...(targets ? { targets } : {}), ...o })
+const PRD = { docs: ['requirements/a'], open: [] }
+const pairSetup = (t, limit = 2, o = {}) => setup(t, { ...PRD, decisions: [decision('D-1', ['承認']), decision('D-2', ['承認'])], ...o }, limit)
+const PAIR = { pair: ['D-1', 'D-2'] }
+const pairRuling = (o = {}, id = 'RS-1') => ({ id, about: PAIR, ruling: 'internal', value: '両立する読み', why: '整合', cycle: 0, ...o })
+const option = (label, o = {}) => ({ label, description: '', flow_effect: '', flow_refs: [], ...o })
+const ask = (id, about, options, o = {}) => ({ ...question(id, 'x', { ...ADVICE, recommendation: options[0].label }), about, options, ...o })
+const pairQuestion = (id = 'RS-1') => ask(id, PAIR, [option('承認あり', { supersedes: ['D-1'] }), option('承認なし', { supersedes: ['D-2'] })])
+const invalidOf = (ctx) => standingOf({ decisions: readContract(ctx.state, KIND.TRIAGE_DECISIONS).decisions, resolutions: resolutionsIn(ctx), items: status(ctx).items }).invalid
+// 組が落ちた後の周まで進める。
+const conflicted = (t, limit, o) => {
+  const ctx = pairSetup(t, limit, o)
+  assert.equal(begin(ctx).step, 'probe')
+  judge(ctx, { pair: 'conflict' })
+  return ctx
+}
+
+test('組: PRD の段でも、target を共有する依頼者の決定 2 件は 1 件の問いとして probe に出る。合格なら resolver なしで complete', (t) => {
+  const ctx = pairSetup(t)
+  assert.equal(begin(ctx).step, 'probe')
+  assert.equal(queryOf(ctx).intents.length, 1)
+  assert.ok(intentOf(ctx, 'pair').verdicts.includes('conflict'))
+  for (const text of ['D-1 の本文', 'D-2 の本文', '承認']) assert.ok(snapOf(ctx, 'pair').includes(text), text)
+  assert.equal(judge(ctx).stop, 'complete')
+  assert.deepEqual(resolutionsIn(ctx), [])
+})
+
+test('組: target を共有しない依頼者の決定だけなら、probe を起こさず complete', (t) => {
+  const ctx = pairSetup(t, 2, { decisions: [decision('D-1', ['承認']), decision('D-2', ['通知'])] })
+  assert.deepEqual([begin(ctx).stop, status(ctx).items], ['complete', []])
+})
+
+for (const verdict of ['conflict', 'undecided']) {
+  test(`組が ${verdict} で落ちたら、次の周の orders に組とメンバと理由が出る。無関係な裁定だけでは拒み、両立する読みの裁定が通れば、どちらの決定も有効なまま complete`, (t) => {
+    const ctx = pairSetup(t)
+    begin(ctx)
+    const { id } = intentOf(ctx, 'pair')
+    answer(ctx, { [id]: verdict === 'conflict' ? verdict : null }, verdict === 'conflict' ? {} : { undecided: [id] })
+    const b = begin(ctx)
+    assert.equal(b.step, 'resolver')
+    assert.deepEqual(b.orders.map((x) => [x.kind, x.id, x.order, x.reason, x.members]), [['pair', 'D-1+D-2', 'rework', verdict, ['D-1', 'D-2']]])
+    rejectsWithoutWriting(ctx, [{ ...pairRuling(), about: { finding: '別の指摘' } }])
+    assert.equal(wave(ctx, [pairRuling()]).stop, 'complete')
+    assert.deepEqual(invalidOf(ctx), [])
+  })
+}
+
+test('組: 一方を覆す裁定が通れば complete になり、覆された決定だけが無効になる', (t) => {
+  const ctx = conflicted(t)
+  assert.equal(wave(ctx, [pairRuling({ supersedes: ['D-2'] })]).stop, 'complete')
+  assert.deepEqual(invalidOf(ctx), ['D-2'])
+})
+
+test('組: 前の周に合格した裁定と今回の裁定を合わせて残り 1 件なら、ingest は拒まない', (t) => {
+  const ctx = setup(t, { ...PRD, open: [{ id: 'O-T1', text: '保存先は', searched: '入力' }], decisions: ['D-1', 'D-2', 'D-3'].map((id) => decision(id, ['承認'])) }, 3)
+  wave(ctx, [{ ...internal(), supersedes: ['D-2'] }], { pair: 'conflict' })
+  assert.deepEqual(begin(ctx).orders.map((x) => x.kind), ['pair'])
+  assert.equal(wave(ctx, [{ ...internal('RS-2'), about: { finding: '承認の扱い' }, supersedes: ['D-3'] }]).stop, 'complete')
+  assert.deepEqual(invalidOf(ctx), ['D-2', 'D-3'])
+})
+
+test('組の問いに候補の label で答えると、その候補の supersedes が裁定に移り、検証を起こさず complete', (t) => {
+  const ctx = conflicted(t)
+  assert.equal(wave(ctx, [pairQuestion()]).cause, 'question')
+  assert.deepEqual(invalidOf(ctx), [], '答える前は、どちらも有効')
+  reply(ctx, { 'RS-1': '承認あり' })
+  assert.equal(begin(ctx).stop, 'complete')
+  assert.deepEqual([ruling(ctx, 'RS-1').answer, ruling(ctx, 'RS-1').supersedes], ['承認あり', ['D-1']])
+  assert.deepEqual(invalidOf(ctx), ['D-1'])
+})
+
+test('候補の supersedes は今ある決定の ID だけ。無い ID と裁定の ID は拒み、直せば通る', (t) => {
+  const ctx = conflicted(t)
+  for (const bad of ['D-9', 'RS-3', 'RS-1']) rejectsWithoutWriting(ctx, [ask('RS-1', PAIR, [option('承認あり', { supersedes: [bad] })])])
+  assert.equal(wave(ctx, [pairQuestion()]).cause, 'question')
+})
+
+test('init は、targets の無い決定を untargeted に挙げる（組で見ていないことを示す）', (t) => {
+  const ctx = pairSetup(t, 2, { decisions: [decision('D-1', ['承認']), decision('D-4'), decision('D-5', [])] })
+  assert.deepEqual(run('init', '--state', ctx.state).json.untargeted, ['D-4', 'D-5'])
+})
+
+const DEADLINE = [{ id: 'O-T1', text: '期限は', searched: '入力', targets: ['期限'] }]
+test('問いの写しには、触れる target を持つ決定だけが載る（覆す裁定があればその ID も）。digest は変わらず、答えても項目は増えない', (t) => {
+  const make = (targets) => {
+    const ctx = setup(t, { ...PRD, open: DEADLINE, decisions: [decision('D-1', targets)] }, 2)
+    assert.equal(ingest(ctx, [question()]).code, 0)
+    return ctx
+  }
+  const [hit, miss] = [make(['期限']), make(['通知'])]
+  assert.ok(snapOf(hit, 'RS-1').includes('D-1 の本文'), '触れる決定が載らない')
+  assert.ok(!snapOf(miss, 'RS-1').includes('D-1 の本文'), '触れない決定が載る')
+  assert.equal(item(hit, 'RS-1').digest, item(miss, 'RS-1').digest)
+  judge(hit)
+  const items = status(hit).items.length
+  reply(hit, { 'RS-1': 'a' })
+  assert.deepEqual([begin(hit).stop, status(hit).items.length], ['complete', items])
+
+  const over = setup(t, { ...PRD, open: DEADLINE, decisions: [decision('D-1', ['期限'])] })
+  ingest(over, [question(), { ...internal('RS-2'), about: { decision: 'D-1' }, supersedes: ['D-1'] }])
+  assert.ok(snapOf(over, 'RS-1').includes('RS-2'), '覆す裁定の ID が無い')
+})
+
+test('問いの写し: 裁定の targets と、候補の flow_refs の要素（ID と label を同じものとして扱う）に触れる決定も載る', (t) => {
+  const ctx = setup(t, { decisions: [decision('D-1', ['保存']), decision('D-2', ['S1']), decision('D-3', ['読む']), decision('D-4', ['通知'])] })
+  ingest(ctx, [{ ...ask('RS-1', T1, [option('a', { flow_refs: ['S1'] })]), targets: ['保存'] }])
+  const snap = snapOf(ctx, 'RS-1')
+  assert.deepEqual(['D-1', 'D-2', 'D-3', 'D-4'].filter((id) => snap.includes(`${id} の本文`)), ['D-1', 'D-2', 'D-3'])
+})
+
+test('要素の写しには、constraints と出典の決定・要素を target に持つ決定の本文が載る。要素の digest は変わらない', (t) => {
+  const ctx = setup(t, {
+    decisions: [decision('D-1'), decision('D-2', ['S1']), decision('D-3', ['読む']), decision('D-4', ['通知']), decision('D-5')],
+    flowEdit: (f) => { const s1 = f.elements.find((e) => e.id === 'S1'); s1.constraints = ['D-1']; s1.source = [{ decision: 'D-5' }] },
+  })
+  ingest(ctx, [internal()])
+  const snap = snapOf(ctx, 'S1')
+  assert.deepEqual(['D-1', 'D-2', 'D-3', 'D-4', 'D-5'].filter((id) => snap.includes(`${id} の本文`)), ['D-1', 'D-2', 'D-3', 'D-5'])
+  assert.equal(item(ctx, 'S1').digest, elementDigests(readContract(ctx.state, KIND.FLOW)).S1)
+})
+
+// ---- §3 自由記述の回答 ----
+
+const DAYS = ['30 日', '上限なし']
+const dayQuestion = (id = 'RS-1', about = T1, o = {}) => ask(id, about, DAYS.map((label) => option(label)), o)
+const FREE = '30 日。ただし管理職は 60 日'
+const fitted = (id = 'RS-1', about = T1) => answeredBy(id, about, '一般は 30 日、管理職は 60 日', '管理職は 60 日')
+// 問い RS-1 が検証を通って回答を待つところまで進める。
+const asked = (t, limit = 2, list = [dayQuestion()], o = {}) => {
+  const ctx = setup(t, o, limit)
+  assert.equal(wave(ctx, list).cause, 'question')
+  return ctx
+}
+
+for (const text of ['30 日', ' 30 日 ', '30  日']) {
+  test(`候補の label の回答（${JSON.stringify(text)}）: label そのものを裁定に写し、resolver を起こさず complete`, (t) => {
+    const ctx = asked(t)
+    reply(ctx, { 'RS-1': text })
+    assert.equal(ruling(ctx, 'RS-1').answer, '30 日')
+    assert.equal(begin(ctx).stop, 'complete')
+  })
+}
+
+test('自由記述の回答: 裁定に写さず、文・問い・候補を次の指定に渡す。書き直しの写しに問い・候補・回答の文が載り、合格すれば回答の文が裁定に残る', (t) => {
+  const ctx = asked(t)
+  const before = resolutionsIn(ctx)
+  reply(ctx, { 'RS-1': FREE })
+  assert.deepEqual(resolutionsIn(ctx), before)
+  assert.equal(item(ctx, 'RS-1').fails, 0)
+  const b = begin(ctx)
+  assert.equal(b.step, 'resolver')
+  assert.deepEqual(b.orders.map((x) => [x.id, x.order, x.answer, x.question?.text, x.options?.map((o) => o.label)]), [['RS-1', 'answer', FREE, 'どちら？', DAYS]])
+  // 問い返しと、CLI が付ける answer を書いた裁定は拒む。どこにも無い引用も拒む。
+  rejectsWithoutWriting(ctx, [dayQuestion()])
+  rejectsWithoutWriting(ctx, [{ ...fitted(), answer: FREE }])
+  rejectsWithoutWriting(ctx, [answeredBy('RS-1', T1, 'v', '管理職は 90 日')])
+  const g = ingest(ctx, [{ ...fitted(), evidence: [{ file: b.answers_file, quote: '管理職は 60 日' }] }])
+  assert.equal(g.code, 0, g.err)
+  for (const part of ['どちら？', '上限なし', FREE]) assert.ok(snapOf(ctx, 'RS-1').includes(part), part)
+  assert.equal(ruling(ctx, 'RS-1').answer, FREE)
+  const { resolutions, resolutions_digest: digest } = readContract(ctx.state, KIND.SETTLE_RESOLUTIONS)
+  assert.equal(digest, sha256(canonicalJson(resolutions)))
+  assert.equal(judge(ctx).stop, 'complete')
+})
+
+test('自由記述の「保留」: 保持規則に書き直してよく、回答の文は載らない。値と読んで落ちた後の直しにも回答の文が渡り、保持規則に直せる', (t) => {
+  const direct = asked(t)
+  reply(direct, { 'RS-1': '保留' })
+  assert.equal(begin(direct).step, 'resolver')
+  assert.equal(wave(direct, [hold()]).stop, 'complete')
+  assert.equal(Object.hasOwn(ruling(direct, 'RS-1'), 'answer'), false)
+
+  const late = asked(t)
+  reply(late, { 'RS-1': '保留' })
+  assert.equal(begin(late).step, 'resolver')
+  wave(late, [answeredBy('RS-1', T1, '30 日', '保留')], { 'RS-1': 'mapping' })
+  assert.deepEqual(begin(late).orders.map((x) => [x.id, x.order, x.answer]), [['RS-1', 'rework', '保留']])
+  assert.equal(wave(late, [hold()]).stop, 'complete')
+})
+
+test('2 つの問いに label と自由記述が混ざった回答: label だけを写し、自由記述だけを次の指定に出す。別の問いの回答の文も引ける', (t) => {
+  const open = ['O-T1', 'O-T2'].map((id) => ({ id, text: '期限は', searched: '入力' }))
+  const two = [dayQuestion(), dayQuestion('RS-2', { open: 'O-T2' })]
+  const mixed = asked(t, 2, two, { open })
+  reply(mixed, { 'RS-1': '上限なし', 'RS-2': FREE })
+  assert.deepEqual(['RS-1', 'RS-2'].map((id) => ruling(mixed, id).answer), ['上限なし', undefined])
+  assert.deepEqual(begin(mixed).orders.map((x) => x.id), ['RS-2'])
+  assert.equal(wave(mixed, [fitted('RS-2', { open: 'O-T2' })]).stop, 'complete')
+
+  const other = asked(t, 2, two, { open })
+  reply(other, { 'RS-1': FREE, 'RS-2': '1 つ目と同じ' })
+  assert.equal(begin(other).step, 'resolver')
+  assert.equal(wave(other, [fitted(), fitted('RS-2', { open: 'O-T2' })]).stop, 'complete')
+})
+
+test('自律判断（--by judgment）でも分岐は同じで、回答の記録に出どころが残る', (t) => {
+  const label = asked(t)
+  reply(label, { 'RS-1': '30 日' }, '--by', 'judgment', '--ref', 'judgment:J-1')
+  assert.equal(begin(label).stop, 'complete')
+  const free = asked(t)
+  reply(free, { 'RS-1': FREE }, '--by', 'judgment', '--ref', 'judgment:J-1')
+  const b = begin(free)
+  assert.equal(b.step, 'resolver')
+  assert.deepEqual(JSON.parse(readFileSync(b.answers_file, 'utf8')).map((x) => [x.id, x.text, x.kind, x.by, x.ref]), [['RS-1', FREE, 'ruling', 'judgment', 'judgment:J-1']])
+})
+
+test('空白を畳むと同じになる label の候補が 2 つある問いは、何も書かずに拒む', (t) => {
+  const ctx = setup(t)
+  rejectsWithoutWriting(ctx, [ask('RS-1', T1, [option('30 日'), option('30  日')])])
+  assert.equal(wave(ctx, [dayQuestion()]).cause, 'question')
+})
+
+test('label の回答: 裁定が元から持つ supersedes と候補の分の和を、重複なしで書く', (t) => {
+  const ctx = asked(t, 2, [ask('RS-1', T1, [option('a', { supersedes: ['D-1', 'D-2'] })], { supersedes: ['D-1'] })], { decisions: [decision('D-1'), decision('D-2')] })
+  reply(ctx, { 'RS-1': 'a' })
+  assert.deepEqual([...ruling(ctx, 'RS-1').supersedes].sort(), ['D-1', 'D-2'])
+})
+
+// ---- 周のたどり（設計 §3「周の数え方」。上限は既定の 2 = 初回と 2 回の再試行） ----
+
+// 手順は [種類, 値...]。wave: 裁定の提出と、落とす項目。reply: 回答。最後の停止を比べる。
+const FIT_PAIR = fitted('RS-1', PAIR)
+const WALKS = [
+  ['問い 1 つに label', {}, [['wave', [dayQuestion()]], ['reply', { 'RS-1': '30 日' }]], 'complete'],
+  ['問い 1 つに自由記述', {}, [['wave', [dayQuestion()]], ['reply', { 'RS-1': FREE }], ['wave', [fitted()]]], 'complete'],
+  ['自由記述の書き直しが 1 度落ちて直る', {}, [['wave', [dayQuestion()]], ['reply', { 'RS-1': FREE }], ['wave', [fitted()], { 'RS-1': 'mapping' }], ['wave', [fitted()]]], 'complete'],
+  ['自由記述の書き直しが続けて落ちる', {}, [['wave', [dayQuestion()]], ['reply', { 'RS-1': FREE }], ['wave', [fitted()], { 'RS-1': 'mapping' }], ['wave', [fitted()], { 'RS-1': 'mapping' }]], 'cycle_limit'],
+  ['問いが 1 度落ちてから label', {}, [['wave', [dayQuestion()], { 'RS-1': 'decidable' }], ['wave', [dayQuestion()]], ['reply', { 'RS-1': '30 日' }]], 'complete'],
+  ['問いが 1 度落ちてから自由記述の書き直しも落ちる', {}, [['wave', [dayQuestion()], { 'RS-1': 'decidable' }], ['wave', [dayQuestion()]], ['reply', { 'RS-1': FREE }], ['wave', [fitted()], { 'RS-1': 'mapping' }]], 'cycle_limit'],
+  ['組の矛盾を裁定で閉じる', 'pair', [['pair'], ['wave', [pairRuling()]]], 'complete'],
+  ['組の裁定が 1 度落ちて直る', 'pair', [['pair'], ['wave', [pairRuling()], { 'RS-1': 'insufficient_grounds' }], ['wave', [pairRuling()]]], 'complete'],
+  ['組の裁定が毎周落ちる', 'pair', [['pair'], ['wave', [pairRuling()], { 'RS-1': 'insufficient_grounds' }], ['wave', [pairRuling()], { 'RS-1': 'insufficient_grounds' }]], 'cycle_limit'],
+  ['組の矛盾を問いにして label', 'pair', [['pair'], ['wave', [pairQuestion()]], ['reply', { 'RS-1': '承認なし' }]], 'complete'],
+  ['組の矛盾を問いにして自由記述（組と問いを 1 件の書き直しで満たす）', 'pair', [['pair'], ['wave', [pairQuestion()]], ['reply', { 'RS-1': '管理職は 60 日、ほかは承認あり' }], ['wave', [FIT_PAIR]]], 'complete'],
+  ['組の問いが 1 度落ちる', 'pair', [['pair'], ['wave', [pairQuestion()], { 'RS-1': 'conflict' }], ['wave', [pairQuestion()]]], 'cycle_limit'],
+  ['問いと組、label', 'both', [['wave', [dayQuestion('RS-2')], { pair: 'conflict' }], ['wave', [pairRuling()]], ['reply', { 'RS-2': '30 日' }]], 'complete'],
+  ['問いと組、自由記述', 'both', [['wave', [dayQuestion('RS-2')], { pair: 'conflict' }], ['wave', [pairRuling()]], ['reply', { 'RS-2': FREE }], ['wave', [fitted('RS-2')]]], 'complete'],
+  ['問いと組、自由記述の書き直しが落ちる', 'both', [['wave', [dayQuestion('RS-2')], { pair: 'conflict' }], ['wave', [pairRuling()]], ['reply', { 'RS-2': FREE }], ['wave', [fitted('RS-2')], { 'RS-2': 'mapping' }]], 'cycle_limit'],
+]
+for (const [what, kind, steps, want] of WALKS) {
+  test(`周のたどり（${what}）: ${want}`, (t) => {
+    const ctx = kind === 'pair' ? pairSetup(t) : kind === 'both' ? pairSetup(t, 2, { open: [{ id: 'O-T1', text: '期限は', searched: '入力' }] }) : setup(t, {}, 2)
+    steps.forEach(([op, arg, verdicts], i) => {
+      const b = begin(ctx)
+      if (op === 'reply') {
+        assert.equal(b.cause, 'question', `手 ${i + 1}: 回答待ちでない: ${JSON.stringify(b)}`)
+        reply(ctx, arg)
+      } else if (op === 'pair') {
+        assert.equal(b.step, 'probe', `手 ${i + 1}`)
+        judge(ctx, { pair: 'conflict' })
+      } else {
+        assert.equal(b.step, 'resolver', `手 ${i + 1}: resolver の番でない: ${JSON.stringify(b)}`)
+        wave(ctx, arg, verdicts)
+      }
+    })
+    const end = begin(ctx)
+    assert.equal(end.step, null)
+    assert.equal(end.stop === 'complete' ? 'complete' : end.cause, want)
+  })
+}
+
+// ---- settle の裁定が flow に入る（本物の flow の CLI と往復する） ----
+
+const FLOW_CLI = path.resolve(import.meta.dirname, '../.agents/skills/flow/scripts/flow-cli.mjs')
+const flow = (...args) => {
+  const r = spawnSync(process.execPath, [FLOW_CLI, ...args], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)
+}
+function withFlow(t, limit = 5) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'settle-flow-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  const ctx = { d, state: path.join(d, 'state') }
+  seedTriageContracts(ctx.state, { open: [{ id: 'O-T1', text: '期限は', searched: '入力' }], decisions: [decision('D-1')] })
+  flow('init', '--state', ctx.state)
+  const { kinds, closure, elements, open } = baseFlow()
+  assert.equal(flow('check', '--state', ctx.state, '--result', put(d, 'flow.json', { kinds, closure, elements, open })).stop, 'complete')
+  const i = run('init', '--state', ctx.state, '--limit', String(limit))
+  assert.equal(i.code, 0, i.err)
+  return ctx
+}
+
+test('flow との往復: 自由記述を当てはめた値と、保持規則の停止への回答は組み直しの波に入る。保留の保持規則は入らない', (t) => {
+  const answersAfter = (ctx) => {
+    assert.equal(status(ctx).stopped?.stop, 'complete', JSON.stringify(status(ctx).stopped))
+    const b = flow('begin', '--state', ctx.state)
+    return [b.purpose ?? null, (b.reflect?.answers ?? []).map((x) => [x.id, x.value, x.answer])]
+  }
+  const free = withFlow(t)
+  wave(free, [dayQuestion()])
+  reply(free, { 'RS-1': FREE })
+  assert.equal(begin(free).step, 'resolver')
+  wave(free, [fitted()])
+  assert.deepEqual(answersAfter(free), ['reframe', [['RS-1', '一般は 30 日、管理職は 60 日', FREE]]])
+
+  const ruled = withFlow(t)
+  ingest(ruled, [hold()])
+  judge(ruled)
+  assert.equal(wave(ruled, [hold()], { 'RS-1': 'value_as_method' }).cause, 'hold_failed')
+  reply(ruled, { 'RS-1': '既定のまま' })
+  wave(ruled, [internal()])
+  assert.equal(ruling(ruled, 'RS-1').answer, '既定のまま')
+  assert.deepEqual(answersAfter(ruled), ['reframe', [['RS-1', 'v', '既定のまま']]])
+
+  const held = withFlow(t)
+  wave(held, [dayQuestion()])
+  reply(held, { 'RS-1': '保留' })
+  assert.equal(begin(held).step, 'resolver')
+  wave(held, [hold()])
+  assert.deepEqual(answersAfter(held), [null, []])
 })

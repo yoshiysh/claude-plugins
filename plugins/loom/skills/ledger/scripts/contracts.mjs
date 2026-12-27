@@ -813,6 +813,8 @@ export const TRIAGE_SCHEMA = obj({
   units: list(TRIAGE_UNIT),
   covers: TRIAGE_COVERS,
   plan_sha256: text,
+  // 引用の照合元の入力（request はちょうど 1 行で、書く側の triage が守る）。読むのは api.mjs の inputTexts。
+  sources: list(obj({ kind: { type: 'string', enum: ['request', 'fixed', 'existing'] }, key: text, path: text, sha256: text }, ['key'])),
 })
 export const TRIAGE_STATUS_SCHEMA = statusSchema({
   units: list(TRIAGE_UNIT),
@@ -880,7 +882,7 @@ const SETTLE_RESOLUTION = obj({
   supersedes: list(text),
   layer: str, targets: list(text), kind: { type: 'string', enum: ['invariant'] },
   question: obj({ header: text, text, searched: str }),
-  options: list(obj({ label: text, description: str, flow_effect: str, decision_text: str, flow_refs: list(text) }, ['flow_effect', 'decision_text', 'flow_refs'])),
+  options: list(obj({ label: text, description: str, flow_effect: str, decision_text: str, flow_refs: list(text), supersedes: list(text) }, ['flow_effect', 'decision_text', 'flow_refs', 'supersedes'])),
   answer: str,
   hold: obj({ rule: text, issue_draft: str, item_ids: list(text) }),
   upstream_revision: str,
@@ -896,11 +898,13 @@ export const SETTLE_STATUS_SCHEMA = statusSchema({
   resolutions_digest: orNull(text),
   decisions_digest: orNull(text),
   bundle: orNull(obj({ id: text, resolutions_digest: text, decisions_digest: text, items: list(text), static_failed: list(text) })),
-  // 項目: kind は resolution（裁定。id は RS-n）・decision（intake の既定・先例・不変条件。D-n）・element（flow の要素の出典）。
+  // 項目: kind は resolution（裁定。id は RS-n）・decision（intake の既定・先例・不変条件。D-n）・element（flow の要素の出典）・
+  // pair（矛盾しうる決定の組。id はメンバの ID を + でつないだもの、members はメンバの ID）。
   // state は ruled（検証前）・verified・failed。fails は連続した不合格の回数（合格で 0）。form は今の種類、prev_kind は前の周の種類。
   items: list(obj({
-    kind: { type: 'string', enum: ['resolution', 'decision', 'element'] },
+    kind: { type: 'string', enum: ['resolution', 'decision', 'element', 'pair'] },
     id: text,
+    members: list(text),
     state: { type: 'string', enum: ['ruled', 'verified', 'failed'] },
     fails: int0,
     form: { type: 'string', enum: [...SETTLE_FORMS] },
@@ -908,7 +912,7 @@ export const SETTLE_STATUS_SCHEMA = statusSchema({
     reason: str,
     cycle: int0,
     digest: orNull(text),
-  })),
+  }, ['members'])),
   reflect: list(text),
   integrity: list(str),
 })

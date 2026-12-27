@@ -5,8 +5,8 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
-import { DOC_KEY, MAX_CHECK_REWORK, STAGES, codesOf, docsProblems, domainAspects, planCheck, sha256, stageProblems } from './triage-core.mjs'
+import { KIND, LedgerError, goalQuotes, openLedger, readContract, readInputs } from '../../ledger/scripts/api.mjs'
+import { DOC_KEY, MAX_CHECK_REWORK, STAGES, codesOf, docsProblems, domainAspects, planCheck, quoteFindings, sha256, stageProblems } from './triage-core.mjs'
 import { collectPrecedent } from './precedent.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -121,7 +121,12 @@ function cmdInit(o) {
   const H = ledgerOf(o)
   const prec = collectPrecedent(past.map((p) => path.resolve(p)), { self: path.resolve(stateArg) })
   // 何かを消す前に読む（読めない入力で止まったとき、前の run の契約と status を半端に残さない。入力は stateDir の外）。
-  const fixed_sha = fixed.map((f) => ({ key: f.key, sha256: sha256(readFileSync(f.file)) })).sort((a, b) => (a.key < b.key ? -1 : 1))
+  // sources は引用の照合元。ingest と後の段が、同じ版の入力と照らしていることを sha256 で確かめる。
+  const byKey = (a, b) => (a.key < b.key ? -1 : 1)
+  const read = (kind, file) => ({ kind, path: path.resolve(file), sha256: sha256(readFileSync(file)) })
+  const keyedSources = (kind, list) => list.map((f) => ({ ...read(kind, f.file), key: f.key })).sort(byKey)
+  const sources = [read('request', request), ...keyedSources('fixed', fixed), ...keyedSources('existing', revise)]
+  const fixed_sha = sources.filter((s) => s.kind === 'fixed').map((s) => ({ key: s.key, sha256: s.sha256 }))
   return H.withLock(() => {
     let prev
     try {
@@ -132,7 +137,7 @@ function cmdInit(o) {
     }
     for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
     for (const f of [FINDINGS, RESULT, LAUNCH]) if (H.ownExists(f)) H.removeOwn(f)
-    H.writeOwn(INPUT, JSON.stringify({ stage, goal, request: path.resolve(request), existing: [...fixed.map((f) => ({ key: f.key, fixed: true })), ...revise.map((f) => ({ key: f.key, fixed: false }))].sort((a, b) => (a.key < b.key ? -1 : 1)), precedent: prec.rows, skipped: prec.skipped }, null, 1))
+    H.writeOwn(INPUT, JSON.stringify({ stage, goal, request: path.resolve(request), existing: sources.filter((s) => s.kind !== 'request').map((s) => ({ key: s.key, fixed: s.kind === 'fixed', path: s.path })).sort(byKey), sources, precedent: prec.rows, skipped: prec.skipped }, null, 1))
     H.writeContract(FILES.status, { ...statusBase(), agents_total: prev ? prev.agents_total : 0, fixed_sha })
     return { ok: true, stage, goal_version: goal.version, fixed: fixed_sha.length, precedent: prec.rows.length, skipped: prec.skipped.length }
   })
@@ -208,12 +213,16 @@ function cmdIngest(o) {
     const shape = shapeProblems(r)
     if (shape.length) reject(`intake の結果の形が違う（契約は書いていない）: ${shape.join(' / ')}`)
     const input = JSON.parse(H.readOwn(INPUT))
+    const { texts, changes, missing } = readInputs(input.sources.map((s) => ({ path: s.path, sha: s.sha256 })))
+    const moved = [...changes, ...missing].map((x) => x.path)
+    if (moved.length) reject(`init の後に入力が変わった（契約は書いていない）: ${moved.join(', ')}（init からやり直す）`)
     const checked = planCheck({ plan: r.plan, decisions: r.decisions, open: r.open, aspects: aspectsOf() })
     const findings = [...checked.findings]
     if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of docsProblems(checked.units, input.existing)) findings.push({ c: 'PLAN_DOCS', d: 'plan', a: [m] })
     if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of stageProblems(r.plan, input.stage)) findings.push({ c: 'PLAN_STAGE', d: 'plan', a: [m] })
+    findings.push(...quoteFindings(r.decisions, [...Object.values(texts), ...goalQuotes(input.goal)]))
     const planSha = sha256(JSON.stringify(r.plan))
-    const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent, units: checked.units, covers: checked.covers, plan_sha256: planSha }
+    const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent, units: checked.units, covers: checked.covers, plan_sha256: planSha, sources: input.sources }
     // 契約のスキーマに合わない結果（欠けた欄・enum 違い・余分な欄）も検査落ちとして差し戻す。intake が直せる誤りで、回数と上限が効く。
     if (!findings.length) {
       try {

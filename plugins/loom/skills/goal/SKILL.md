@@ -6,7 +6,7 @@ description: >
   引用元が後で変わったら next で照らし直す。「作業の前に目標と受け入れ基準を固定して」「この目標が依頼を全て受け止めているか照合して」
   「依頼文を直したので目標を照らし直して」のような依頼と、loom:router・loom:audit・loom:design が目標の契約を要るときに使うこと
   （Use when fixing cited goals, criteria, and constraints from a request and checking that every requested outcome is covered, before design or audit）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象の検査（loom:audit）、設計・実装、要求文書・仕様書の作成（prd-spec）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼と要求文書・仕様書の作成（loom:router）、対象の検査（loom:audit）、設計・実装。
 disable-model-invocation: true
 ---
 

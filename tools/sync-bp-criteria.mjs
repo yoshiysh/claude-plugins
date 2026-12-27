@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CRITERIA_DIR, CRITERIA_FILES } from '../plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/constants.mjs';
-import { CARRY_SUFFIX, carryPathOf, carryShapeOk } from '../plugins/loom/skills/prd-spec/scripts/doc_check.mjs';
+import { CARRY_SUFFIX, carryPathOf, carryShapeOk } from '../plugins/loom/skills/draft/scripts/doc-checks.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = path.join('plugins', 'skill-creator', 'skills', 'skill-creator-best-practices');
@@ -121,7 +121,7 @@ export function closure(root = REPO_ROOT) {
       else set.add(r.rel);
     }
   }
-  // 開いた TBD の正本は文書の隣にある（prd-spec の規約）。写しに無いと、配布先で本文の TBD ID の定義を読めない。
+  // 開いた TBD の正本は文書の隣にある（loom の draft の規約）。写しに無いと、配布先で本文の TBD ID の定義を読めない。
   for (const rel of [...set]) if (rel.endsWith('.md') && present.has(carryPathOf(rel))) set.add(carryPathOf(rel));
   for (const rel of set) if (rel.endsWith(CARRY_SUFFIX) && body(path.join(root, DOCS, rel)) === null) problems.push({ kind: 'malformed', path: rel });
   return { files: [...set].sort(), problems };

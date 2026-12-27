@@ -44,7 +44,7 @@ test('specIdsOf: 行頭・箇条書き・見出しの直後の ID だけを宣�
 })
 
 test('specIdsOf: draft の仕様の形（#### 見出しの項目）から項目の ID だけを読み、本文の行頭の要求 ID・表・コードフェンスを読まない', (t) => {
-  const fixture = new URL('../../prd-spec/tests/fixtures/workspace/specifications-auth.md', import.meta.url).pathname
+  const fixture = new URL('../../draft/scripts/fixtures/specifications-auth.md', import.meta.url).pathname
   assert.deepEqual(specIdsOf([fixture]).map((x) => x.id), ['SP-AUTH-001', 'SP-AUTH-002'])
   const d = tmp(t)
   const f = putFile(d, 'f.md', 'PR-X-1 を実現する。\n```\n- SP-IN-1 フェンスの中\n```\nSP-MARK-1 [不変条件] 印付きの行頭\n| SP-T-1 | 表 |\n')

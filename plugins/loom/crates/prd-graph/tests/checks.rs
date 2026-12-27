@@ -24,8 +24,8 @@ fn codes(f: &CheckFacts) -> Vec<(&'static str, Vec<String>)> {
 }
 
 #[test]
-fn ids_in_follows_the_word_boundary_of_doc_check() {
-    // doc_check の ID_IN_TEXT（\b）と同じく、直前の `-` は語頭として許し、英数字は許さない。
+fn ids_in_follows_the_word_boundary_of_doc_checks() {
+    // doc-checks.mjs の ID_IN_TEXT（\b）と同じく、直前の `-` は語頭として許し、英数字は許さない。
     assert_eq!(
         ids_in("SP-A-001 と PR-B-02、XSP-A-001、SP-A-001x、x-SP-C-003、RUN048"),
         vec!["SP-A-001", "PR-B-02", "SP-C-003"]

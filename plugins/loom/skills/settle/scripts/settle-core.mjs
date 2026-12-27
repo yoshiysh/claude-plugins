@@ -2,7 +2,7 @@
 // 旧 prd-spec.js の resolver 周りの制御（holdOrders・holdFails・cycleKinds・wasQuestion・resolveCycle の再試行）と、doc_check の resolutions の
 // 形の検査の移し先。台帳にも node:fs にも触れない純関数だけを持つ（文字列の照合に要る行の読み出しは呼ぶ側が関数で渡す）。
 import { createHash } from 'node:crypto'
-import { noAdvice, roleAdvice } from '../../ledger/scripts/api.mjs'
+import { noAdvice, norm, roleAdvice } from '../../ledger/scripts/api.mjs'
 
 const sortDeep = (v) => (Array.isArray(v) ? v.map(sortDeep) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v)
 export const canonicalJson = (v) => JSON.stringify(sortDeep(v))
@@ -31,13 +31,14 @@ export const ANSWER_BY = Object.freeze(['user', 'judgment'])
 
 // probe にかける問いの verdict の閉集合（設計「probe への結合」。旧 verifier の fail の 5 種のうち not_reproduced は静的な検査 evidence_not_found に移した）。
 export const VERDICT_PASS = 'pass'
-export const SETTLE_VERDICTS = Object.freeze([VERDICT_PASS, 'insufficient_grounds', 'value_as_method', 'decidable', 'mapping'])
+export const SETTLE_VERDICTS = Object.freeze([VERDICT_PASS, 'insufficient_grounds', 'value_as_method', 'decidable', 'mapping', 'conflict'])
 export const STATIC_REASONS = Object.freeze(['evidence_not_found', 'unordered_hold'])
 const VERDICT_TEXT = {
   insufficient_grounds: '出典が無い・実在しない・値が出典に無い',
   value_as_method: '価値の判断を方法論・先例・内部整合・実測として決めている',
   decidable: '入力・回答・合格した裁定で値が決まるのに、問いか保持規則にしている（決める出典を 1 つ示す）',
   mapping: '回答の当てはめが問いの範囲を超える',
+  conflict: '同じ条件で両立しない',
 }
 export const verdictText = (v) => VERDICT_TEXT[v] || v
 
@@ -68,6 +69,8 @@ export function resolutionProblems(r) {
   const keys = ABOUT_KEYS.filter((k) => about[k] !== undefined)
   if (keys.length !== 1) out.push(`${where}: about は論点を 1 つだけ指す（${ABOUT_KEYS.join('・')} のどれか）`)
   if (r.ruling === 'question' && arr(r.options).length === 0) out.push(`${where}: 問いは候補（options）を 1 つ以上持つ`)
+  const labels = arr(r.options).map((o) => norm(String((o && o.label) ?? '')))
+  if (new Set(labels).size !== labels.length) out.push(`${where}: 空白の違いを除いて label が同じ候補がある（どちらを選んだ回答か決まらない）`)
   if (r.ruling === 'hold' && arr(r.hold && r.hold.item_ids).length === 0) out.push(`${where}: 保持規則は触れる項目の ID（hold.item_ids）を持つ`)
   return out
 }
@@ -126,25 +129,27 @@ export const newItem = (kind, id, o = {}) => ({ kind, id, state: 'ruled', fails:
 
 // 連続失敗の回数から導く指定（設計「hold の指定の出どころ」。状態に持たず、毎周の入力として導く）。
 //   rework: 落ちた項目を 1 回直す。 rehold: 落ちた hold を書き直す（値を決めない）。 convert: 2 回落ちた問いを保持規則か別の問いに変える。
-//   answer: answer で裁定を受けた項目を、その裁定どおりに書き直す（RulingAnswer の後の Settle）。answers は id → 裁定の文。
+//   answer: answer で裁定を受けた項目を、その裁定どおりに書き直す（RulingAnswer の後の Settle）。
+// answers は id → 回答の記録（answer と、問いへの自由記述なら question・options）。書き直しが落ちた後の指定にも付ける（付けないと、回答の文が resolver に渡らない）。
 export function ordersOf(items, resolutions = [], answers = {}) {
   const out = []
   const cov = coveredIds(items, resolutions)
   for (const it of items) {
     if (it.state !== 'failed' || cov.has(itemKey(it))) continue
-    if (it.kind !== 'resolution') { out.push({ ...pick(it), order: 'rework' }); continue }
-    if (it.reason === RULED_BY_ANSWER && Object.hasOwn(answers, it.id)) { out.push({ ...pick(it), order: 'answer', answer: answers[it.id] }); continue }
-    if (it.form === 'hold') out.push({ ...pick(it), order: 'rehold' })
-    else if (it.form === 'question' && it.fails >= CONVERT_AT) out.push({ ...pick(it), order: 'convert' })
-    else out.push({ ...pick(it), order: 'rework' })
+    if (it.kind !== 'resolution') { out.push({ ...pick(it), order: 'rework', ...(it.members ? { members: it.members } : {}) }); continue }
+    const told = Object.hasOwn(answers, it.id) ? answers[it.id] : null
+    const order = told && it.reason === RULED_BY_ANSWER ? 'answer'
+      : it.form === 'hold' ? 'rehold'
+      : it.form === 'question' && it.fails >= CONVERT_AT ? 'convert' : 'rework'
+    out.push({ ...pick(it), order, ...told })
   }
   return out
 }
 const pick = (it) => ({ kind: it.kind, id: it.id, fails: it.fails, reason: it.reason })
 
 // hold を書いてよい項目: 前の周も hold だった（書き直し）か、変換を指定された項目。指定の無い hold は取り込みが不合格に数える（旧 adopt・newHoldsInW の移し先）。
-// answer で裁定を受けた項目は、その裁定が保持規則でもよい（裁定の中身は利用者か自律判断が決めた）。
-export const holdAllowed = (orders, id) => orders.some((o) => o.kind === 'resolution' && o.id === id && (o.order === 'rehold' || o.order === 'convert' || o.order === 'answer'))
+// 回答の文を持つ指定は、書き直しが落ちた後でも、その回答が保持規則でもよい（裁定の中身は利用者か自律判断が決めた）。
+export const holdAllowed = (orders, id) => orders.some((o) => o.kind === 'resolution' && o.id === id && (o.order === 'rehold' || o.order === 'convert' || o.answer !== undefined))
 // answer で裁定を受けた項目の reason（次の周の orders が answer を指す印）。
 export const RULED_BY_ANSWER = 'answered'
 
@@ -216,19 +221,25 @@ export function stopOf(cause, reason) {
 }
 
 // 裁定で覆われた項目（落ちた決定・要素の出典を、検証を通った裁定が supersedes・about で扱っている）。再び裁定を求めない。
-export const coverKeys = (resolutions) => {
+// 組は、about.pair でメンバの全てを扱う裁定があるか、覆された決定と検証に落ちた決定を除いた残りが 1 件以下なら覆われる。
+export const coverKeys = (resolutions, items) => {
   const ids = new Set()
   for (const r of arr(resolutions)) {
     for (const s of arr(r.supersedes)) ids.add(`decision:${s}`)
     if (r.about && r.about.decision) ids.add(`decision:${r.about.decision}`)
     if (r.about && r.about.element) ids.add(`element:${r.about.element}`)
   }
+  const pairs = new Set(arr(resolutions).filter((r) => r.about && r.about.pair).map((r) => pairId(r.about.pair)))
+  const dead = supersededIds(arr(resolutions).filter((r) => r.ruling !== 'hold' && r.ruling !== 'question'))
+  for (const it of items) if (it.kind === 'decision' && it.state === 'failed') dead.add(it.id)
+  for (const it of items) if (it.kind === 'pair' && (pairs.has(it.id) || it.members.filter((m) => !dead.has(m)).length <= 1)) ids.add(itemKey(it))
   return ids
 }
-export function coveredIds(items, resolutions) {
+export const verifiedOf = (items, resolutions) => {
   const ok = new Set(items.filter((it) => it.kind === 'resolution' && it.state === 'verified').map((it) => it.id))
-  return coverKeys(arr(resolutions).filter((r) => ok.has(r.id)))
+  return arr(resolutions).filter((r) => ok.has(r.id))
 }
+export const coveredIds = (items, resolutions) => coverKeys(verifiedOf(items, resolutions), items)
 export const stillFailed = (items, resolutions) => {
   const cov = coveredIds(items, resolutions)
   return items.filter((it) => it.state === 'failed' && !cov.has(itemKey(it)))
@@ -277,6 +288,25 @@ export function applyRulings(items, ids) {
   })
 }
 
+// Resume の写し: 候補の label（空白の違いは無視する）で答えた問いは、裁定に label と、その候補が覆す決定を写して閉じる。
+// それ以外（自由記述）は裁定に写さず、項目を「裁定を受けた」に戻して次の周に resolver が当てはめ、probe が確かめる。
+// 「保留」のような文を、検証なしに決まった値にしないため。freed は自由記述で答えた問いの裁定。
+export function applyReplies(items, resolutions, rows) {
+  const text = new Map(rows.map((r) => [r.id, r.text]))
+  const freed = new Map()
+  const next = resolutions.map((r) => {
+    if (!text.has(r.id)) return r
+    const picked = arr(r.options).find((o) => norm(o.label) === norm(text.get(r.id)))
+    if (!picked) { freed.set(r.id, r); return r }
+    const supersedes = [...new Set([...arr(r.supersedes), ...arr(picked.supersedes)])]
+    return { ...r, answer: picked.label, ...(supersedes.length ? { supersedes } : {}) }
+  })
+  return {
+    resolutions: next, freed,
+    items: items.map((it) => (it.kind === 'resolution' && freed.has(it.id) ? { ...it, state: 'failed', fails: 0, reason: RULED_BY_ANSWER } : it)),
+  }
+}
+
 // 周の終わりの遷移（設計「settle の周」の表の AfterProbe → Settle）。st は SETTLE_STATUS、failedNow はこの取り込みで落ちた項目の鍵。
 // 返すのは status に重ねる差分。
 export function afterRound(st, items, resolutions, failedNow, adviceFor) {
@@ -303,13 +333,16 @@ export function afterRound(st, items, resolutions, failedNow, adviceFor) {
 
 // ---------------- 問いの束（probe にかける） ----------------
 
+const RELATED_CANDIDATE = 'related の決定と同じ条件で両立しない候補があり、supersedes にも decision_text の条件にも書かれていなければ conflict。'
+const REPLY_FIT = 'reply（回答の文と、元の問い・候補）が載っていれば、値か保持規則がその文のとおりか確かめる。文に無い条件を足す・条件を落とす・決めていない文を値にするのは mapping。related の決定と両立せず、supersedes も無ければ conflict。'
 const GUIDES = {
-  question: '問いが質問条件を満たすか確かめる: 入力・回答・合格済みの裁定で値が決まる論点を問いにしていないか（decidable。決める出典を 1 つ示す）、方法論の論点を問いにしていないか、候補が根拠にある内容だけか（insufficient_grounds）。',
-  hold: '保持規則が、決まっていない事実を隠さず次に何をしてよいかだけを確定しているか。入力・回答・合格済みの裁定で決まる論点を保持規則にしていないか（decidable）。値を決めていたら value_as_method。',
-  value: '裁定の分類を確かめる: プロダクトの価値の判断を method・precedent・internal・measured として決めていないか（value_as_method）。先例・内部整合の両側・回答の行の出典が実在し、値を支えるか（insufficient_grounds）。answered_by は回答の文面から値が言えるか（mapping）。value と options の decision_text が根拠に無い値を含まないか。',
-  conv: '変換した裁定（問いを保持規則か別の問いにしたもの）が、質問条件・保持規則の条件を満たすか確かめる。',
+  question: '問いが質問条件を満たすか確かめる: 入力・回答・合格済みの裁定で値が決まる論点を問いにしていないか（decidable。決める出典を 1 つ示す）、方法論の論点を問いにしていないか、候補が根拠にある内容だけか、値を決めない候補（「保留」「未定」など）が無いか（insufficient_grounds）。' + RELATED_CANDIDATE,
+  hold: '保持規則が、決まっていない事実を隠さず次に何をしてよいかだけを確定しているか。入力・回答・合格済みの裁定で決まる論点を保持規則にしていないか（decidable）。値を決めていたら value_as_method。' + REPLY_FIT,
+  value: '裁定の分類を確かめる: プロダクトの価値の判断を method・precedent・internal・measured として決めていないか（value_as_method）。先例・内部整合の両側・回答の行の出典が実在し、値を支えるか（insufficient_grounds）。answered_by は回答の文面から値が言えるか（mapping）。value と options の decision_text が根拠に無い値を含まないか。' + REPLY_FIT,
+  conv: '変換した裁定（問いを保持規則か別の問いにしたもの）が、質問条件・保持規則の条件を満たすか確かめる。' + RELATED_CANDIDATE,
   decision: 'intake の既定・先例・不変条件の決定が、方法論の範囲に収まるか（案件の要求そのもの・外部に波及する値・依頼者が保留した事項を既定にしていないか）。先例は実在し合格済みか。invariant は規範の文が振る舞いを縛るか。',
-  element: '流れの要素の出典を確かめる: {input} の引用が入力に逐語で実在し要素を支えるか、{decision} が指す決定がその要素を支え矛盾しないか、{open} の内容が要素と関係するか、constraints の決定が実際に縛るか、obtain と effect が定義に合うか。',
+  element: '流れの要素の出典を確かめる: {input} の引用が要素を支えるか（逐語の実在は検査済み）、{decision} が指す決定がその要素を支えるか、related の決定・裁定と同じ条件で両立するか（しなければ conflict）、{open} の内容が要素と関係するか、constraints の決定が実際に縛るか、obtain と effect が定義に合うか。',
+  pair: '決定の組に、同じ条件で同時に満たせないメンバがあるか確かめる（あれば conflict）。片方が他方の例外・条件の限定・詳細化なら矛盾ではない。満たせない 2 件の ID と、両方が当てはまる条件を理由に書く。',
 }
 export const guideOf = (it) => (it.kind === 'resolution' ? GUIDES[it.form] || GUIDES.value : GUIDES[it.kind])
 
@@ -317,9 +350,43 @@ export const guideOf = (it) => (it.kind === 'resolution' ? GUIDES[it.form] || GU
 export function itemBody(it, { resolutions, decisions, flow }) {
   if (it.kind === 'resolution') return arr(resolutions).find((r) => r.id === it.id) || null
   if (it.kind === 'decision') return arr(decisions).find((d) => d.id === it.id) || null
+  if (it.kind === 'pair') {
+    const g = conflictGroups(decisions).find((x) => x.id === it.id)
+    return g ? { targets: g.targets, members: g.members.map((id) => arr(decisions).find((d) => d.id === id)) } : null
+  }
   return arr(flow && flow.elements).find((e) => e.id === it.id) || null
 }
 export const digestOf = (body) => sha256(canonicalJson(body))
+
+// 項目と並べて見る決定（と、要素の出典が指す裁定）の本文。覆す裁定がある決定には、その裁定の ID を添える。見ない種類の項目は null。
+// 写しだけに載せ、項目の digest に混ぜない: flow が要素そのものの digest と比べていて、混ぜると裁定の反映が黙って止まる。
+export function relatedOf(it, body, { decisions, resolutions, flow, open, reply = null }) {
+  const elements = arr(flow && flow.elements)
+  const ids = new Set()
+  const touched = new Set()
+  if (it.kind === 'element') {
+    const sources = [body.source, body.obtain_source, body.on_fail && body.on_fail.source, ...arr(body.cases).map((c) => c && c.source)].flat()
+    for (const id of [...arr(body.constraints), ...sources.map((s) => s && s.decision)]) if (id) ids.add(id)
+    for (const t of [body.id, body.label]) touched.add(t)
+  } else if (it.kind === 'resolution') {
+    const pair = body.about.pair
+    if (!pair && !reply && it.form !== 'question' && it.form !== 'conv') return null
+    for (const id of arr(pair)) ids.add(id)
+    if (reply || it.form === 'question' || it.form === 'conv') {
+      const about = arr(open).find((o) => o.id === body.about.open)
+      const options = [...arr(body.options), ...arr(reply && reply.options)]
+      for (const t of [...targetsOf(body), ...targetsOf(about), ...options.flatMap((o) => arr(o.flow_refs))]) touched.add(t)
+      // flow の要素は、決定の targets が ID でも label でも指せる。
+      for (const e of elements) if (touched.has(e.id) || touched.has(e.label)) { touched.add(e.id); touched.add(e.label) }
+    }
+  } else return null
+  const over = (id) => arr(resolutions).filter((r) => arr(r.supersedes).includes(id)).map((r) => r.id)
+  return [
+    ...arr(decisions).filter((d) => ids.has(d.id) || targetsOf(d).some((t) => touched.has(t)))
+      .map((d) => ({ ...d, ...(over(d.id).length ? { superseded_by: over(d.id) } : {}) })),
+    ...arr(resolutions).filter((r) => ids.has(r.id)),
+  ]
+}
 
 // probe の問いの束を作る。写し（<stateDir>/settle/ の下のファイルの絶対 path）は、項目ごとの本文を 1 ファイルに並べたもので、
 // readable_files の範囲で項目ごとに指す。snapFile は絶対 path、lineRanges は項目の鍵 → { start, end }。
@@ -379,18 +446,36 @@ export function renderSnapshot(items, bodies) {
 // 検証にかける決定（intake の既定・先例と不変条件。入力から引いた決定は検証しない）。
 export const verifiedDecisions = (decisions) => arr(decisions).filter((d) => d && (d.source === 'default' || d.source === 'precedent' || d.kind === 'invariant'))
 
-// 決定と flow の要素の項目を、今の内容に合わせる。内容（digest）が変わった項目は検証前に戻す（旧は flow が書き換えた要素の verdict を戻した。
+// 矛盾しうる決定の組: target を共有する決定を 1 組にする（2 件ずつに分けると、組が件数の 2 乗で増える）。メンバの同じ組は 1 つにまとめる。
+// 1 件ずつ見ると正しい決定どうしの矛盾は、並べないと見つからない。決定の並びに依らないよう、メンバも targets も並べ替える。
+export const targetsOf = (x) => [...new Set(arr(x && x.targets).map((t) => String(t).trim()).filter(Boolean))]
+const pairId = (ids) => [...new Set(ids)].sort().join('+')
+export function conflictGroups(decisions) {
+  const byTarget = new Map()
+  for (const d of arr(decisions)) for (const t of targetsOf(d)) byTarget.set(t, [...(byTarget.get(t) || []), d.id])
+  const groups = new Map()
+  for (const [t, ids] of [...byTarget].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (ids.length < 2) continue
+    const id = pairId(ids)
+    if (groups.has(id)) groups.get(id).targets.push(t)
+    else groups.set(id, { id, members: [...ids].sort(), targets: [t] })
+  }
+  return [...groups.values()].sort((a, b) => (a.id < b.id ? -1 : 1))
+}
+
+// 決定・flow の要素・決定の組の項目を、今の内容に合わせる。内容（digest）が変わった項目は検証前に戻す（旧は flow が書き換えた要素の verdict を戻した。
 // 書く前後の digest の比較は flow の rewritten と同じ事実で、settle の側でも digest から導ける）。消えた項目は落とす。裁定の項目はそのまま。
 export function syncItems(items, { decisions, flow }) {
   const want = new Map()
   for (const d of verifiedDecisions(decisions)) want.set(`decision:${d.id}`, { kind: 'decision', id: d.id, digest: digestOf(d) })
   for (const e of arr(flow && flow.elements)) want.set(`element:${e.id}`, { kind: 'element', id: e.id, digest: digestOf(e) })
+  for (const g of conflictGroups(decisions)) want.set(`pair:${g.id}`, { kind: 'pair', id: g.id, members: g.members, digest: digestOf(itemBody({ kind: 'pair', id: g.id }, { decisions })) })
   const have = new Map(items.filter((it) => it.kind !== 'resolution').map((it) => [itemKey(it), it]))
   const kept = items.filter((it) => it.kind === 'resolution')
   const next = []
   for (const [k, w] of want) {
     const cur = have.get(k)
-    next.push(cur && cur.digest === w.digest ? cur : newItem(w.kind, w.id, { digest: w.digest }))
+    next.push(cur && cur.digest === w.digest ? cur : newItem(w.kind, w.id, { digest: w.digest, ...(w.members ? { members: w.members } : {}) }))
   }
   return [...kept, ...next]
 }

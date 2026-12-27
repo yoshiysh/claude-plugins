@@ -207,11 +207,11 @@ const kinds = (ps) => ps.map((p) => p.kind)
 const has = (ps, kind, skill) => ps.some((p) => p.kind === kind && (skill === undefined || p.skill === skill || (p.detail || '').includes(skill)))
 const show = (ps) => JSON.stringify(ps, null, 1)
 
-// 基準の fixture の木: router（ディレクトリ loom）、12 の playbook、fm-run の内部スキル 1 つ。
-const PLAYBOOKS = ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro', 'probe', 'locate', 'ledger', 'prd-spec', 'fm-run']
+// 基準の fixture の木: router（ディレクトリ loom）、11 の playbook、fm-run の内部スキル 1 つ。
+const PLAYBOOKS = ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro', 'probe', 'locate', 'ledger', 'fm-run']
 const ENTRY_DIRS = ['loom', ...PLAYBOOKS, 'fm-extract']
 // 名前つき Workflow と呼ぶスキル（ディレクトリ名）。
-const WF_OWNER = { 'audit-run': 'audit', 'design-run': 'design', 'goal-run': 'goal', 'implement-run': 'implement', 'locate-run': 'locate', 'prd-spec-run': 'prd-spec', 'probe-run': 'probe', 'test-run': 'test', 'verify-run': 'verify' }
+const WF_OWNER = { 'audit-run': 'audit', 'design-run': 'design', 'goal-run': 'goal', 'implement-run': 'implement', 'locate-run': 'locate', 'probe-run': 'probe', 'test-run': 'test', 'verify-run': 'verify' }
 const BODY_LINE = '本文は `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>` で出して従う。出せなければ止まって報告する。'
 // 呼ぶ側（router のディレクトリ loom・audit・design・retro）ごとに 1 つの規則。`*` は末尾の引数の位置にだけ置く。
 const ruleOf = (caller) => `Bash(node <plugin の skills の絶対 path>/${caller}/../ledger/scripts/ledger-cli.mjs body *)`

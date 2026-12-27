@@ -52,7 +52,7 @@ MUST / SHOULD / MAY を使う場合は、**全て大文字で書かれている�
 ## 2. 曖昧語（検出したら欠陥として指摘する）
 
 要求文に曖昧語があれば、測定可能な形への書き換えを求める。拾う語と適用条件は
-`[SKILL_DIR]/scripts/doc_check.mjs` の `AMBIGUOUS_JA`・`AMBIGUOUS_EN` が正であり、`doc_check doc` が
+draft の検査の表（`AMBIGUOUS_JA`・`AMBIGUOUS_EN`）が正であり、draft の `check` が
 `ST-AMBIGUOUS-` として拾う。数量に付く語の書き方は §2.6 が扱う。
 
 英語では、検査が拾わない次の語も疑う。
@@ -61,7 +61,7 @@ MUST / SHOULD / MAY を使う場合は、**全て大文字で書かれている�
 - **and / or / but** — 1 文に複数の要求が入っている兆候（§3 の単一要求違反）
 
 指摘するときは、どの語のせいで判定が割れるかと解消の方向（`direction`）を示す。書き換えの
-文案・候補値は検査者は書かず、writer が根拠原本から起草する（正は `schemas/role-map.md`）。
+文案・候補値は検査者は書かず、writer が根拠原本から起草する。
 下表は writer が書き換えるときの例である。
 
 | 曖昧な要求文 | 書き換え |
@@ -179,12 +179,13 @@ EARS（Easy Approach to Requirements Syntax）。2009 年に Alistair Mavin と 
 
 根拠にできるのは次のものだけ。
 
-- 依頼文（`W/input.md`）・依頼者の回答（`W/answers/*.md`）
-- 決定の台帳（`decisions.json` と、合格した `resolutions.json`。無効な決定を除く）。`source: default` の決定と
+- 依頼文と、依頼者が答えた回答（settle の裁定の `answer`。loom の自律判断の答えは含まない。
+  見分けられない制約は `question-policy.md` の「規範の授権はどこから来るか」）
+- 決定の台帳（triage の決定と、検証に合格した settle の裁定。無効な決定を除く）。`source: default` の決定と
   スキルの固定前提（`doc-principles/fixed-premises.md`）は、書き方・進め方の選択に限る（正は `question-policy.md`）
-- 実測（resolver が `measured` として証拠付きで裁定し、verifier が再現した事実。使える範囲は
-  `schemas/agent-contracts.md` の「## 現物と既存実装の扱い」）
-- 流れ（`flow.json` の要素。各要素は出典を持つ）
+- 実測（resolver が `measured` として証拠付きで裁定し、検証に合格した事実。使える範囲は
+  draft の writer の指示「現物と既存実装」）
+- 流れ（flow の要素。各要素は出典を持つ）
 
 **これら以外を根拠にした要求は書いてはならない。** 業界の常識・類似システムの慣行・
 「普通はこうする」は根拠にならない。それらは要求ではなく提案なので、TBD として起票し、
@@ -192,7 +193,7 @@ EARS（Easy Approach to Requirements Syntax）。2009 年に Alistair Mavin と 
 
 ### 既存実装から読み取ったものの行き先
 
-既存実装を根拠にしてよい範囲は `schemas/agent-contracts.md` の「## 現物と既存実装の扱い」が正である。
+既存実装を根拠にしてよい範囲は draft の writer の指示「現物と既存実装」が正である。
 
 | 読み取ったもの | 行き先 |
 |---|---|

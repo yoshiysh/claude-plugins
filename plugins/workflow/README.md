@@ -1,7 +1,7 @@
 # workflow
 
 業務フロー系スキル（文書の言語化レビューと改稿、PR 等の多観点レビューと指摘修正）と、Codex 向けの Workflow 内部互換層を収録するプラグイン。
-要求文書・仕様書の作成とレビュー（prd-spec）は plugin `loom` に移した。
+要求文書・仕様書の作成とレビューは plugin `loom` の router が受ける。
 
 ## 収録スキル
 
@@ -35,7 +35,6 @@ manifest の namespace と、`workflows/` 直下の JavaScript source の litera
 JavaScript runtime の条件は [runtime README](skills/dynamic-workflow-runner/scripts/runtime/README.md)、
 旧 receipt 経路の互換性基準は [互換契約](skills/dynamic-workflow-runner/references/claude-workflow-compatibility.md#v1-で意味保存できない-graph) と
 各 caller の SKILL.md を正とします。名前付き結果は source の値を保ち、続行方法は caller が決めます。
-loom の prd-spec はゲートの後に caller の next_args で再起動します。その設定と検証範囲は名前付き実行契約に記載しています。
 
 Claude Code では caller plugin の `dependencies` から導入されます。Codex は plugin dependency を
 自動導入しないため、対応済み caller plugin と `workflow` をそれぞれ一度 install してください。

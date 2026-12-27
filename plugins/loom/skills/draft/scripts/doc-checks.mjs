@@ -1,5 +1,5 @@
-// draft の静的な検査の写し（旧 prd-spec の plugins/loom/skills/prd-spec/scripts/doc_check.mjs の純粋な部分。docs/design/prd-spec-split.md「静的な処理の置き場」）。
-// 旧は S12 まで凍結なので、写しはここが持ち、旧とは照合しない。台帳にも node:fs にも触れず、文書の本文と meta と前段の契約の値だけを受ける。
+// draft の静的な検査（旧 prd-spec の scripts/doc_check.mjs の純粋な部分の移し先。docs/design/prd-spec-split.md「静的な処理の置き場」）。
+// 台帳にも node:fs にも触れず、文書の本文と meta と前段の契約の値だけを受ける。
 // 旧から変えた所: (1) formalCompact は flow の要素だけで決まる ST-FLOW-*（flowGraphCompact）を数えない（flow の持ち物。S4）。
 // (2) passedResolutions は旧の検証の台帳（verifications の verdict）でなく、settle の契約の SETTLE_STATUS.items（resolution が verified）を読む。
 // (3) 文面の表（WORKSPACE_TEXT・LINT_TEXT）から、flow（ST-FLOW-* の流れの要素の検査）と triage（ST-PLAN-*）が持つ符号を外した。
@@ -114,7 +114,6 @@ function changedLineRanges(prevMarkdown, nextMarkdown) {
 
 // CLI は指摘を { c: 種別, d: 文書キー, a: 引数 } の短い形で出し、文面はこの表から組み立てる。agent は CLI の出力を
 // 書き写して返すので、指摘ごとに同じ説明文を載せると出力が数百 KB に膨らみ、写すトークンと写し間違いの機会が増える。
-// この写しには golden の照合が無い（golden が照合するのは旧 prd-spec の scripts/doc_check.mjs だけ）。
 // FINDING_TEXT_BEGIN
 const KIND_LABEL = { R: '要求', S: '仕様項目' }
 
@@ -179,7 +178,7 @@ const FINDING_TEXT = {
     id: `ST-UNDECLARED-TBD-${id}`,
     location: '未確定事項',
     quote: id,
-    issue: `未確定事項 ${id} が本文に現れているが、どの文書の TBD 一覧にも含まれていない。申告に載らない TBD は blocking の集計から外れ、「未提示の blocking が 0 件」という完成判定を素通りする。`,
+    issue: `未確定事項 ${id} が本文に現れているが、どの文書の TBD 一覧にも含まれていない。申告に載らない TBD は開いている TBD の件数から外れ、利用者への報告にも次の run への引き継ぎにも出ない。`,
     fix: `${id} を meta の tbd に起票する（blocking の真偽を必ず付ける）。既に解決していて本文に参照が残っているだけなら、本文からその記述を消す。`,
   }),
   PHANTOM: (k, id) => ({
@@ -409,10 +408,6 @@ const FINDING_TEXT = {
   NC_TRACE: (key) => ({
     id: `ST-NOTCHECKED-TRACE-${key}`,
     issue: `${key} が trace を申告していないため、項目 ID と根拠の対応を検査していない。「根拠あり」ではなく「未検査」である。`,
-  }),
-  NC_BODY: (key, p) => ({
-    id: `ST-NOTCHECKED-BODY-${key}`,
-    issue: `${key} の本文 ${p} を読めなかったため、本文を使う検査（申告と本文の突き合わせ・禁止語・語尾）を実行していない。「指摘 0 件」ではなく「未検査」である。`,
   }),
 }
 
@@ -868,8 +863,7 @@ function formalCompact(docs, flow, writesSpec = writesSpecOf(writtenKeys(docs)),
   return { findings: out, not_checked: notChecked }
 }
 
-// writesSpecOf: 「仕様書を書くラン」の述語。run では plan.json の units（planUnitDocs）に当てる。prd-spec.js の writesSpec はこの写しで、
-// 同じ units（doc_check plan の stdout から入る state.units）に当てるので、flow-framer への指示と振り先が同じ材料で決まる。
+// writesSpecOf: 「仕様書を書くラン」の述語。run では plan.json の units（planUnitDocs）に当てる。
 function writesSpecOf(keys) {
   return keys.some((k) => String(k).startsWith('specifications/'))
 }
@@ -916,7 +910,7 @@ function originJudge(ledgers, flow, plan) {
   return { element: (id) => element(id), item: (itemId, traces) => traces.some((t) => trace(t, itemId)) }
 }
 
-// draft の構造検査はこの写しが持ち、draft の CLI（draft-cli.mjs の check・ingest）が呼ぶ。旧 doc_check.mjs にも同じ検査が S12 まで残る。
+// draft の構造検査はここが持ち、draft の CLI（draft-cli.mjs の check・ingest）が呼ぶ。
 // not_checked は「材料が無くて実行できなかった検査」で、失格ではない。これを返さないと、片側の文書が対象外のランで
 // 「検査して 0 件」と「そもそも検査していない」が区別できず、後者が合格として提示される。
 // ledgers（decisions・resolutions・items）が undefined なら発生源の検査を行わない（flow の undefined と同じ扱い）。
@@ -1045,16 +1039,16 @@ function structuralCompact(docs, flow, writesSpec = writesSpecOf(writtenKeys(doc
       out.push({ c: 'UNDECLARED', d: d.key, a: [kindCode, id] })
     }
     // (3b) 本文が引く TBD ID と、申告された tbd_items の突き合わせ。(3) と同じ理屈だが、
-    //      壊れる先が違う。申告に載らない TBD は blocking の集計から外れるため、
-    //      本文に「まだ決まっていない」と書いてあるのに **未提示の blocking が 0 件**という
-    //      完成判定を素通りする。決まっていないことを決まった風に提示する状態そのものであり、
+    //      壊れる先が違う。申告に載らない TBD は開いている TBD の件数から外れるため、
+    //      本文に「まだ決まっていない」と書いてあるのに、利用者への報告にも次の run への
+    //      引き継ぎにも出ない。決まっていないことを決まった風に提示する状態そのものであり、
     //      このスキルが防ぐと宣言した失敗に該当する。だから agent の判断に委ねず算術で押さえる。
     const tbdInText = new Set(d.markdown.match(TBD_ID_IN_TEXT) || [])
     for (const id of d.fixed ? [] : tbdInText) {
       // 申告は文書を跨いで有効。仕様書が要求文書の TBD を引くのは、ID が文書を跨いで一意で
       // あることの帰結であり正しい参照である。ここを文書ローカルで突き合わせると、その参照が
       // すべて「申告漏れ」に化け、writer が直せない指摘を抱えて改稿枠を空回りさせる。守りたいのは「どの文書にも申告されていない
-      // TBD が blocking の集計から外れること」なので、全文書の申告の和で判定する。
+      // TBD が開いている TBD の件数から外れること」なので、全文書の申告の和で判定する。
       if (tbdDeclaredAll.has(id)) continue
       out.push({ c: 'UNDECLARED_TBD', d: d.key, a: [id] })
     }
@@ -1332,7 +1326,7 @@ const WORKSPACE_TEXT = {
     location: where,
     quote,
     issue: `開いている未決 ${tbdId} に触れる文が、裁定を待つ形ではなく断定で終わっている。決まっていないことを決まったこととして書くと、読み手はそれを要求として実装する。`,
-    fix: `裁定が下るまで何をしてはならないか（保持規則）の形に書き換える（例:「${tbdId} の裁定が下るまで、〜してはならない」）。${tbdId} が裁定済みなら、開いている未決の一覧から外すよう返り値で伝える。`,
+    fix: `裁定が下るまで何をしてはならないか（保持規則）の形に書き換える（例:「${tbdId} の裁定が下るまで、〜してはならない」）。${tbdId} の論点が決まっているなら、meta の tbd から外す。`,
   }),
   REF_UNDEFINED: (docKey, id) => ({
     id: `ST-REF-UNDEFINED-${docKey}-${id}`,
@@ -1361,6 +1355,7 @@ const LINT_TEXT = {
 // CARRY_FILE: 保存した文書の開いている TBD の正本（保存先では文書の .md を .tbd.json に替えたファイル）を place が W に置いた写し。
 // 正本を置く理由は doc-principles/trace-ids.md §4。
 const CARRY_SUFFIX = '.tbd.json'
+const carryPathOf = (docPath) => docPath.replace(/\.md$/, CARRY_SUFFIX)
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
@@ -1771,6 +1766,7 @@ export {
   headingIndex,
   indexName,
   CARRY_SUFFIX,
+  carryPathOf,
   ITEM_LOCAL,
   NEVER_PREEXISTING,
   GRAPH_CODES,

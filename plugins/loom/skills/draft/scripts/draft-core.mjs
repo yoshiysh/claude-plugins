@@ -34,7 +34,7 @@ import {
   writesSpecOf,
 } from './doc-checks.mjs'
 
-export { CARRY_SUFFIX, canonicalJson, carryShapeOk, digestOf }
+export { canonicalJson, carryShapeOk, digestOf }
 
 export const DOC_KEY = /^(requirements|specifications)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/
 const DOC_FILE = /^(requirements|specifications)-([A-Za-z0-9][A-Za-z0-9._-]*)\.md$/

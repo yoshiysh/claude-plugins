@@ -18,7 +18,7 @@ import {
   afterFile, attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
-import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
+import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, goalQuotes, isRel, norm, quoteFound, quoteProblem } from './canon.mjs'
 import { reopenGroundOf } from './items.mjs'
 import { CORE_INSTALL, resolveCoreBin } from './core-bin.mjs'
 import { BOUNDARY_MARK, boundaryProblems, boundaryRulesOf, boundaryTestOf, isBoundaryTest, mergeBoundaryRules } from './boundaries.mjs'
@@ -493,6 +493,15 @@ export function layerQuoteProblem(layer, quote, filePath, layerFiles, readText) 
   if (text === null) return `層 ${layer} の引用元 ${filePath} が読めない`
   return quoteProblem(quote, text) === null ? null : `引用が層 ${layer} の生成物のファイル ${filePath} に逐語で無い`
 }
+// 引用の照合元の文: triage が控えた入力（TRIAGE の sources）の本文と、GOAL の引用（goalQuotes）。控えた後に変わった入力は、どの版と照らしたかが決まらないので拒む。
+export function inputTexts(stateDir) {
+  const triage = readContract(stateDir, KIND.TRIAGE)
+  if (!triage) throw new LedgerError('triage の契約（TRIAGE）が無いので、引用の照合元を読めない')
+  const { texts, changes, missing } = readInputs(triage.sources.map((s) => ({ path: s.path, sha: s.sha256 })))
+  const bad = [...changes, ...missing].map((x) => x.path)
+  if (bad.length) throw new LedgerError(`triage の後に入力が変わった: ${bad.join(', ')}（triage の init からやり直す）`)
+  return [...Object.values(texts), ...goalQuotes(readContract(stateDir, KIND.GOAL))]
+}
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 確定した goal の引用元のうち、確定した時点の指紋（goal の status の verified_inputs）から変わったもの。読めなくなった入力は new_sha を null にする。
 // 確定していない goal は比べない（空）。確定した goal の status は指紋を必ず持つ（GOAL_STATUS のスキーマ）ので、無ければ変化なしにせず投げる。
@@ -883,7 +892,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY, CORE_INSTALL, resolveCoreBin,
+  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, quoteFound, goalQuotes, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY, CORE_INSTALL, resolveCoreBin,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
   BOUNDARY_MARK, isBoundaryTest, boundaryRulesOf, boundaryProblems, mergeBoundaryRules, boundaryTestOf, runTest,
 }
@@ -891,13 +900,13 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf', 'inputTexts']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'resolveCoreBin',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'quoteFound', 'goalQuotes', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'resolveCoreBin',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',

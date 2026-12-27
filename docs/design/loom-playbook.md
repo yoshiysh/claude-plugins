@@ -352,9 +352,9 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 |---|---|---|
 | 分析の設計 | 対象・観点・現物参照の存在 | audit が現物に照らして調査範囲を確かめる |
 | 既存の分析 | verify の症状の行に在るコマンドに対応する動かした記録と、行に在る証拠のファイルがあること | audit が分析の主張を現物に照らす |
-| PRD の設計 | triage の plan の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が goal に照らす（settle の裁定は probe も確かめる） |
+| PRD の設計 | triage の plan の検査と決定の引用の照合、settle の静的な検査、場合の照合（`case_coverage`） | audit が goal に照らす（settle の裁定は probe も確かめる） |
 | PRD | prd-graph の文書の検査、引用の逐語の照合、goal の全ての項目への対応（新）、fm-run（要求）、場合の照合（`case_coverage`） | audit（文書の観点）が goal に照らす |
-| 仕様の設計 | triage の plan の検査、flow の形と判定表の網羅の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が PRD に照らす（settle の裁定は probe も確かめる） |
+| 仕様の設計 | triage の plan の検査と決定の引用の照合、flow の形・引用・判定表の網羅の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が PRD に照らす（settle の裁定は probe も確かめる） |
 | 仕様 | prd-graph の文書の検査、PRD の ID への対応（新）、fm-run（状態遷移）、場合の照合（`case_coverage`） | audit（文書の観点）が PRD に照らす |
 | テストの設計 | 仕様の全ての ID にケースがあること（新）、fm-run（状態遷移・入力制約の組み合わせ・不変条件。該当 ID があるとき） | audit が仕様に照らす |
 | テスト | 受け持ちの照合、仕様の ID への対応（新）、変える振る舞いのテストが実装の前に落ちること（verify の before。黒板に 1 つの実装前の写しで流す） | audit が仕様に照らす |
@@ -430,7 +430,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | 10 | S9-9: 1 playbook 1 run（別の stateDir）。goal と文書を次の run へ渡す | 1 goal に 1 黒板。run はその上の 1 つの playbook の実行で、並べ直しと一時停止では同じ run が続く。終わる返しの後に同じ黒板で続けるのは新しい run（[黒板と run](#黒板と-run)） | — |
 | 11 | 現状の検査の指摘の写しも、draft の作業ディレクトリも無い（済み） | 契約を直に読み、文書は repo の path で書く | `design-cli.mjs`、`draft-cli.mjs` |
 | 12 | 1 つの triage の plan が要求文書と仕様書を一緒に分け、draft が両方を書く | `prd` と `spec` の別の段にする | `triage/SKILL.md:42` |
-| 13 | `prd-spec` は 1 つのスキルで、S9 で mode `author` を足す予定 | `prd`・`spec` の段にする。`author` は作らない | `prd-spec/SKILL.md` |
+| 13 | 要求文書と仕様書は `prd`・`spec` の段で作り、1 つのスキルだった旧 `prd-spec` は無い（済み） | `prd`・`spec` の段にする。`author` は作らない | `playbooks.mjs` |
 | 14 | 計画を Issue にするスキルと mode は無い（済み） | 置かない（S9-9 のまま） | `playbooks.mjs` |
 | 15 | loom の周の上限は 1 つの手段で 2 周の規則だけで、検査を外す口は無い（済み）。単位のやり直し、audit の周、settle の周の上限は、それぞれのスキルに残る | 1 つの手段で 2 周の規則に一本化し、届いたら手段を変える。検査は外さない | `stage-driver.mjs`、`audit-cli.mjs` の `--max-cycles`、`settle/SKILL.md` の `--limit` |
 | 16 | fm-run は repo の中の `.formal-method/runs/` に自分の状態を置く | 黒板の中に置く | `fm-run/SKILL.md:50` |
@@ -459,8 +459,8 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | P6 | `analyze` の段と `fix` の playbook（変わるもの 3 の analyze の分） | P5 | 分析を入力に PRD・仕様を更新すること |
 | P7 | 計画を Issue にする流れ（変わるもの 14）と design の phase、mode create・update・review と `--mode`（変わるもの 1）、現状の検査の指摘の写しと design の `--baseline`（変わるもの 11）を消した。置き換える playbook（`create`・`fix`・`review`）がそろってから消した。`out/design/` の設計の写しは残す（理由は design の [設計の写し](../../plugins/loom/skills/design/references/design.md#設計の写しoutdesign-と指紋s12)） | P2b・P4・P6 | mode が無く、3 つの playbook で同じ依頼が通ること |
 | P8 | 単体のスキルとしての retro を、指定時に複数 run を読み、振り返りだけを行うものにした（変わるもの 4・5・6）。戻す先を決める経路と、旧い層の語彙とその Workflow source の写しは消した | P7 | 完了・失敗・入力待ちを横断し、再開を二重に数えず、元の run を変えないこと。記録の場所と開始の永続化に失敗したら始めないこと。自動起動と、戻す先を決める経路が無いこと。旧い層の語彙と写しを使う箇所が無いこと（検索で確かめる） |
-| P9 | 起動数と時間の測定（旧 S11） | P8 | 実測 |
-| P10 | 旧 prd-spec を消し、外の参照と description を直す（旧 S12） | P9 | `make check` |
+| P9 | 起動数と時間の測定（旧 S11）。ユーザーの判断で省いた（測っていない） | P8 | — |
+| P10 | 旧 prd-spec を消し、外の参照と description を直す（旧 S12） | P8 | `make check` |
 
 **自律判断と完了の契約の実装（#427）。** 上の P の範囲は変えず、後から次の Issue が載せる。回答待ちは #438 が自律判断と保留に置き換えた（残る制約は[利用者へ返すとき](#利用者へ返すとき)）。P2・P3 の完了の確認にある「返すこと」は、今の手段を打ち切る所までが恒久の契約で、返す先は手段の切り替えに置き換えた（2 周目は #439、並べ直しの 3 回目は #415）。
 
