@@ -56,7 +56,7 @@ export function putFile(dir, rel, text) {
   return f
 }
 
-function putGoal(state, goal, verified) {
+export function putGoal(state, goal, verified) {
   putContract(state, 'goal', 'goal.json', goal)
   putContract(state, 'goal', 'status.json', {
     schema: 1,

@@ -1,42 +1,17 @@
-// 固定合成リポジトリ（文書＋Rust/TS/Python 多言語コード）で、
-// audit の --graph off（A）と --graph on（B）および candidates の検出再現率・context 削減・実行時間を A/B 計測する。
+// 固定合成リポジトリ（文書＋Rust/TS/Python 多言語コード）で、candidates の検出再現率と、
+// audit の --graph off（A）と --graph on（B）が担当へ渡す参照（context）・静的リード・実行時間の差を計測する。
 // 非公開データに一切依存せず、誰でも `node scripts/benchmark-audit-graph.mjs` で再現できる。
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
-import { GOAL_INPUT_KEYS, KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as auditMain } from '../plugins/loom/skills/audit/scripts/audit-cli.mjs'
-import { drive, putContract, validGoalContract } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
+import { drive, putFile, putGoal, validGoalContract } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 
-const HEX = 'a'.repeat(64)
-const putGoal = (state, goal) => {
-  putContract(state, 'goal', 'goal.json', goal)
-  putContract(state, 'goal', 'status.json', {
-    schema: 1,
-    cycle: 1,
-    stopped: { stop: 'complete', reasons: [] },
-    questions: [],
-    pending: null,
-    events: [],
-    calls: [],
-    agents_total: 0,
-    unseen: [],
-    verified_goal_version: goal.version,
-    verified_inputs: Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'goal' || k === 'request' ? { path: `/fixture/${k}.md`, sha: HEX } : null])),
-  })
-}
-
-const put = (root, rel, text) => {
-  const full = path.join(root, rel)
-  mkdirSync(path.dirname(full), { recursive: true })
-  writeFileSync(full, text, 'utf8')
-  return full
-}
-
-// 複数ドメイン（auth / billing / notify / audit_log）にまたがる固定合成リポジトリ。
-// 大型のドメイン別参照文書（context）を配置し、無関係な context の削減量も実測する。
+// 複数ドメイン（auth / billing / notify / ops）にまたがる固定合成リポジトリ。
+// ドメイン別の参照文書（context）を配置し、単位ごとに列挙される参照の差を実測する。
 export function buildFixture(root) {
   const pad = (domain) => `\n${`補足資料（${domain} ドメインの詳細手順・運用メモ・用語集）。\n`.repeat(40)}`
 
@@ -82,14 +57,85 @@ export function buildFixture(root) {
 
   const prevDir = path.join(root, 'previous')
   const curDir = path.join(root, 'current')
-  const prevFiles = Object.entries(prev).map(([rel, text]) => put(prevDir, rel, text))
-  const targetFiles = Object.entries(currentTargets).map(([rel, text]) => put(curDir, rel, text))
-  const contextFiles = Object.entries(currentContexts).map(([rel, text]) => put(curDir, rel, text))
+  const prevFiles = Object.entries(prev).map(([rel, text]) => putFile(prevDir, rel, text))
+  const targetFiles = Object.entries(currentTargets).map(([rel, text]) => putFile(curDir, rel, text))
+  const contextFiles = Object.entries(currentContexts).map(([rel, text]) => putFile(curDir, rel, text))
   return { prevDir, curDir, prevFiles, targetFiles, contextFiles, currentTargets }
 }
 
-function setupAuditState(root, name, curDir, targetFiles, contextFiles, graphMode) {
-  const state = path.join(root, `state-${name}`)
+// 注入の意図から決めた期待値。検出された箇所の集合がこれと完全に一致したときだけ、その種類を検出できたとみなす。
+// 孤立の logA・logB・send_reminder は閉路と定数の重複のために置いた関数で、文書にもテストにも結ばれないので規則どおり孤立になる。
+const EXPECTED = {
+  // PRD だけを 30 日から 7 日へ変え、仕様は 30 日のまま残した。
+  numeric_conflict: ['日: docs/prd-auth.md:PR-AUTH-01=7 <> docs/spec-auth.md:SP-AUTH-01=30'],
+  // 同じ行の #認証設計 は実在するので、切れているのは 1 件だけ。
+  anchor_not_found: ['docs/README-auth.md:2 -> design-auth.md#存在しない節 (anchor_not_found)'],
+  // PRD の変更は、仕様 → 実装 → 設計書・README・テストまで届く。
+  multi_hop_drift: [
+    'docs/prd-auth.md:PR-AUTH-01 -> docs/spec-auth.md:SP-AUTH-01',
+    'docs/prd-auth.md:PR-AUTH-01 -> src/auth.ts:verify_token',
+    'docs/prd-auth.md:PR-AUTH-01 -> docs/design-auth.md:認証設計',
+    'docs/prd-auth.md:PR-AUTH-01 -> docs/README-auth.md:認証運用',
+    'docs/prd-auth.md:PR-AUTH-01 -> src/auth.test.ts:auth expiry',
+  ],
+  // 3600 は 60 * 60 と書いた calc_invoice を含む。
+  dry_magic_number: [
+    '30: src/auth.ts:verify_token, src/notify.py:send_reminder',
+    '3600: src/billing.rs:calc_invoice, src/billing.rs:undocumented_export, src/billing.rs:unused_private_helper',
+  ],
+  ssot_scattered_value: ['30: docs/spec-auth.md:SP-AUTH-01, src/auth.ts:verify_token, src/notify.py:send_reminder'],
+  kiss_parameter_count: ['src/billing.rs:calc_invoice'],
+  yagni_unreferenced: ['src/billing.rs:unused_private_helper'],
+  cycle: ['file: src/log_a.ts, src/log_b.ts', 'node: src/log_a.ts:logA, src/log_b.ts:logB'],
+  layer_orphan: [
+    'spec_without_impl_or_test: docs/spec-billing.md:SP-BILL-02',
+    'impl_without_doc: src/billing.rs:undocumented_export',
+    'impl_without_doc: src/notify.py:send_reminder',
+    'impl_without_doc: src/log_a.ts:logA',
+    'impl_without_doc: src/log_b.ts:logB',
+    'impl_without_test: src/billing.rs:calc_invoice',
+    'impl_without_test: src/billing.rs:undocumented_export',
+    'impl_without_test: src/notify.py:send_reminder',
+    'impl_without_test: src/log_a.ts:logA',
+    'impl_without_test: src/log_b.ts:logB',
+  ],
+}
+
+// scan（candidates の出力）を 9 種ごとに期待値と突き合わせ、{ 種類: 完全一致したか } を返す。
+export function judgeInjected(scan, curDir) {
+  const file = (i) => path.relative(curDir, scan.files[i])
+  const site = (i) => `${file(scan.sites[i].file)}:${scan.sites[i].name}`
+  const list = (ids, name) => ids.map(name).sort().join(', ')
+  const byRule = (rule) => scan.principles.filter((p) => p.rule === rule)
+  // 重複した値は detail にしか出ない。
+  const valued = (rule) => byRule(rule).map((p) => `${p.detail.match(/\d+/)?.[0]}: ${list(p.sites, site)}`)
+  const located = (rule) => byRule(rule).map((p) => list(p.sites, site))
+  const found = {
+    numeric_conflict: scan.numeric_conflicts.map((c) => `${c.unit}: ${[`${site(c.a)}=${c.value_a}`, `${site(c.b)}=${c.value_b}`].sort().join(' <> ')}`),
+    anchor_not_found: scan.unresolved_links.map((u) => `${file(u.file)}:${u.line} -> ${u.target} (${u.reason})`),
+    multi_hop_drift: scan.drift_paths.map((d) => `${site(d.from)} -> ${site(d.to)}`),
+    dry_magic_number: valued('dry_magic_number'),
+    ssot_scattered_value: valued('ssot_scattered_value'),
+    kiss_parameter_count: located('kiss_parameter_count'),
+    yagni_unreferenced: located('yagni_unreferenced'),
+    cycle: scan.structure.cycles.map((c) => `${c.scope}: ${list(c.members, c.scope === 'file' ? file : site)}`),
+    layer_orphan: scan.structure.layer_orphans.map((o) => `${o.kind}: ${site(o.node)}`),
+  }
+  const key = (xs) => JSON.stringify([...xs].sort())
+  return Object.fromEntries(Object.entries(EXPECTED).map(([kind, expected]) => [kind, key(found[kind]) === key(expected)]))
+}
+
+export function scanFixture({ targetFiles, prevFiles }) {
+  const argv = ['candidates']
+  for (const f of targetFiles) argv.push('--target', f)
+  for (const f of prevFiles) argv.push('--previous', f)
+  const r = auditMain(argv)
+  if (r.code !== 0) throw new Error(`candidates failed: ${JSON.stringify(r.output)}`)
+  return r.output
+}
+
+function setupAuditState(root, { curDir, targetFiles, contextFiles }, graphMode) {
+  const state = path.join(root, `state-${graphMode}`)
   mkdirSync(state, { recursive: true })
   putGoal(state, validGoalContract(), true)
   const argv = ['init', '--state', state, '--repo', curDir, '--graph', graphMode]
@@ -100,25 +146,15 @@ function setupAuditState(root, name, curDir, targetFiles, contextFiles, graphMod
   return state
 }
 
-async function runAuditVariant(root, name, curDir, targetFiles, contextFiles, currentTargets, graphMode) {
-  const state = setupAuditState(root, name, curDir, targetFiles, contextFiles, graphMode)
-  const out = path.join(root, `out-${name}`)
-  const contextByteByPath = new Map(
-    contextFiles.map((f) => [path.relative(curDir, f), Buffer.byteLength(readFileSync(f, 'utf8'), 'utf8')]),
-  )
+export async function runAuditVariant(root, fixture, graphMode) {
+  const { curDir, contextFiles, currentTargets } = fixture
+  const state = setupAuditState(root, fixture, graphMode)
   const t0 = performance.now()
-  let fileTasks = 0
-  let totalContextUnits = 0
-  let totalContextBytes = 0
-  let totalHints = 0
-  const readPaths = new Set()
+  // 担当の中の例外は Workflow の道具が飲むので、ここでは記録だけして、集計と検査は drive の後に行う。
+  const handed = []
   const r = await drive(state, {
-    file: ({ task }) => {
-      fileTasks += 1
-      readPaths.add(task.unit.path)
-      totalContextUnits += task.context.length
-      for (const c of task.context) totalContextBytes += contextByteByPath.get(c.path) || 0
-      totalHints += task.hints.length
+    file: ({ task, claim }) => {
+      handed.push({ claim, paths: task.context.map((c) => c.path), hints: task.hints.length })
       const raw = currentTargets[task.unit.path] || ''
       const firstLine = raw.split('\n').find((l) => l.trim() && !/^#{1,6}\s/.test(l)) || raw.split('\n')[0]
       return {
@@ -126,70 +162,58 @@ async function runAuditVariant(root, name, curDir, targetFiles, contextFiles, cu
         findings: [], references: [], guarantees: [], premises: [],
       }
     },
-  }, { out, maxSteps: 10 })
+  }, { out: path.join(root, `out-${graphMode}`), maxSteps: 10 })
   const elapsedMs = Number((performance.now() - t0).toFixed(2))
-  let probeStaticFindings = 0
-  if (r.probe) {
-    const pq = readContract(state, KIND.PROBE_QUERY, { file: r.probe.query_file })
-    probeStaticFindings = pq.intents.filter((i) => i.kind === 'finding').length
-  }
+  if (!r.probe) throw new Error(`audit (${graphMode}) が probe に到達しない: ${JSON.stringify(r.stop)}`)
+  const { coverage } = readContract(state, KIND.AUDIT_STATUS, { file: 'status-default.json' })
+  if (coverage.seen !== coverage.total) throw new Error(`audit (${graphMode}) に受理されていない単位がある: ${JSON.stringify(coverage)}`)
+  const pq = readContract(state, KIND.PROBE_QUERY, { file: r.probe.query_file })
+
+  const contextBytes = new Map(contextFiles.map((f) => [path.relative(curDir, f), readFileSync(f).length]))
+  const bytesOf = (paths) => paths.reduce((n, p) => {
+    if (!contextBytes.has(p)) throw new Error(`audit (${graphMode}) が fixture に無い参照を渡した: ${p}`)
+    return n + contextBytes.get(p)
+  }, 0)
+  // 1 回の claim で受け取った担当は同じ文書を一度読めば足りるので、claim ごとに path の和集合を取る。
+  const claims = [...new Set(handed.map((h) => h.claim))]
+  const claimPaths = claims.map((c) => [...new Set(handed.filter((h) => h.claim === c).flatMap((h) => h.paths))])
   return {
     graphMode,
     elapsedMs,
-    targetUnitsRead: readPaths.size,
-    totalTargetUnits: targetFiles.length,
-    fileTasks,
-    totalContextUnits,
-    totalContextBytes,
-    estimatedContextTokens: Math.round(totalContextBytes / 4),
-    totalHints,
-    probeStaticFindings,
+    seenUnits: coverage.seen,
+    totalUnits: coverage.total,
+    fileTasks: handed.length,
+    fileClaims: claims.length,
+    perTaskListedContextUnits: handed.reduce((n, h) => n + h.paths.length, 0),
+    perTaskListedContextBytes: handed.reduce((n, h) => n + bytesOf(h.paths), 0),
+    claimContextBytes: claimPaths.reduce((n, paths) => n + bytesOf(paths), 0),
+    totalHints: handed.reduce((n, h) => n + h.hints, 0),
+    probeStaticFindings: pq.intents.filter((i) => i.kind === 'finding').length,
   }
 }
 
+const reductionPct = (off, on) => (off ? Number((((off - on) / off) * 100).toFixed(1)) : 0)
+
 export async function runBenchmark() {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'loom-audit-graph-bench-'))
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'loom-audit-graph-bench-')))
+  // init は run の記録を開く。向け先を変えないと、直接実行のたびに利用者のホームへ偽の記録が残る。
+  const prevRunsRoot = process.env.LOOM_RUNS_ROOT
   try {
-    const { curDir, prevFiles, targetFiles, contextFiles, currentTargets } = buildFixture(root)
+    process.env.LOOM_RUNS_ROOT = path.join(root, 'runs')
+    const fixture = buildFixture(root)
 
-    // 1. candidates 単発計測（全 9 種の注入欠陥の検出再現率 + レイテンシ）
-    const cArgv = ['candidates']
-    for (const f of targetFiles) cArgv.push('--target', f)
-    for (const f of prevFiles) cArgv.push('--previous', f)
-    // ウォームアップ（初回ビルドを除いた日常クエリ速度を測る）
-    const warm = auditMain(cArgv)
-    if (warm.code !== 0) throw new Error(`candidates failed: ${JSON.stringify(warm.output)}`)
+    // 1. candidates 単発計測（注入 9 種の検出再現率 + レイテンシ）
+    scanFixture(fixture) // ウォームアップ（初回ビルドを除いた日常クエリ速度を測る）
     const ct0 = performance.now()
-    const cand = auditMain(cArgv)
+    const scan = scanFixture(fixture)
     const candidatesMs = Number((performance.now() - ct0).toFixed(2))
-    const scan = cand.output
-
-    const injected = {
-      numeric_conflict: scan.numeric_conflicts.some((c) => c.unit === '日' && c.value_a === '7' && c.value_b === '30'),
-      anchor_not_found: scan.unresolved_links.some((u) => u.reason === 'anchor_not_found'),
-      multi_hop_drift: scan.drift_paths.some((d) => d.path.length >= 4),
-      dry_magic_number: scan.principles.some((p) => p.rule === 'dry_magic_number'),
-      ssot_scattered_value: scan.principles.some((p) => p.rule === 'ssot_scattered_value'),
-      kiss_parameter_count: scan.principles.some((p) => p.rule === 'kiss_parameter_count'),
-      yagni_unreferenced: scan.principles.some((p) => p.rule === 'yagni_unreferenced'),
-      cycle: scan.structure.cycles.some((c) => c.scope === 'node') && scan.structure.cycles.some((c) => c.scope === 'file'),
-      layer_orphan:
-        scan.structure.layer_orphans.some((o) => o.kind === 'spec_without_impl_or_test') &&
-        scan.structure.layer_orphans.some((o) => o.kind === 'impl_without_doc'),
-    }
+    const injected = judgeInjected(scan, fixture.curDir)
     const detectedCount = Object.values(injected).filter(Boolean).length
     const totalInjected = Object.keys(injected).length
 
     // 2. 本番 audit の A/B 比較（--graph off vs --graph on）
-    const off = await runAuditVariant(root, 'off', curDir, targetFiles, contextFiles, currentTargets, 'off')
-    const on = await runAuditVariant(root, 'on', curDir, targetFiles, contextFiles, currentTargets, 'on')
-
-    const contextUnitReductionPct = off.totalContextUnits
-      ? Number((((off.totalContextUnits - on.totalContextUnits) / off.totalContextUnits) * 100).toFixed(1))
-      : 0
-    const contextBytesReductionPct = off.totalContextBytes
-      ? Number((((off.totalContextBytes - on.totalContextBytes) / off.totalContextBytes) * 100).toFixed(1))
-      : 0
+    const off = await runAuditVariant(root, fixture, 'off')
+    const on = await runAuditVariant(root, fixture, 'on')
 
     return {
       candidates: {
@@ -203,11 +227,14 @@ export async function runBenchmark() {
       auditAB: {
         off,
         on,
-        contextUnitReductionPct,
-        contextBytesReductionPct,
+        perTaskListedContextUnitsReductionPct: reductionPct(off.perTaskListedContextUnits, on.perTaskListedContextUnits),
+        perTaskListedContextBytesReductionPct: reductionPct(off.perTaskListedContextBytes, on.perTaskListedContextBytes),
+        claimContextBytesReductionPct: reductionPct(off.claimContextBytes, on.claimContextBytes),
       },
     }
   } finally {
+    if (prevRunsRoot === undefined) delete process.env.LOOM_RUNS_ROOT
+    else process.env.LOOM_RUNS_ROOT = prevRunsRoot
     rmSync(root, { recursive: true, force: true })
   }
 }
