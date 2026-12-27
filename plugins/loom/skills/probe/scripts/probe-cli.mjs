@@ -417,7 +417,7 @@ function taskQuery(L, P, factMap, taskId) {
 // 1 件だけで目安を超える場合も切り捨てない。
 const PAGE_BYTES = 12 * 1024
 function queryPage(ids, from, get) {
-  const start = posInt(from, '--from') - 1
+  const start = posInt(from, 'from') - 1
   if (start >= ids.length) throw fail(`claim の担当数を超える --from: ${from}`)
   const page = { ok: true, items: [], next: null }
   for (let i = start; i < ids.length; i++) {

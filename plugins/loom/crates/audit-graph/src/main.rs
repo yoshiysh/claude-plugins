@@ -15,6 +15,7 @@ struct Input {
 struct Source {
     path: String,
     text: String,
+    fenced: Option<Vec<bool>>,
 }
 #[derive(Serialize)]
 struct Site {
@@ -117,18 +118,25 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
         .filter(|w| !w.is_empty())
 }
+fn heading(line: &str) -> Option<usize> {
+    let depth = line.bytes().take_while(|&b| b == b'#').count();
+    ((1..=6).contains(&depth) && line[depth..].starts_with(char::is_whitespace)).then_some(depth)
+}
 fn item(line: &str) -> Option<&str> {
-    let content = line.trim_start().trim_start_matches('#').trim_start();
+    let content = line[heading(line).unwrap_or(0)..].trim_start();
     words(content)
         .next()
         .filter(|w| id(w) && content.starts_with(w))
 }
+fn too_common(shared: usize, total: usize) -> bool {
+    shared > (total / 2).clamp(4, 32)
+}
 impl Graph {
-    fn tables(&mut self, lines: &mut [&str]) -> Result<(), String> {
+    fn tables(&mut self, lines: &mut [&str], fenced: &[bool]) -> Result<(), String> {
         let mut columns: Option<(usize, usize)> = None;
-        for line in lines {
+        for (line, &fenced) in lines.iter_mut().zip(fenced) {
             let row = (*line).trim();
-            if !row.starts_with('|') {
+            if fenced || !row.starts_with('|') {
                 columns = None;
                 continue;
             }
@@ -165,30 +173,36 @@ impl Graph {
         Ok(())
     }
 
-    fn markdown(&mut self, file: usize, text: &str) -> Result<(), String> {
-        let mut lines: Vec<_> = text.lines().collect();
-        self.tables(&mut lines)?;
+    fn markdown(&mut self, file: usize, source: &Source) -> Result<(), String> {
+        let mut lines: Vec<_> = source.text.lines().collect();
+        // The caller may count one more line than lines() after a final newline.
+        let fenced = source
+            .fenced
+            .as_deref()
+            .filter(|mask| mask.len() >= lines.len())
+            .ok_or("missing or short fence mask")?;
+        self.tables(&mut lines, fenced)?;
+        let headings: Vec<_> = lines
+            .iter()
+            .zip(fenced)
+            .map(|(line, &fenced)| if fenced { None } else { heading(line) })
+            .collect();
         let structured = lines
             .iter()
-            .any(|line| line.trim_start().starts_with('#') && item(line).is_some());
+            .zip(&headings)
+            .any(|(line, depth)| depth.is_some() && item(line).is_some());
         let mut i = 0;
         while i < lines.len() {
             let start = i;
-            let line = lines[i].trim_start();
             i += 1;
-            let heading = line.starts_with('#');
-            if structured && !heading {
+            if fenced[start] || (structured && headings[start].is_none()) {
                 continue;
             }
-            let Some(name) = item(line) else { continue };
-            if heading {
-                let level = line.len() - line.trim_start_matches('#').len();
-                while i < lines.len() {
-                    let next = lines[i].trim_start();
-                    let depth = next.len() - next.trim_start_matches('#').len();
-                    if depth > 0 && depth <= level {
-                        break;
-                    }
+            let Some(name) = item(lines[start]) else {
+                continue;
+            };
+            if let Some(level) = headings[start] {
+                while i < lines.len() && headings[i].is_none_or(|depth| depth > level) {
                     i += 1;
                 }
             }
@@ -234,6 +248,7 @@ struct Scan {
     files: Vec<String>,
     indexed: usize,
     ignored_common_grams: usize,
+    ignored_common_integers: usize,
     sites: BTreeMap<usize, Site>,
     pairs: BTreeSet<(&'static str, usize, usize)>,
     unresolved: Vec<String>,
@@ -244,7 +259,7 @@ fn scan(input: Input) -> Result<Scan, String> {
         if !s.path.ends_with(".md") {
             return Err(format!("expected .md: {}", s.path));
         }
-        old.markdown(0, &s.text)
+        old.markdown(0, &s)
             .map_err(|e| format!("{}: {e}", s.path))?;
     }
     let mut graph = Graph::default();
@@ -259,7 +274,7 @@ fn scan(input: Input) -> Result<Scan, String> {
             .visit_file(&ast);
         } else if s.path.ends_with(".md") {
             graph
-                .markdown(file, &s.text)
+                .markdown(file, &s)
                 .map_err(|e| format!("{}: {e}", s.path))?;
         } else {
             return Err(format!("expected .md or .rs: {}", s.path));
@@ -287,7 +302,7 @@ fn scan(input: Input) -> Result<Scan, String> {
         .count();
     let mut ignored_common_grams = 0;
     for group in graph.grams.values() {
-        if group.len() > (requirements / 2).clamp(4, 32) {
+        if too_common(group.len(), requirements) {
             ignored_common_grams += 1;
             continue;
         }
@@ -299,7 +314,13 @@ fn scan(input: Input) -> Result<Scan, String> {
             }
         }
     }
+    let functions = graph.sites.len() - graph.definitions.len();
+    let mut ignored_common_integers = 0;
     for group in graph.integers.values() {
+        if too_common(group.len(), functions) {
+            ignored_common_integers += 1;
+            continue;
+        }
         for (offset, &a) in group.iter().enumerate() {
             for &b in &group[offset + 1..] {
                 link("dry", a, b)?;
@@ -336,6 +357,7 @@ fn scan(input: Input) -> Result<Scan, String> {
         files,
         indexed: graph.sites.len(),
         ignored_common_grams,
+        ignored_common_integers,
         sites: graph
             .sites
             .into_iter()
@@ -359,7 +381,15 @@ mod tests {
         Source {
             path: path.into(),
             text: text.into(),
+            fenced: path
+                .ends_with(".md")
+                .then(|| vec![false; text.lines().count()]),
         }
+    }
+    fn fenced(path: &str, text: &str, lines: std::ops::RangeInclusive<usize>) -> Source {
+        let mut source = source(path, text);
+        source.fenced.as_mut().unwrap()[lines].fill(true);
+        source
     }
     #[test]
     fn stale_requires_both_snapshots_and_only_the_pr_changed() {
@@ -455,6 +485,148 @@ mod tests {
         .unwrap();
         assert!(result.ignored_common_grams > 0);
         assert_eq!(result.pairs, BTreeSet::from([("dry", 0, 1)]));
+    }
+    #[test]
+    fn fenced_hash_does_not_end_an_item() {
+        let pr = |days| {
+            format!(
+                "#### PR-AUTH-01 復元\n```sh\n# 期限の確認\n```\n復元期限は{days}日にしなければならない"
+            )
+        };
+        let sp = "#### SP-AUTH-01 仕様\nPR-AUTH-01";
+        let result = scan(Input {
+            previous: vec![fenced("p.md", &pr(30), 1..=3), source("s.md", sp)],
+            targets: vec![fenced("p.md", &pr(7), 1..=3), source("s.md", sp)],
+        })
+        .unwrap();
+        assert_eq!(
+            result.pairs,
+            BTreeSet::from([("changed_pr_unchanged_sp", 0, 1)])
+        );
+        assert_eq!((result.sites[&0].start, result.sites[&0].end), (1, 5));
+    }
+    #[test]
+    fn fenced_items_and_tables_are_only_body_text() {
+        let table = "| 要求 ID | 仕様項目 ID |\n|---|---|\n| PR-A01 | SP-A01 |";
+        for (pr, sp) in [
+            ("#### PR-A01 保管", "#### SP-A01 保管"),
+            ("PR-A01 保管", "SP-A01 保管"),
+        ] {
+            let text = format!("{pr}\n{sp}\n```\n{pr}\n{table}\n```\n");
+            let result = scan(Input {
+                previous: vec![],
+                targets: vec![fenced("a.md", &text, 2..=7)],
+            })
+            .unwrap();
+            assert_eq!(result.indexed, 2);
+            // The fence stays in a heading item's body, so its PR mention is a reference.
+            let expected = if sp.starts_with('#') {
+                BTreeSet::from([("trace", 0, 1)])
+            } else {
+                BTreeSet::new()
+            };
+            assert_eq!(result.pairs, expected);
+        }
+        let text = format!("#### PR-A01 保管\n```\n{table}\n```\n#### SP-A01 保管");
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![fenced("a.md", &text, 1..=5)],
+        })
+        .unwrap();
+        assert!(result.pairs.is_empty());
+    }
+    #[test]
+    fn only_a_spaced_hash_run_is_a_heading() {
+        for (line, end) in [
+            ("#123 の対応", 3),
+            ("#PR-A01 の対応", 3),
+            ("####### 七つ", 3),
+            ("##### 深い", 3),
+            ("#### 同じ", 1),
+            ("# 浅い", 1),
+        ] {
+            let result = scan(Input {
+                previous: vec![],
+                targets: vec![
+                    source("p.md", "PR-A01 保管"),
+                    source("s.md", &format!("#### SP-A01 PR-A01\n{line}\n本文")),
+                ],
+            })
+            .unwrap();
+            assert_eq!(result.sites[&1].end, end, "{line}");
+        }
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("p.md", "#PR-A01 保管\nPR-A02 削除")],
+        })
+        .unwrap();
+        assert_eq!(result.indexed, 1);
+    }
+    #[test]
+    fn references_after_a_fence_belong_to_the_spec() {
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![
+                source("p.md", "PR-A01 保管"),
+                fenced(
+                    "s.md",
+                    "#### SP-A01 保管\n```sh\n# 確認\n```\nPR-A01",
+                    1..=3,
+                ),
+            ],
+        })
+        .unwrap();
+        assert_eq!(result.pairs, BTreeSet::from([("trace", 0, 1)]));
+    }
+    #[test]
+    fn markdown_requires_a_mask_for_every_line() {
+        for (mask, ok) in [
+            (None, false),
+            (Some(vec![false]), false),
+            (Some(vec![false; 2]), true),
+            (Some(vec![false; 3]), true),
+        ] {
+            let input = |previous| {
+                let mut masked = source("a.md", "#### PR-A01 保管\n本文\n");
+                masked.fenced = mask.clone();
+                let (previous, targets) = if previous {
+                    (vec![masked], vec![])
+                } else {
+                    (vec![], vec![masked])
+                };
+                Input { previous, targets }
+            };
+            for previous in [false, true] {
+                assert_eq!(scan(input(previous)).is_ok(), ok, "{mask:?} {previous}");
+            }
+        }
+    }
+    #[test]
+    fn common_integers_are_skipped_and_disclosed() {
+        for (shared, skipped) in [(4, 0), (5, 1)] {
+            let functions: String = (0..shared)
+                .map(|i| format!("fn f{i}(){{let _=1;}}\n"))
+                .collect();
+            // Markdown items must not raise the threshold for functions.
+            let specs: String = (10..40).map(|i| format!("#### SP-A{i} PR-A01\n")).collect();
+            let result = scan(Input {
+                previous: vec![],
+                targets: vec![
+                    source(
+                        "x.rs",
+                        &format!("{functions}fn a(){{let _=77;}}\nfn b(){{let _=77;}}"),
+                    ),
+                    source("p.md", "PR-A01 保管"),
+                    source("s.md", &specs),
+                ],
+            })
+            .unwrap();
+            assert_eq!(result.ignored_common_integers, skipped);
+            let count = |kind| result.pairs.iter().filter(|p| p.0 == kind).count();
+            assert_eq!(count("dry"), if skipped == 1 { 1 } else { 7 });
+            assert!(result.pairs.contains(&("dry", shared, shared + 1)));
+            assert_eq!(count("trace"), 30);
+        }
     }
     #[test]
     fn reject_ambiguous_or_invalid_input() {

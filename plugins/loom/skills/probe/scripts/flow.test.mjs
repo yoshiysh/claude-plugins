@@ -453,7 +453,13 @@ test('判定・確認のページを単件に戻すと根拠・手引き・範�
     if (!seen.has(task.kind)) {
       seen.add(task.kind)
       assert.equal(query('--from', '1', '--task', task.id).code, 2)
-      for (const bad of ['0', '-1', 'x', '7']) assert.equal(query('--from', bad).code, 2)
+      for (const [bad, error] of [
+        ['0', '--from は正の整数: 0'], ['-1', '--from は正の整数: -1'], ['x', '--from は正の整数: x'],
+        ['7', 'claim の担当数を超える --from: 7'],
+      ]) {
+        const r = query('--from', bad)
+        assert.deepEqual([r.code, r.error], [2, error])
+      }
       const expanded = []
       let next = 1
       while (next !== null) {
@@ -477,7 +483,13 @@ test('判定・確認のページを単件に戻すと根拠・手引き・範�
     const quote = s.query.facts[0].quote
     return task.kind === 'exam' ? { verdict: 'keep', summary: '確認', quote, support: ['F1'], added_findings: [] } : { verdict: 'agree', quote, reason: '一致' }
   }
-  const r = await s.drive({ exam: check, confirm: check })
+  // Workflow は役の例外を null にして再試行するので、照合の失敗をここで投げ直す。
+  const failures = []
+  const caught = (x) => {
+    try { return check(x) } catch (e) { failures.push(e); throw e }
+  }
+  const r = await s.drive({ exam: caught, confirm: caught })
+  if (failures.length) throw failures[0]
   assert.equal(r.stop.stop, 'complete')
   assert.deepEqual([...seen], ['exam', 'confirm'])
 })

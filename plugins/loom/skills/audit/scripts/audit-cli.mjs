@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -1183,13 +1183,19 @@ function cmdStatus(o) {
 // No state or Goal: a candidate is not a finding or evidence of coverage.
 function cmdCandidates(o) {
   if (!o.target?.length) throw fail('候補の抽出には --target が要る')
-  const sources = (paths) => [...new Set(paths.map((f) => path.resolve(f)))].map((file) => ({ path: file, text: read(file) }))
+  const sources = (paths) => [...new Set(paths.map((f) => path.resolve(f)))].map((file) => {
+    const text = read(file)
+    return { path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) }
+  })
   const input = { targets: sources(o.target), previous: sources(o.previous || []) }
   const cwd = path.resolve(HERE, '../../../crates/audit-graph')
   const r = spawnSync('cargo', ['run', '--quiet', '--locked'], {
     cwd, input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   })
-  if (r.error || r.status !== 0) throw new Error(`audit-graph: ${r.error?.message || r.stderr.trim() || r.signal}`)
+  if (r.error || r.status !== 0) {
+    const reasons = [r.error?.message, r.stderr?.trim(), r.signal].filter(Boolean)
+    throw new Error(`audit-graph: ${reasons.join(': ') || `exit ${r.status}`}`)
+  }
   return JSON.parse(r.stdout)
 }
 
