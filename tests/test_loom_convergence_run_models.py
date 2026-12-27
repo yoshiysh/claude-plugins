@@ -19,6 +19,7 @@ def _load(name, file):
 
 
 run_models = _load("loom_convergence_run_models", "run_models.py")
+NODE = "/opt/node/bin/node"
 metrics = _load("loom_convergence_metrics_for_run_models", "metrics.py")
 
 # 依頼文に固有の語。割り当ての期待値を検査対象の inputs() から作らないため。
@@ -74,6 +75,8 @@ class Execution(unittest.TestCase):
         version = version or subprocess.CompletedProcess([], 0, "9.9.9 (Claude Code)\n", "")
 
         def run(cmd, **kwargs):
+            if cmd[0] == "node":
+                return subprocess.CompletedProcess(cmd, 0, NODE + "\n", "")
             if cmd == ["claude", "--version"]:
                 if isinstance(version, Exception):
                     raise version
@@ -89,7 +92,7 @@ class Execution(unittest.TestCase):
         prefix, cases = run_models.inputs()
         with self.fake():
             for i in range(18):
-                run_models.run(i, self.out, self.roots, prefix, cases)
+                run_models.run(i, self.out, self.roots, prefix, cases, NODE)
         dest = self.base / "dest"
         dest.mkdir()
         metrics.measure(self.out, dest)
@@ -116,6 +119,8 @@ class Execution(unittest.TestCase):
         for cmd in self.calls.values():
             self.assertEqual(cmd[cmd.index("--model") + 1], conditions["model"])
             self.assertEqual(cmd[cmd.index("--effort") + 1], conditions["effort"])
+            # loom の CLI が子に渡すコマンドは node の絶対 path で始まる。
+            self.assertIn(f"Bash({NODE}:*)", cmd[cmd.index("--allowedTools") + 1].split())
 
     def test_unknown_version_stops_before_any_run(self):
         done = subprocess.CompletedProcess
