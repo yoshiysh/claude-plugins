@@ -34,15 +34,19 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    fn scan_json(input: Value) -> Result<Value, String> {
+        let mut output = Vec::new();
+        run(input.to_string().as_bytes(), &mut output).map_err(|e| e.to_string())?;
+        Ok(serde_json::from_slice(&output).unwrap())
+    }
+
     fn kiss_rules(thresholds: Option<Value>) -> Result<Vec<String>, String> {
         let text = "pub fn f(a: u8, b: u8, c: u8, d: u8, e: u8, g: u8) { if a > b { h(); } }";
         let mut input = json!({ "targets": [{ "path": "a.rs", "text": text }], "previous": [] });
         if let Some(thresholds) = thresholds {
             input["thresholds"] = thresholds;
         }
-        let mut output = Vec::new();
-        run(input.to_string().as_bytes(), &mut output).map_err(|e| e.to_string())?;
-        let scan: Value = serde_json::from_slice(&output).unwrap();
+        let scan = scan_json(input)?;
         let rules = scan["principles"].as_array().unwrap().iter();
         Ok(rules
             .map(|finding| finding["rule"].as_str().unwrap().to_owned())
@@ -75,9 +79,7 @@ mod tests {
         if let Some(rules) = boundary_rules {
             input["boundary_rules"] = rules;
         }
-        let mut output = Vec::new();
-        run(input.to_string().as_bytes(), &mut output).map_err(|e| e.to_string())?;
-        let scan: Value = serde_json::from_slice(&output).unwrap();
+        let scan = scan_json(input)?;
         let found = scan["structure"]["boundary_violations"].as_array().unwrap();
         Ok(found
             .iter()

@@ -318,19 +318,20 @@ impl<'a> Imports<'a> {
         }
     }
 
+    /// Definitions using the imported name, when any is known.
+    fn users(&self, import: &'a PendingImport) -> Option<&BTreeSet<usize>> {
+        let name = import.binding.as_deref()?;
+        self.words.get(&(import.importer_file, name))
+    }
+
     /// Definitions using the imported name, or the file entry when none is known to use it.
-    fn importers(&self, import: &PendingImport) -> Vec<usize> {
-        let file = import.importer_file;
-        let users = import
-            .binding
-            .as_deref()
-            .and_then(|name| self.words.get(&(file, name)));
-        match users {
+    fn importers(&self, import: &'a PendingImport) -> Vec<usize> {
+        match self.users(import) {
             Some(users) => users.iter().copied().collect(),
             None => self
                 .ir
                 .file_entry_nodes
-                .get(&file)
+                .get(&import.importer_file)
                 .copied()
                 .into_iter()
                 .collect(),
@@ -421,6 +422,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     // 2. Imports (`imported definition or file entry -> importing definition`).
     let imports = Imports::new(ir, files);
     let mut import_edges = Vec::new();
+    let mut exact_imports = BTreeSet::new();
     let mut used = BTreeSet::new();
     let mut importing_files: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for import in &ir.pending_imports {
@@ -433,6 +435,13 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
                 .entry(file)
                 .or_default()
                 .insert(import.importer_file);
+        }
+        if imported.files.is_empty()
+            && imported.definitions.len() == 1
+            && let Some(&from) = imported.definitions.first()
+        {
+            let users = imports.users(import).into_iter().flatten();
+            exact_imports.extend(users.map(|&to| (from, to)));
         }
         let mut sources = imported.definitions;
         for file in imported.files {
@@ -450,6 +459,7 @@ fn resolve_code_edges(ir: &mut GraphIr, unresolved: &mut BTreeSet<String>) -> Ve
     }
     let files = imports.files;
     ir.edges.extend(import_edges);
+    ir.exact_imports = exact_imports;
     // An import of a whole file (`use m::*`, `import * as m`) does not tell what it is for, so
     // the names used by the importing file do.
     for (index, node) in ir.nodes.iter().enumerate() {
@@ -672,7 +682,8 @@ fn compute_drift(
     let mut describing: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for edge in &current.edges {
         downstream.entry(edge.from).or_default().insert(edge.to);
-        // Only general documents (design docs, READMEs) follow the code; PR/SP stay upstream of it.
+        // Only general documents (design docs, READMEs) follow the code they describe; PR/SP items
+        // stay upstream of it.
         if edge.kind == EdgeKind::CrossLayerBridge && current.nodes[edge.from].layer == Layer::Doc {
             describing.entry(edge.to).or_default().insert(edge.from);
         }

@@ -2832,6 +2832,44 @@ fn test_something() {}
     }
 
     #[test]
+    fn imports_that_do_not_identify_a_definition_give_only_file_level_facts() {
+        for (a, b) in [
+            // `start` uses the function `run`, not the method of the same name.
+            (
+                "import { run } from './b';\nexport function start() { return run(); }\n",
+                "import { start } from './a';\nexport function run() { return 1; }\nexport class Job { run() { return start(); } }\n",
+            ),
+            // The first definitions stand for the files, but use only the second ones.
+            (
+                "import * as b from './b';\nexport function a1() { return b.b2(); }\nexport function a2() { return 1; }\n",
+                "import * as a from './a';\nexport function b1() { return a.a2(); }\nexport function b2() { return 1; }\n",
+            ),
+        ] {
+            let input = Input {
+                previous: vec![],
+                targets: vec![source("src/a.ts", a), source("src/b.ts", b)],
+            };
+            let rule = BoundaryRule {
+                from_prefix: "src/a.ts".into(),
+                forbidden_target_prefix: "src/b.ts".into(),
+                reason: None,
+            };
+            let structure = scan_with_options(input, &Thresholds::default(), &[rule])
+                .unwrap()
+                .structure;
+            let facts = structure
+                .cycles
+                .iter()
+                .filter(|c| c.certainty == Certainty::Fact);
+            assert_eq!(facts.map(|c| c.scope).collect::<Vec<_>>(), ["file"], "{a}");
+            assert!(structure.cycles.iter().any(|c| c.scope == "node"), "{a}");
+            let mut violations = structure.boundary_violations.iter().peekable();
+            assert!(violations.peek().is_some(), "{a}");
+            assert!(violations.all(|v| v.certainty == Certainty::Fact), "{a}");
+        }
+    }
+
+    #[test]
     fn a_boundary_violation_is_a_fact_only_when_the_dependency_is_imported() {
         let test = "export function setup() { return 1; }\n";
         for (app, certainty) in [

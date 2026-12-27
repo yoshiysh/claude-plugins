@@ -7,8 +7,10 @@
 //! - Cross-layer coverage orphans (unimplemented specs, undocumented public impls, untested public impls).
 //!
 //! Cycles and boundary violations are `Certainty::Fact` only when they rest on explicit references,
-//! links and imports. Calls and bridges join every definition sharing a simple name, so whatever
-//! needs them is a `Certainty::Lead`.
+//! links and imports. Whatever needs another edge is a `Certainty::Lead`: calls join every
+//! definition sharing a simple name, and bridges do not record whether they come from such a name or
+//! from an ID or a path. An import always ties two files, but ties two definitions only when it is
+//! in `GraphIr::exact_imports`.
 
 use super::{check_candidates, principles::Certainty};
 use crate::{
@@ -154,8 +156,8 @@ fn bfs_reach(start: usize, adj: &BTreeMap<usize, BTreeSet<usize>>) -> BTreeSet<u
     visited
 }
 
-/// Whether an edge of this kind comes from a reference naming its target, not from a simple name
-/// that unrelated definitions may share.
+/// Whether every edge of this kind comes from a reference naming at least the target file, rather
+/// than from a simple name that unrelated definitions may share.
 fn is_explicit(kind: EdgeKind) -> bool {
     match kind {
         EdgeKind::ExplicitRef | EdgeKind::TableLink | EdgeKind::MarkdownLink | EdgeKind::Import => {
@@ -200,6 +202,16 @@ fn normalize_prefix(raw: &str) -> Result<String, String> {
     Ok(prefix)
 }
 
+/// Certainty of the dependency `from -> to`. Decided per pair rather than per edge, so that a call
+/// and an import between the same two give one finding.
+fn certainty(explicit: &BTreeMap<usize, BTreeSet<usize>>, from: usize, to: usize) -> Certainty {
+    if explicit.get(&from).is_some_and(|tos| tos.contains(&to)) {
+        Certainty::Fact
+    } else {
+        Certainty::Lead
+    }
+}
+
 /// Run structural diagnostics on `ir`.
 pub fn analyze_structure(
     ir: &GraphIr,
@@ -230,7 +242,9 @@ pub fn analyze_structure(
             file_adj.entry(from_file).or_default().insert(to_file);
         }
         if is_explicit(edge.kind) {
-            explicit_adj.entry(edge.from).or_default().insert(edge.to);
+            if edge.kind != EdgeKind::Import || ir.exact_imports.contains(&(edge.from, edge.to)) {
+                explicit_adj.entry(edge.from).or_default().insert(edge.to);
+            }
             if from_file != to_file {
                 explicit_file_adj
                     .entry(from_file)
@@ -257,15 +271,6 @@ pub fn analyze_structure(
     for edge in &ir.edges {
         let dependency = edge.from;
         let dependent = edge.to;
-        // Decided per pair, so that a call and an import between the same two give one finding.
-        let certainty = if explicit_adj
-            .get(&dependency)
-            .is_some_and(|dependents| dependents.contains(&dependent))
-        {
-            Certainty::Fact
-        } else {
-            Certainty::Lead
-        };
         if ir.nodes[dependent].layer == Layer::Impl
             && ir.nodes[dependency].layer == Layer::Test
             && matches!(edge.kind, EdgeKind::Call | EdgeKind::Import)
@@ -273,7 +278,7 @@ pub fn analyze_structure(
             violations.insert(BoundaryViolation {
                 dependent,
                 dependency,
-                certainty,
+                certainty: certainty(&explicit_adj, dependency, dependent),
                 rule: "builtin:impl_depends_on_test".into(),
                 detail: format!(
                     "impl `{}` depends on test `{}`",
@@ -297,7 +302,12 @@ pub fn analyze_structure(
                 violations.insert(BoundaryViolation {
                     dependent,
                     dependency,
-                    certainty,
+                    // The rule is about files, whichever definitions carry the dependency.
+                    certainty: certainty(
+                        &explicit_file_adj,
+                        ir.nodes[dependency].file,
+                        ir.nodes[dependent].file,
+                    ),
                     rule: label,
                     detail: format!("{dep_file} depends on {target_file}{reason}"),
                 });

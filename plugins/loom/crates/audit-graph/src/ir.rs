@@ -276,6 +276,10 @@ pub struct GraphIr {
     /// Pending doc ID references found inside code comments/bodies.
     pub pending_doc_refs: Vec<PendingDocRef>,
     pub edges: BTreeSet<Edge>,
+    /// `(from, to)` of the `Import` edges whose two ends are both identified: the only definition
+    /// of the imported name, and a definition containing that name. The ends of the others may be
+    /// same-named definitions or the first one standing for a whole file.
+    pub exact_imports: BTreeSet<(usize, usize)>,
     pub name_uses: NameUses,
     pub features: FeatureIndex,
 }
