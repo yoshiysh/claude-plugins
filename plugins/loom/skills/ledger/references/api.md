@@ -119,6 +119,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `readFindings(stateDir) → [{ stage, file, data }]` | 全ての指摘の記録（下の「指摘の契約」） |
 | `readTodo(stateDir) → object \| null` | 今の run の todo（下の「todo の契約」） |
 | `readRun(記録の場所)`・`listRuns(repo, { ref, env })`・`scanRuns(repo, { ref, env })`・`readParentRef(stateDir, { self })`・`readSelfRun(stateDir, owner)`・`runsParent(repo, { ref, env })`・`runRepoOf(raw, { flag })` | run の記録・run の一覧・読めない記録も返す一覧・親の参照・自分の束縛・共通の親・記録のための repo の照合（下の「run の記録（P2）」） |
+| `inputTexts(stateDir) → string[]` | 引用の照合元の文: `TRIAGE` の `sources` が指すファイルの本文と、`GOAL` の `goalQuotes`（`GOAL` が無ければ足さない）。`TRIAGE` が無い、ファイルが無い、控えた `sha256` と違うときは `LedgerError`（triage の `init` からやり直す） |
 
 読み出しは誰でも全ての契約ファイルを読める。書く口は無い。読み出しの引数の `kind` に渡してよいのは `KIND` の定数だけ（INV-3(b)。文字列の literal を渡すと検査が違反にする）。
 
@@ -181,6 +182,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
 | `canon`・`norm`・`isRel`（repo からの相対 path の形）・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE` | `canon.mjs` の `<ledger-checks>` の値の再 export |
+| `quoteFound(quote, texts) → boolean` | 引用が `texts` のどれか 1 つに在るか。行番号と全ての空白を外した部分文字列で比べる。空の引用は false。字数の下限は無い |
+| `goalQuotes(goal) → string[]` | `GOAL` のうち引用の照合元に入る文: `decisions` の `text` と、全ての `cites` の `quote`（基準の `symptom`・`fail` の分も） |
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 | `REQUEST_ROLES` | 依頼原文のまとまりの役割の閉集合（`outcome`・`constraint`・`background`・`instruction`）。`request.json` の `role` もここから作る。意味の文は持たない（goal の `goal-core.mjs` の `PART_ROLES`） |
 | `GOAL_JUDGMENT_FIELDS` | goal の `answer --judgment` の欄の閉集合。欄の名前から形（`text` は空でない文字列、`list` は空でない文字列の配列）への object。`request.json` の `judgment` もここから作る |
@@ -329,13 +332,13 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録。`added_findings` の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。probe は形だけを照らして写し、層の照らす先との照合は audit が取り込みで行う。P2c） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。`boundaries` は design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約)。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
-| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |
+| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`・`sources`（引用の照合元の入力の `kind`（`request`・`fixed`・`existing`）・`key`・`path`・`sha256`。`request` は 1 行で `key` を持たない）。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
 | `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`（`id` は `UNIT_ID`）・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 | `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
 | `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`（draft・reflect・reframe・lint・done）。S4 で登録。S6b で `reflected`（回答を写し終えた問いの裁定の ID。任意）と phase の reflect・reframe を足した） |
-| `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`）・`resolutions_digest`。S6 で登録。settle が書く） |
-| `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数）・`reflect`・`integrity` など。S6 で登録） |
+| `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`。`options` の行は、その候補を選んだときに覆す決定の ID を任意の `supersedes` に持つ）・`resolutions_digest`。S6 で登録。settle が書く） |
+| `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数。`kind` は `resolution`・`decision`・`element`・`pair`（矛盾しうる決定の組。`members` にメンバの ID））・`reflect`・`integrity` など。S6 で登録） |
 | `SETTLE_QUERY` | `out/settle/probe-query-<束>.json` | `PROBE_QUERY_SCHEMA`（settle が probe にかける問いの束。S6 で登録。`probeQueryKinds()` が引く） |
 | `LOOM_TODO` | `out/loom/todo-<run>.json` | `LOOM_TODO_SCHEMA`（run ごとの todo。下の「todo の契約」） |
 | `LOOM_REVIEW` | `out/loom/review-<run>.json` | `LOOM_REVIEW_SCHEMA`（run ごとの review の対象。下の「review の対象の契約」） |
@@ -947,7 +950,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
 
-**写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。同じ plugin に同居する prd-spec などの Workflow source は含めない）。
+**写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。loom の名前でない Workflow source は含めない）。
 
 **一致のテスト（`tests/loom-copies.test.mjs`）。**
 

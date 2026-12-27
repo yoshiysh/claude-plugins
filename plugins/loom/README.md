@@ -1,10 +1,9 @@
 # loom
 
 目標を固定して作る・直す・確かめる作業のスキル群（設計は [loom](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/loom.md)）。
-次の 3 つを収録する。
+次の 2 つを収録する。
 
-- 目標の固定から設計・テスト・実装・検証・検査・振り返りまでを、台帳（ledger）を経糸に 1 スキル 1 責務で回すスキル群。router（`loom:router`）が流れを進め、通しでない単体の依頼も索引（playbook）で兄弟のスキルへ振り分ける。各スキルは呼ぶ側を知らない（旧 coverage-build・coverage-audit・coverage-search を分けたもの）
-- 要求文書・仕様書を日本語で作成・レビューする prd-spec（plugin `workflow` から移した）
+- 目標の固定から設計・テスト・実装・検証・検査・振り返りまでを、台帳（ledger）を経糸に 1 スキル 1 責務で回すスキル群。router（`loom:router`）が流れを進め、要求文書・仕様書だけの作成・更新・レビューも同じ流れで受け、ほかの単体の依頼は索引（playbook）で兄弟のスキルへ振り分ける。各スキルは呼ぶ側を知らない（旧 coverage-build・coverage-audit・coverage-search を分けたもの）
 - 要求・仕様・コードを形式手法（SMT 等）で機械的に検証する fm-run（旧 formal-method）と内部スキル fm-*（旧 plugin `verification` から移した）。状態空間ごとの契約ファイル（`out/*.json`）と Rust 実行体（`crates/formal-method-core`）を介して、fm-run（内部スキルの司令塔）と 6 つの内部スキルが連携する
 
 ## 収録スキル
@@ -22,7 +21,6 @@
 | `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 直近の複数の run を振り返り、悪かった出来事の原因と改善案を 1 つの報告にする |
 | `locate` | `/loom:locate` | playbook（`disable-model-invocation: true`） | 依頼の用語から対象 repo のファイルを特定する |
 | `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
-| `prd-spec` | `/loom:prd-spec` | playbook（`disable-model-invocation: true`） | 要求文書・仕様書を日本語で作成・レビューする |
 | `triage` | 内部スキル | `disable-model-invocation: true` | create の `prd`・`spec` の段で、goal の契約と依頼文から段の論点を仕分け、文書の分割と writer の単位を決める |
 | `flow` | 内部スキル | `disable-model-invocation: true` | `spec` の段で、対象システムの工程の流れを描き、出典と判定表の網羅を検査する |
 | `settle` | 内部スキル | `disable-model-invocation: true` | 段の未決と検証前の決定を裁定で閉じ、probe で独立に検証する |
@@ -96,9 +94,13 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 
 一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir は、実行環境に共有されている必要があります。`TMPDIR` が共有されていないと、実行の記録を受け取れず、道具は毎回「始まらなかった」になります。state dir が共有されていないと、道具が検査の入力を読めません。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
 
-prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph`（draft の run では `skills/draft/scripts/prd-graph`）が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
+要求文書・仕様書を書く run には、draft の検査が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/draft/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。`prd-graph` を流すのは draft の CLI です。CLI を流す環境にネットワークが無いか、plugin root に書けないときは、どちらもできる環境で run の前に次を流してください。binary が crate の source より新しければ、run の中では build しません。
 
-Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router、prd-spec）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
+```sh
+cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml
+```
+
+Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
 
@@ -123,7 +125,7 @@ JSON
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook
 - `skills/`: 各スキルの実体（リポジトリ内の `.agents/skills/<name>` がここへの相対シンボリックリンク）
 - `references/common-obligations.md`: fm-* の内部スキル共通の義務の正本
-- `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で、`prd-spec.js` は `prd-spec` が `/loom:prd-spec-run` で呼ぶ段の制御の script
-- `crates/prd-graph/`: `prd-spec` の doc_check が静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
+- `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で呼ぶ段の制御の script
+- `crates/prd-graph/`: `draft` が文書の静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
 - `lean/`: 引用元と版を照合する Lean の証明と検証 CLI（`check-evidence` の image の材料）

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import * as core from './triage-core.mjs'
 import { DOC_KEY, MAX_CHECK_REWORK, docsProblems, domainAspects, planCheck, stageProblems, unitWaves, unitsFault } from './triage-core.mjs'
 import { collectPrecedent } from './precedent.mjs'
 
@@ -47,7 +48,7 @@ const run = (...args) => {
 
 // 全 10 観点を非該当にした、通る plan と決定の組。
 function goodPlan() {
-  const decisions = [{ id: 'D-001', topic: 'docs', value: '要求文書を 1 つ', why: '小さい案件', source: 'input', quote: '依頼' }]
+  const decisions = [{ id: 'D-001', topic: 'docs', value: '要求文書を 1 つ', why: '小さい案件', source: 'input', quote: '認証の要求文書' }]
   const domain = ASPECTS.map((aspect) => ({ aspect, verdict: '非該当', decision: 'D-001' }))
   const plan = {
     targets: ['requirements'],
@@ -584,7 +585,7 @@ test('CLI init --existing: 改稿する既存文書は fixed: false で控え、
   writeFileSync(f, 'x')
   assert.equal(run('init', '--state', state, '--request', request, '--existing', `requirements/old=${f}`).code, 0)
   const n = run('next', '--state', state).json
-  assert.deepEqual(n.existing, [{ key: 'requirements/old', fixed: false }])
+  assert.deepEqual(n.existing, [{ key: 'requirements/old', fixed: false, path: f }])
   assert.ok(path.isAbsolute(n.principles) && existsSync(path.join(n.principles, 'domain-check.md')))
   // 改稿の既存文書がどの単位にも入らない plan は PLAN_DOCS で落ちる。
   const miss = run('ingest', '--state', state, '--result', resultFile(root, goodPlan()))
@@ -684,4 +685,126 @@ test('CLI ingest: 段の外の文書を単位に入れた plan は PLAN_STAGE �
   assert.equal(r.code, 0, r.err)
   assert.deepEqual(r.json.codes, { PLAN_STAGE: 1 })
   assert.equal(readContract(state, KIND.TRIAGE), null)
+})
+
+// ---------------- 引用の照合（loom-p10-366 の設計 §1） ----------------
+
+const dec = (o) => ({ id: 'D-002', topic: '論点', value: '値', why: '理由', ...o })
+
+test('quoteFindings: 照合元に無い引用の決定を、ID・引用つきの PLAN_QUOTE にする。引用が無ければ引用は空', () => {
+  const got = core.quoteFindings([dec({ id: 'D-1', source: 'input', quote: '在る文' }), dec({ id: 'D-3', source: 'input', quote: '承認は要らない' }), dec({ id: 'D-4', source: 'input' })], ['ここに在る文。'])
+  assert.deepEqual(got.map((f) => [f.c, f.d, f.a[0], f.a[2]]), [['PLAN_QUOTE', 'plan', 'D-3', '承認は要らない'], ['PLAN_QUOTE', 'plan', 'D-4', '']])
+  assert.ok(got.every((f) => f.a[1]), '理由の文を持つ')
+})
+
+// 引用は、狙った 1 か所にだけ在る文にする。
+const QUOTE_REQUEST = '認証の要求文書を作る。\n鍵が無ければ\n  拒む。\n'
+const cite = (quote) => [{ source: 'request', quote }]
+const QUOTE_GOAL = {
+  ...GOAL,
+  goal: [{ id: 'G1', text: '成果の言い換え', cites: cite('成果の引用') }],
+  criteria: [
+    { id: 'AC1', text: '基準の言い換え', cites: cite('基準の引用'), kind: 'repro', symptom: { text: '症状の言い換え', cites: cite('症状の引用') } },
+    { id: 'AC2', text: '数値の基準', cites: cite('数値の引用'), kind: 'numeric', fail: { op: '>', value: 3, unit: '件', cites: cite('失敗の引用') } },
+  ],
+  constraints: [{ id: 'C1', text: '制約の言い換え', cites: cite('制約の引用') }],
+  decisions: [{ id: 'D1', text: '会話で決めた文', cites: [] }],
+}
+const input = (quote) => ({ source: 'input', quote })
+const quoteSetup = (t) => {
+  const at = setup(t)
+  putGoal(at.state, QUOTE_GOAL)
+  return at
+}
+for (const [what, decision, passes] of [
+  ['依頼文に在る', input('要求文書を作る'), true],
+  ['依頼文の折り返しをまたぐ', input('鍵が無ければ拒む'), true],
+  ['固定した場合の行に、その when を引く', { ...input('鍵が無ければ'), value: 'C-1: 鍵が無ければ → 拒む' }, true],
+  ['--fixed の文書にだけ在る', input('固定の文書の文'), true],
+  ['--existing の文書にだけ在る', input('既存の文書の文'), true],
+  ['goal の決定の text（cites は空）', input('会話で決めた文'), true],
+  ['goal の成果の cites', input('成果の引用'), true],
+  ['goal の基準の cites', input('基準の引用'), true],
+  ['goal の基準の symptom.cites', input('症状の引用'), true],
+  ['goal の基準の fail.cites', input('失敗の引用'), true],
+  ['先例から引いた決定は引用を求めない', { source: 'precedent', ref: 'D-9' }, true],
+  ['先例から引いた不変条件も引用を求めない', { source: 'precedent', ref: 'D-9', kind: 'invariant' }, true],
+  ['既定の決定は引用を求めない', { source: 'default' }, true],
+  ['依頼文に無い', input('承認は要らない'), false],
+  ['引用が無い', { source: 'input' }, false],
+  ['引用が空', input(''), false],
+  ['goal の成果の text', input('成果の言い換え'), false],
+  ['goal の基準の text', input('基準の言い換え'), false],
+  ['goal の symptom.text', input('症状の言い換え'), false],
+  ['goal の制約の text', input('制約の言い換え'), false],
+  ['引用の無い既定の不変条件', { source: 'default', kind: 'invariant' }, false],
+]) {
+  test(`CLI ingest の引用の照合（${what}）: ${passes ? '通る' : 'PLAN_QUOTE で差し戻す'}`, (t) => {
+    const { root, state, request } = quoteSetup(t)
+    writeFileSync(request, QUOTE_REQUEST)
+    const [base, auth] = ['base.md', 'auth.md'].map((n) => path.join(root, n))
+    writeFileSync(base, '固定の文書の文。\n')
+    writeFileSync(auth, '既存の文書の文。\n')
+    const i = run('init', '--state', state, '--request', request, '--fixed', `requirements/base=${base}`, '--existing', `requirements/auth=${auth}`)
+    assert.equal(i.code, 0, i.err)
+    const g = goodPlan()
+    g.decisions.push(dec(decision))
+    const r = run('ingest', '--state', state, '--result', resultFile(root, g))
+    assert.equal(r.code, 0, r.err)
+    assert.deepEqual(r.json.codes, passes ? {} : { PLAN_QUOTE: 1 })
+    const n = run('next', '--state', state).json
+    if (passes) return assert.equal(n.stop, 'complete')
+    assert.equal(readContract(state, KIND.TRIAGE), null)
+    assert.equal(n.step, 'intake')
+    assert.match(JSON.stringify(n.findings), /PLAN_QUOTE.*D-002/)
+  })
+}
+
+test('CLI ingest: TRIAGE.sources に、依頼文 1 行と、渡した文書の行（キー・path・sha256）を書く', (t) => {
+  const { root, state, request } = setup(t)
+  const [base, auth] = ['base.md', 'auth.md'].map((n) => path.join(root, n))
+  writeFileSync(base, 'b')
+  writeFileSync(auth, 'a')
+  run('init', '--state', state, '--request', request, '--fixed', `requirements/base=${base}`, '--existing', `requirements/auth=${auth}`)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan())).code, 0)
+  const { sources } = readContract(state, KIND.TRIAGE)
+  assert.ok(Array.isArray(sources), 'sources が無い')
+  assert.deepEqual([...sources].sort((x, y) => (x.kind < y.kind ? -1 : 1)), [
+    { kind: 'existing', key: 'requirements/auth', path: auth, sha256: sha('a') },
+    { kind: 'fixed', key: 'requirements/base', path: base, sha256: sha('b') },
+    { kind: 'request', path: request, sha256: sha('認証の要求文書を作る。\n') },
+  ])
+})
+
+test(`CLI ingest: 誤った引用のままなら ${MAX_CHECK_REWORK + 1} 回目で needs_input（check_rework）`, (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  bad.decisions[0].quote = '承認は要らない'
+  for (let i = 1; i <= MAX_CHECK_REWORK + 1; i++) {
+    assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped, null, `${i} 回目の前は止まっていない`)
+    assert.deepEqual(run('ingest', '--state', state, '--result', resultFile(root, bad, i)).json.codes, { PLAN_QUOTE: 1 })
+  }
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual([st.stopped?.stop, st.stopped?.cause], ['needs_input', 'check_rework'])
+})
+
+test('CLI ingest: init の後に依頼文か渡した文書が変わっていれば拒み（2）、直しの回数に数えず契約も書かない。元に戻せば通る', (t) => {
+  const { root, state, request } = setup(t)
+  const base = path.join(root, 'base.md')
+  writeFileSync(base, 'b')
+  run('init', '--state', state, '--request', request, '--fixed', `requirements/base=${base}`)
+  const result = resultFile(root, goodPlan())
+  for (const [file, was] of [[request, '認証の要求文書を作る。\n'], [base, 'b']]) {
+    writeFileSync(file, `${was}後から足した文。\n`)
+    const r = run('ingest', '--state', state, '--result', result)
+    assert.equal(r.code, 2, `${path.basename(file)} の変化を拒まない`)
+    assert.ok(r.err.includes(file), r.err)
+    assert.equal(readContract(state, KIND.TRIAGE), null)
+    assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+    assert.equal(readContract(state, KIND.TRIAGE_STATUS).check_rework, 0)
+    writeFileSync(file, was)
+  }
+  assert.equal(run('ingest', '--state', state, '--result', result).json.findings, 0)
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.stop, 'complete')
 })

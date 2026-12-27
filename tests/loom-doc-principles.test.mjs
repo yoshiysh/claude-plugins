@@ -1,5 +1,4 @@
-// prd-spec 分割 S2（#355）: `plugins/loom/references/doc-principles/` の原則の front matter と、旧 `prd-spec/references/` との複製の忠実さ。
-// 設計: docs/design/prd-spec-split.md の「原則の単位」。旧 references は S12 まで残すので、移動でなく複製を検査する。
+// `plugins/loom/references/doc-principles/` の原則の集合・front matter・参照。設計: docs/design/prd-spec-split.md の「原則の単位」。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -10,67 +9,25 @@ import {
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const PRINCIPLES = path.join(ROOT, 'plugins', 'loom', 'references', 'doc-principles')
-const OLD_REFS = path.join(ROOT, 'plugins', 'loom', 'skills', 'prd-spec', 'references')
 
-// 旧 14 ファイルの行き先（設計の「原則の単位」の表）。S2 で複製するのは原則の 10 つだけ。
-const COPIED = {
-  'prd-and-spec.md': { to: 'doc-kinds', readers: ['triage', 'flow', 'settle', 'draft', 'audit:implementer', 'audit:cross-doc', 'audit:grounding'] },
-  'fixed-premises.md': { to: 'fixed-premises', readers: ['triage', 'flow'] },
-  'document-structure.md': { to: 'doc-structure', readers: ['draft'] },
-  'document-splitting.md': { to: 'doc-split', readers: ['triage'] },
-  'requirement-writing-rules.md': { to: 'req-writing', readers: ['draft', 'audit:implementer'] },
-  'io-example.md': { to: 'io-example', readers: ['draft'] },
-  'traceability.md': { to: 'trace-ids', readers: ['draft', 'audit:cross-doc'] },
-  'domain-analysis.md': { to: 'domain-check', readers: ['flow', 'settle'] },
-  'question-policy.md': { to: 'question-policy', readers: ['triage', 'settle'] },
-  'citation-policy.md': { to: 'citation', readers: ['settle', 'draft', 'audit:grounding'] },
+// 原則の名前 → 読む役（設計の「原則の単位」の表）。
+const READERS = {
+  'doc-kinds': ['triage', 'flow', 'settle', 'draft', 'audit:implementer', 'audit:cross-doc', 'audit:grounding'],
+  'fixed-premises': ['triage', 'flow'],
+  'doc-structure': ['draft'],
+  'doc-split': ['triage'],
+  'req-writing': ['draft', 'audit:implementer'],
+  'io-example': ['draft'],
+  'trace-ids': ['draft', 'audit:cross-doc'],
+  'domain-check': ['flow', 'settle'],
+  'question-policy': ['triage', 'settle'],
+  'citation': ['settle', 'draft', 'audit:grounding'],
 }
-// 原則でない 4 つ。行き先のスキル・playbook が未作成なので S2 では置かず、担当の S だけを固定する。
-const DEFERRED = {
-  'permissions.md': 'S9',
-  'telemetry.md': 'S10',
-  'workflow-io.md': 'S3',
-  'quality-checklist.md': 'S12',
-}
-
-const renameOld = (text) => {
-  let out = text
-  for (const [oldName, { to }] of Object.entries(COPIED)) {
-    out = out.split(`references/${oldName}`).join(`doc-principles/${to}.md`)
-    out = out.split(oldName).join(`${to}.md`)
-  }
-  return out
-}
-
-// 複製のあとで足した部分。名前の置き換えのあとの本文から、この 9 つを除けば旧と一致する。
-// 節の追加は見出しから次の見出しの前まで、文の途中と表の行の追加は足した文字列だけを、[足した部分, 旧の文字列] で 1 つずつ戻す。
-const ADDITIONS = {
-  'doc-structure': [
-    [/\n### 外の事情で変わる結果と上限[\s\S]*?(?=\n## 2\.6 )/, ''],
-    [/\n### どの遷移の後でも成り立つこと（不変条件）[\s\S]*?(?=\n### なぜ表にするか)/, ''],
-    // 固定した場合の行の例外（3 つ。req-writing に 2 つ）。
-    ['当たらない例外である。例外はほかに §4「固定した場合の行」だけがある）', '当たらない唯一の例外である）'],
-    ['| 固定した場合の行（下記） | 「C-1: 鍵が無ければ → 拒む（根拠 RS-1）」 |\n', ''],
-    [/\n### 固定した場合の行\n[\s\S]*?(?=\n### 決まっていないことは保持規則として書く\n)/, ''],
-  ],
-  'doc-kinds': [[/\n## 節ごとの読む役[\s\S]*?(?=\n## 1\. )/, '']],
-  'req-writing': [
-    [/\n- \*\*冗長な記述の見分け\*\*[\s\S]*?(?=\n- \*\*|\n\n## )/, ''],
-    ['例外は固定した場合の行だけである（`doc-structure.md` §4）。', ''],
-    ['本文に置いてよいものの一覧と、固定した場合の行の例外は', '本文に置いてよいものの一覧は'],
-  ],
-}
-const stripAdditions = (name, text) => (ADDITIONS[name] || []).reduce((out, [added, old]) => out.replace(added, old), text)
-
-test('旧 references の 14 ファイルは、複製か担当の S のどちらかに全て振られている', () => {
-  const old = readdirSync(OLD_REFS).filter((f) => f.endsWith('.md')).sort()
-  assert.deepEqual(old, [...Object.keys(COPIED), ...Object.keys(DEFERRED)].sort())
-})
 
 test('doc-principles の集合は設計の 10 つと一致する（余分も欠けも無い）', () => {
   assert.ok(existsSync(PRINCIPLES), 'plugins/loom/references/doc-principles/ が存在する')
   const names = readdirSync(PRINCIPLES).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, '')).sort()
-  assert.deepEqual(names, Object.values(COPIED).map((c) => c.to).sort())
+  assert.deepEqual(names, Object.keys(READERS).sort())
   assert.deepEqual(readdirSync(PRINCIPLES).filter((f) => !f.endsWith('.md')), [], 'md 以外のファイルを置かない')
 })
 
@@ -83,8 +40,8 @@ test('front matter は use_when（1 行）と readers（閉じた語彙の空で
 
 test('各原則の読む役は設計の表と同じ', () => {
   const byName = new Map(listPrinciples(PRINCIPLES).map((p) => [p.name, p]))
-  for (const { to, readers } of Object.values(COPIED)) {
-    assert.deepEqual(byName.get(to)?.readers, readers, `${to} の readers`)
+  for (const [name, readers] of Object.entries(READERS)) {
+    assert.deepEqual(byName.get(name)?.readers, readers, `${name} の readers`)
   }
 })
 
@@ -117,23 +74,13 @@ test('front matter の検査は、欠け・形の誤り・語彙の外を 1 件�
   assert.deepEqual(parseFrontMatter('---\nuse_when: a\nreaders: [x, y]\n---\nB\n').data, { use_when: 'a', readers: ['x', 'y'] })
 })
 
-test('複製の本文は旧と同じ（名前の置き換えと、足した 9 か所を除く）', () => {
-  for (const [oldFile, { to }] of Object.entries(COPIED)) {
-    const oldBody = renameOld(readFileSync(path.join(OLD_REFS, oldFile), 'utf8'))
-    const raw = readFileSync(path.join(PRINCIPLES, `${to}.md`), 'utf8')
-    const body = stripAdditions(to, parseFrontMatter(raw).body)
-    assert.equal(body.replace(/^\n+/, ''), oldBody, `${to} の本文が旧 ${oldFile} と違う`)
-  }
-})
-
-test('複製の中の `doc-principles/<名前>.md` の参照は、複製の集合の中で解ける（旧名・存在しない原則を残さない）', () => {
-  const names = new Set(Object.values(COPIED).map((c) => `${c.to}.md`))
-  const oldNames = Object.entries(COPIED).filter(([o, c]) => o !== `${c.to}.md`).map(([o]) => o)
-  for (const { to } of Object.values(COPIED)) {
-    const text = readFileSync(path.join(PRINCIPLES, `${to}.md`), 'utf8')
-    for (const o of oldNames) assert.ok(!text.includes(o), `${to} に旧名 ${o} が残っている`)
+test('原則の中の `doc-principles/<名前>.md` の参照は集合の中で解け、消した prd-spec のファイルを指さない', () => {
+  const names = new Set(Object.keys(READERS).map((n) => `${n}.md`))
+  for (const name of Object.keys(READERS)) {
+    const text = readFileSync(path.join(PRINCIPLES, `${name}.md`), 'utf8')
+    for (const gone of ['schemas/', 'doc_check', '[SKILL_DIR]', 'prd-spec', 'workflow-io', 'role-map.md']) assert.ok(!text.includes(gone), `${name} に ${gone} が残っている`)
     for (const m of text.matchAll(/doc-principles\/([A-Za-z0-9_.-]+\.md)/g)) {
-      assert.ok(names.has(m[1]), `${to} の参照 doc-principles/${m[1]} が集合の中で解けない`)
+      assert.ok(names.has(m[1]), `${name} の参照 doc-principles/${m[1]} が集合の中で解けない`)
     }
   }
 })

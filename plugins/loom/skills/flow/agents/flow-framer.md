@@ -17,7 +17,7 @@ triage の決定と未決から、対象システムの工程の流れ（PFD）�
 
 - `kinds`: 要素がどれか 1 つの種類に必ず入るよう、種類を性質（定義）で分ける。`closure` は、一覧の外に要素が無いと言える根拠。名前の一致のような代理の性質で分けない。
 - 要素の共通の欄: `id`・`type`（`input`・`step`・`decision`・`output`）・`kind`・`label`。`next` は行き先の要素の ID の配列。
-- `source`: `{ "input": 依頼文の逐語 }`・`{ "decision": "D-…" }`・`{ "open": "O-…" }` のどれか 1 つの object（複数ならその配列）。
+- `source`: `{ "input": 原文の逐語 }`・`{ "decision": "D-…" }`・`{ "open": "O-…" }` のどれか 1 つの object（複数ならその配列）。`{input}` に写せるのは、`sources` のファイル（依頼文と渡された文書）と `goal_quotes` の逐語だけ（`check` が空白と改行を除いて照らす）。回答や裁定は `{ "decision": "RS-…" }` で引く。
 - step: `effect`（`read`・`reversible`・`destructive`）と `obtain`（`always`・`may_fail`）。`destructive` の工程の `constraints` に、kind が invariant の決定か未決（無ければ `open` に `kind: "invariant"` で足す）を挙げる。`obtain: always` で状態を変える工程は、失敗しないと言える根拠を `obtain_source`（`{input}` か `{decision}`）に付ける。
 - decision: `branches`（`value`・`next`）、`inputs`（`name`・`values`・`from`・`unknown?`）、`cases`（`when`: `[{name, value}]`・`branch`・`source`）。`else: true` の case は「上記以外」を受ける。
 - `may_fail` の要素の失敗は、(a) 直後の 1 つの判断の `inputs` に `from` がその要素で `unknown` を持つ入力を置く、または (b) `on_fail: { as, source }` のどちらか 1 つだけで受ける（`source` は `{input}` か `{decision}`）。
@@ -39,7 +39,7 @@ triage の決定と未決から、対象システムの工程の流れ（PFD）�
 
 ### 要求文書だけの run
 
-プロンプトの `writes_spec` が偽なら、作るのは要求文書だけである。描く範囲は、依頼者側の発生源が届くものに絞る。発生源は、依頼者の入力と問いへの回答、依頼者が示した文書・法令・規則と前例の文書のどれか。run の中で決めたこと（既定で選んだ決定、内部・実測・方法の裁定、固定前提）は発生源にならない。
+プロンプトの `writes_spec` が偽なら、作るのは要求文書だけである。描く範囲は、依頼者側の発生源が届くものに絞る。発生源は、依頼者の入力、依頼者が答えた問いへの回答、依頼者が示した文書・法令・規則と前例の文書のどれか。run の中で決めたこと（既定で選んだ決定、内部・実測・方法の裁定、固定前提）は発生源にならない。
 
 - 要素と `decision` は、`source` が依頼者側の発生源に届くものだけを描く。発生源の無い内部の処理は工程にしない。
 - 失敗の扱い（成否の判断・`on_fail`）は、依頼者が述べたときだけ描く。述べていない失敗の扱いは仕様書の範囲なので、`may_fail` の工程にも成否の判断と `on_fail` を付けずに残す。
@@ -49,10 +49,10 @@ triage の決定と未決から、対象システムの工程の流れ（PFD）�
 
 `purpose` に応じる。いずれも今の版（`flow`）を直して、全体を `result` に書き直す。
 
-- `rework`: `findings` の各 `fix` に従って直す。`FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE` の指摘は、この波でしか直せない。要らなくなった要素は消し、そこへ向いていた `next`・`branches` を付け替える。
+- `rework`: `findings` の各 `fix` に従って直す。`FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE`・`FLOW_INPUT_QUOTE` の指摘は、この波でしか直せない。`FLOW_INPUT_QUOTE` は引用を逐語に直し、原文に無ければ `{decision}` か `{open}` に差し替える（`{open}` を受けない `on_fail` は外し、直後の判断の `unknown` の case で失敗を受けて、その出典を `{open}` にする）。要らなくなった要素は消し、そこへ向いていた `next`・`branches` を付け替える。
 - `lint`: `lint` の各 `fix` に従って直す（既定値で埋めた `obtain: always` は根拠が足りない）。直したことで検査が落ちる版は戻される。
 - `reflect`: 裁定を写す。プロンプトの `reflect` が数えた箇所を、`resolutions`（検証に通り覆されていない裁定。中身はここから読む）に合わせて直す。裁定の中身は変えず、読むだけにする（裁定を変えるのは settle で、ここで変えると検証を通っていない値が flow に入る）。直さずに残すと、決まったことが「未決」の出力として文書に届く。
-- `reframe`: `reflect` に加えて、`reflect.answers`（回答を持つ問いの裁定）で組み直す。回答で値が決まった decision の `inputs`・`cases` を埋め直し、回答でも決まらないマスは `open` に足してその ID を出典にする。回答の出典は、その回答が当たった裁定の ID（`{decision: RS-…}`）で、`resolutions` に並んだものだけを使う（検証に通っていない裁定を出典にすると、決まっていない値が決まった顔で flow に入る）。組み直さないと、回答で変わった分岐から出る問いが初稿の後まで見つからない。
+- `reframe`: `reflect` に加えて、`reflect.answers`（回答を持つ裁定。`value` があればそれが当てはめた値で、`answer` は回答の文）で組み直す。回答で値が決まった decision の `inputs`・`cases` を埋め直し、回答でも決まらないマスは `open` に足してその ID を出典にする。回答の出典は、その回答が当たった裁定の ID（`{decision: RS-…}`）で、`resolutions` に並んだものだけを使う（検証に通っていない裁定を出典にすると、決まっていない値が決まった顔で flow に入る）。組み直さないと、回答で変わった分岐から出る問いが初稿の後まで見つからない。
 
 ### `reflect` の各行の直し方
 

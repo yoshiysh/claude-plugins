@@ -18,13 +18,15 @@ function exportsOfApi() {
 // api.md の表のとおりの分類。
 const EXPECTED = {
   bind: ['openLedger', 'openWorkspace', 'readLatestOwn'],
-  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf'],
+  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf', 'inputTexts'],
   kinds: ['KIND'],
   pure: [
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE',
+    // 引用が triage の照合元に逐語で在るか（triage・flow・settle が共有する）。
+    'quoteFound', 'goalQuotes',
     // テストの設計のケースと分け方（#414。test の design が形を、loom の test_design が網羅を照らす）。
     'caseId', 'caseFormProblems', 'caseCoverageProblems',
     // 層の引用の照合（audit と loom の段 driver が共有する。ledger の references/api.md「段・層・todo・指摘（P1）」）。

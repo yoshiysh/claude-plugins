@@ -80,8 +80,7 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 必要 capability・source 構文・host 権限と各 caller の互換性分類は引き続き検証する。
 実行条件は `plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/README.md`、
 旧 receipt 経路の分類は同 skill の `references/claude-workflow-compatibility.md` と各 caller の契約を正とする。
-名前付き source の返り値は変えずに返す。prd-spec のゲート後の再起動は caller の next_args 契約に従う
-（設定は `plugins/loom/skills/prd-spec/SKILL.md` の「## 実行環境」）。
+名前付き source の返り値は変えずに返す。返り値をどう続けるかは caller の契約に従う。
 
 `performance` plugin は install しただけでは何も収集しない（opt-in）。有効化・境界・保存先は
 `plugins/performance/references/native-hooks.md` を正とする。
@@ -102,7 +101,7 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 - 起動口は `tests/formal/in-image.sh` の 1 つ。リポジトリは読むだけで見せ、コンテナのメモリの上限は `FORMAL_MEMORY` で変える。
 - `Makefile` の `FORMAL_CHECKS`・`bp-prd`・`loom-unresolved` は、`make formal-<名前>` か `tests/formal/<名前>/check.sh` で流す。正常・証人・変異のどれかが合わなければ落ちる。要求と z3 の出力の検査は `make formal-method-z3` で流す。
 - `make check` が流すのは `FORMAL_CHECKS`、CI が流すのはそれに `bp-prd` と `method-z3` を足したもの。
-- `loom-unresolved`・`prd-spec-split`・`develop`・`formal-method-spec` と、`prd-spec` の TLC の検査は、`make check` にも CI にも載せない。流し方は各ディレクトリにある。
+- `loom-unresolved`・`prd-spec-split`・`develop`・`formal-method-spec` は、`make check` にも CI にも載せない。流し方は各ディレクトリにある。
 - `make` を使わずに script を直接流すときは、先に `make core-bin` で `formal-method-core` を作る。
 - CI の検査の一覧が `Makefile` と合うことと、検査の script が image の java と jar で TLC を起動することは、`tests/formal-tools-versions.test.mjs` が照らす。
 

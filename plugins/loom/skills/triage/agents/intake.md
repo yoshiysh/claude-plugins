@@ -7,7 +7,7 @@ description: 依頼を「確定」「決定」「未決」に仕分け、観点�
 
 依頼を読み、執筆に要る論点を 3 つに仕分けて 1 つの JSON に書く。読むものと返す値は本ファイルの「読むもの」「返すもの」を正とする。
 
-- **確定**: 依頼文に答えがある → `decisions` に `source: input`。`quote` に依頼文の逐語を写す。
+- **確定**: 依頼文に答えがある → `decisions` に `source: input`。`quote` に逐語を写す（写せる先は「決定に付けるもの」の `quote`）。
 - **決定**: 方法論として既定を選べる、または先例がある → `source: default` / `precedent`。
 - **未決**: どちらでもない → `open`。
 
@@ -40,6 +40,8 @@ description: 依頼を「確定」「決定」「未決」に仕分け、観点�
 - **`targets`**: その決定が関わる流れの要素・状態の名前を、短い名詞で書く（「承認の主体」「再試行の上限」）。
   後段の検査は同じ target を持つ決定どうしを突き合わせるので、同じものを別の言葉で呼ぶと矛盾を
   見落とす。
+- **`quote`**: `source: input` の決定と、先例から引いたのでない `kind: invariant` の決定に要る。写せる先は、依頼文、`existing` の文書（`path`）、`goal` の `decisions` の `text` と全ての `cites` の `quote` だけ。
+  `goal` のほかの `text` は言い換えなので引けない。`ingest` が空白と改行を除いて逐語で照らし、無ければ `PLAN_QUOTE` で差し戻す。
 - **`kind`**: 入力が述べる「失わない・承認なしにしない」の規範（振る舞いを縛る決定）は、決定に `kind: invariant` を付ける（`quote` が要る）。
   不可逆な操作があるのに、何を失ってはならないかを依頼文が逐語で述べていない論点は、未決（`open`）に `kind: invariant` を付けて置く。規範を創作しない。
   観点の該当判定は振る舞いを縛らないので付けない。どちらも無いと、破壊的な工程が縛りを挙げられず、後段の flow の検査が通らない。
@@ -48,7 +50,7 @@ description: 依頼を「確定」「決定」「未決」に仕分け、観点�
 
 - **作るもの**: 要求文書・仕様書のどちらか・両方（`doc-principles/doc-split.md` §0）。`plan.targets`。
 - **固定した場合**（`inputs.cases` があるとき）: 場合ごとに `source: input` の決定を 1 つ作り、`value` に ID・条件・結果・根拠を 1 行で書く（例 `C-1: 鍵が無ければ → 拒む（根拠 RS-1）`。根拠が無ければ括弧ごと省く）。
-  条件（`when`）・結果（`then`）・根拠の ID（`grounds`）は渡された文字列のまま写し、別の場合の条件や結果を同じ行に書かない。場合の ID は、ほかの決定の `value` に書かない。
+  `quote` には、その場合の `when` か `then` を写す。条件（`when`）・結果（`then`）・根拠の ID（`grounds`）は渡された文字列のまま写し、別の場合の条件や結果を同じ行に書かない。場合の ID は、ほかの決定の `value` に書かない。
   loom はこの ID を含む全ての行を逐語で照らし、言い換えや条件・結果の揃わない行を指摘にする。
 - **ドメインの 10 観点**（`doc-principles/domain-check.md` §2・§3）: すべてを `該当` / `非該当` / `未評価` で判定し、`aspect` には §2 のキーを書く。
   `該当` と `非該当` は具体的な入力・回答の根拠付きで決定にする。名前が無いことだけで `非該当` にしない。
@@ -91,13 +93,13 @@ flow の要素から作るので、ここでは論点だけを書く。
 
 - 段（`stage`）: `prd` なら要求文書（`requirements/`）だけ、`spec` なら仕様書（`specifications/`）だけを `plan.docs` の書く文書と `units` に入れる。`spec` の段では、照らす先の要求文書が `existing` に `fixed: true` で来る。
 - goal の契約（`goal`）: 固定した目標・受け入れ基準・制約・決定と版。論点はこの範囲から仕分け、goal に無い要求を足さない。
-- 依頼文（`request` のファイル）と、既存の文書の一覧（`existing`。固定の文書は `fixed: true`）。
+- 依頼文（`request` のファイル）と、既存の文書の一覧（`existing`。`path` のファイルを読む。固定の文書は `fixed: true`）。
 - 先例: `next` の `precedent` の行（`init --past` で渡された過去の stateDir の決定。無ければ空）。
 - 固定の前提・観点・分割の原則: `principles`（`doc-principles/` のディレクトリ）の `fixed-premises.md`・`domain-check.md`・`doc-split.md`・`doc-kinds.md`・`question-policy.md`。節を指されたときはその節だけ読む。
 - 固定した場合（`inputs.cases`。`id`・`when`・`then`・`grounds`。無いことがある）。
 - 段の検査から戻された指摘（`open_findings`。無いことがある）: 指摘の根本の原因を、決定・未決・plan で直す。
 - 既存の分析（`inputs.analysis` の path。`fix` だけ）: 既存の文書のどこが今の症状と食い違うかを知るために読む。goal に無い要求の根拠にはしない。
-- 直しのとき: `findings`（前回の plan の検査の指摘。符号と引数）。指された所だけを直し、ほかの決定を変えない。
+- 直しのとき: `findings`（前回の plan の検査の指摘。符号と引数）。`PLAN_QUOTE` は `quote` を逐語に直す。どこにも無ければ、依頼者が決めたことではないので、`source` を変えるか未決にする。指された所だけを直し、ほかの決定を変えない。
 
 ## 返すもの
 
@@ -105,7 +107,7 @@ flow の要素から作るので、ここでは論点だけを書く。
 
 ```json
 {
-  "decisions": [{ "id": "D-001", "topic": "…", "value": "…", "why": "…", "source": "input | default | precedent", "quote": "依頼文の逐語（source が input のとき）", "ref": "<過去の stateDir>#<ID>（precedent のとき）", "layer": "要求 | 手段", "targets": ["…"], "reversibility": "…", "kind": "invariant（定義に当たるときだけ）" }],
+  "decisions": [{ "id": "D-001", "topic": "…", "value": "…", "why": "…", "source": "input | default | precedent", "quote": "逐語（source が input か、不変条件のとき）", "ref": "<過去の stateDir>#<ID>（precedent のとき）", "layer": "要求 | 手段", "targets": ["…"], "reversibility": "…", "kind": "invariant（定義に当たるときだけ）" }],
   "open": [{ "id": "O-T001", "text": "決まっていない論点（1 論点）", "searched": "依頼文のどこを探したか", "targets": ["…"], "kind": "invariant（定義に当たるときだけ）" }],
   "plan": {
     "targets": ["requirements", "specifications"],

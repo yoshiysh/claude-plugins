@@ -6,7 +6,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, decisionsDigest, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, decisionsDigest, goalQuotes, inputTexts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import { canonicalJson, checkFlow, invariantsOf, lintScope, reflectFindings, reflectionOf, rewrittenIds, routeOf, sha256, stopOf, usableOf } from './flow-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -139,6 +139,7 @@ function waveInput(o, H, st) {
     plan: up.tri.plan, decisions: up.decisions, open: up.tri.open, writes_spec: up.writesSpec,
     findings, lint, flow: current && { kinds: current.kinds, closure: current.closure, elements: current.elements, open: current.open },
     reflect, resolutions: reflect ? up.usable : [],
+    sources: up.tri.sources, goal_quotes: goalQuotes(readContract(o.state, KIND.GOAL)),
   }
 }
 
@@ -150,7 +151,7 @@ function recount(o, H) {
   const complete = { step: null, stop: 'complete', cause: null, reasons: st.stopped.reasons }
   if (up.settle.digest === null || up.settle.digest === st.resolutions_digest) return complete
   const flow = readContract(o.state, KIND.FLOW)
-  const checked = checkFlow({ flow, triageOpen: up.tri.open.map((x) => x.id), decisionIds: up.ids, inv: up.inv, writesSpec: up.writesSpec })
+  const checked = checkFlow({ flow, triageOpen: up.tri.open.map((x) => x.id), decisionIds: up.ids, inv: up.inv, writesSpec: up.writesSpec, inputs: inputTexts(o.state) })
   const refl = reflectionOf({ flow, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected })
   if (!checked.findings.length && !refl.needed) {
     H.writeContract(FILES.status, { ...st, resolutions_digest: up.settle.digest, findings: 0, routes: [] })
@@ -203,7 +204,7 @@ function cmdCheck(o) {
     // lint は検証に通った要素を見ない（検証した版が今の版と同じ要素だけ外す）。検証の記録が無ければ全要素。
     const checked = checkFlow({
       flow, triageOpen: up.tri.open.map((x) => x.id), decisionIds: up.ids, inv: up.inv, writesSpec: up.writesSpec,
-      lint: true, scope: lintScope(flow, up.settle.items), superseded: up.superseded,
+      lint: true, scope: lintScope(flow, up.settle.items), superseded: up.superseded, inputs: inputTexts(o.state),
     })
     // 反映・組み直しの波は、裁定が決めた内容を写し終えるまで閉じない（checkFlow は閉じた未決・覆された決定の出典を数えないので、ここで数える）。
     // 波が閉じて lint の差し戻しが続く間（WAVE が残る間）も波の延長で、lint の直しが閉じた未決・覆された決定を出典に戻した版は閉じない（restored で波の版が残る）。

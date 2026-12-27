@@ -1,8 +1,8 @@
-//! 優先度 1 の静的な検査。doc_check が渡す事実だけから、決定的に指摘を返す。
+//! 優先度 1 の静的な検査。draft の scripts が渡す事実だけから、決定的に指摘を返す。
 //!
-//! 文書の構造の解析（区間・表・「> 条件の値:」の宣言・本文中の ID・用語表の行）は doc_check が 1 か所で行い、
+//! 文書の構造の解析（区間・表・「> 条件の値:」の宣言・本文中の ID・用語表の行）は doc-checks.mjs が 1 か所で行い、
 //! 解析済みの値を渡す。ここで文字を読むのは、略記の ID と欄の数の 2 つの検査だけ。
-//! 指摘の文面は doc_check の表（WORKSPACE_TEXT）が持ち、ここは種別と引数だけを返す。
+//! 指摘の文面は doc-checks.mjs の表（WORKSPACE_TEXT）が持ち、ここは種別と引数だけを返す。
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,16 +39,16 @@ pub struct CheckDoc {
 
 #[derive(Debug, Deserialize)]
 pub struct Section {
-    /// doc_check の区間の key（項目なら ID、それ以外は `§見出し`）。
+    /// doc-checks.mjs の区間の key（項目なら ID、それ以外は `§見出し`）。
     pub key: String,
     #[serde(default)]
     pub id: Option<String>,
     /// 見出しの行を除いた本文。
     pub body: String,
-    /// 本文に現れる、自分以外の項目 ID（doc_check の ID_IN_TEXT で取り出したもの）。
+    /// 本文に現れる、自分以外の項目 ID（doc-checks.mjs の ID_IN_TEXT で取り出したもの）。
     #[serde(default)]
     pub ids: Vec<String>,
-    /// 「> 条件の値: 名前 = a / b」の宣言（doc_check の quoteParagraphs と splitAxis で取り出したもの）。
+    /// 「> 条件の値: 名前 = a / b」の宣言（doc-checks.mjs の quoteParagraphs と splitAxis で取り出したもの）。
     #[serde(default)]
     pub conditions: Vec<Condition>,
 }
@@ -79,7 +79,7 @@ pub struct Trace {
 #[derive(Debug, Deserialize)]
 pub struct Decision {
     pub id: String,
-    /// 決定の値と引用が名指す項目 ID（覆された決定は doc_check が渡さない）。
+    /// 決定の値と引用が名指す項目 ID（覆された決定は draft の scripts が渡さない）。
     pub named: Vec<String>,
 }
 
@@ -101,7 +101,7 @@ pub struct Hold {
     pub item_ids: Vec<String>,
 }
 
-/// 指摘。`code` は doc_check の表の種別、`doc` は帰属する文書、`args` はその表の関数の引数。
+/// 指摘。`code` は doc-checks.mjs の表の種別、`doc` は帰属する文書、`args` はその表の関数の引数。
 #[derive(Debug, Serialize, PartialEq, Eq, Clone)]
 pub struct Finding {
     pub code: &'static str,
@@ -113,7 +113,7 @@ fn s(v: &str) -> serde_json::Value {
     serde_json::Value::String(v.to_string())
 }
 
-/// 項目 ID（PR-/SP- の形）を文から取り出す。doc_check の ID_IN_TEXT（`\bSP-…-\d+\b`）と同じく、直前が英数字か `_` でなければ語頭とする。
+/// 項目 ID（PR-/SP- の形）を文から取り出す。doc-checks.mjs の ID_IN_TEXT（`\bSP-…-\d+\b`）と同じく、直前が英数字か `_` でなければ語頭とする。
 pub fn ids_in(text: &str) -> Vec<String> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -334,7 +334,7 @@ fn doc_flow_table(f: &CheckFacts) -> Vec<Finding> {
 }
 
 /// GLOSSARY_BACKREF: 用語表の行が「定義は SP-X」と定義の所在を示すのに、SP-X の本文にその語が無い。
-/// 印の無い行（「（SP-X）」だけ）は語の出典を挙げただけのことが多いので、doc_check が渡さない。
+/// 印の無い行（「（SP-X）」だけ）は語の出典を挙げただけのことが多いので、draft の scripts が渡さない。
 fn glossary_backref(f: &CheckFacts) -> Vec<Finding> {
     let mut text_of: BTreeMap<&str, String> = BTreeMap::new();
     for d in &f.docs {

@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// docs/ は配布されないので、prd-spec は依頼語の表を references に写して持つ。写しが片方だけ直されると、
+// docs/ は配布されないので、loom は依頼語の表を原則の文書（doc-split）に写して持つ。写しが片方だけ直されると、
 // 要求（PR-REQUESTER-003）と実行時の判定が食い違う。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
-const SPLITTING = 'plugins/loom/skills/prd-spec/references/document-splitting.md';
+const SPLITTING = 'plugins/loom/references/doc-principles/doc-split.md';
 const REQUESTER = 'docs/requirements/requester.md';
 const FLOW = 'docs/specifications/flow.md';
 const KIND = { requirements: '要求文書', specifications: '仕様書', '**両方**': '要求文書と仕様書の両方' };
@@ -28,7 +28,7 @@ function rows(body) {
     .filter(([a]) => a !== '依頼文に現れる語' && !/^-+$/.test(a));
 }
 
-test('document-splitting §0 の表は PR-REQUESTER-003 の表と同じ語・同じ割り当て', () => {
+test('doc-split §0 の表は PR-REQUESTER-003 の表と同じ語・同じ割り当て', () => {
   const skill = rows(section(read(SPLITTING), '## 0.')).map(([w, k]) => [w, KIND[k]]);
   const req = rows(section(read(REQUESTER), '#### PR-REQUESTER-003'));
   assert.equal(req.length, 3);

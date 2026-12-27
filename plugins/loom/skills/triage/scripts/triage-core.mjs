@@ -1,7 +1,7 @@
 // triage の静的な検査（旧 prd-spec の doc_check plan（wsPlan）・unitsFault・stage1 の単位の検査・prd-spec.js の unitWaves の移し先）。
 // 台帳にも node:fs にも触れない純関数だけを持つ。入力は intake の結果（plan・decisions・open）と、観点のキーと既存文書の一覧。
 import { createHash } from 'node:crypto'
-import { UNIT_ID } from '../../ledger/scripts/api.mjs'
+import { UNIT_ID, quoteFound } from '../../ledger/scripts/api.mjs'
 
 // 前段の波の、波の外の検査落ちの上限（旧 prd-spec.js の MAX_CHECK_REWORK）。超えたら needs_input（check_rework）。
 export const MAX_CHECK_REWORK = 3
@@ -132,6 +132,14 @@ export function planCheck({ plan, decisions, open, aspects }) {
     .filter((d) => d && String(d.key).startsWith('specifications/'))
     .map((d) => ({ key: String(d.key), covers: Array.isArray(d.covers) ? d.covers.map(String) : [] }))
   return { findings: out, covers, units: arr(plan && plan.units) }
+}
+
+// 依頼者の言葉を根拠にする決定（source: input）と、決めた文を要る不変条件の引用が、照合元（texts）に逐語で在るか。
+// 先例は ref で引くので照らさない（不変条件でも同じ）。
+export function quoteFindings(decisions, texts) {
+  const quoted = (d) => d.source === 'input' || (d.kind === 'invariant' && d.source === 'default')
+  return arr(decisions).filter((d) => d && quoted(d) && !quoteFound(d.quote, texts))
+    .map((d) => ({ c: 'PLAN_QUOTE', d: 'plan', a: [d.id, '依頼文にも渡した文書にも逐語で無い', d.quote ?? ''] }))
 }
 
 // 符号ごとの件数（{ 符号: 件数 }）。

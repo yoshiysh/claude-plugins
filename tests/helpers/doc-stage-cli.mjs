@@ -28,8 +28,9 @@ const putJson = (dir, name, data) => {
 // ---------------- 役の固定の応答（子プロセスで CLI を流すテストも使う） ----------------
 
 // intake の結果: 文書 key を 1 単位で書く plan と、values を value に持つ決定（ID は D-001 から）。
+// quote は決定の引用（依頼文に逐語で在る文。requestQuote で取る）。
 // fixedKeys は照らす先の固定の文書（intake の規約どおり plan.docs に fixed: true で入れ、単位には入れない）。
-export const intakeResult = (key, { values = ['文書を 1 つにする'], fixedKeys = [] } = {}) => ({
+export const intakeResult = (key, { values = ['文書を 1 つにする'], fixedKeys = [], quote }) => ({
   plan: {
     targets: [key.split('/')[0]],
     docs: [{ key, concern: '対象', covers: [], fixed: false }, ...fixedKeys.map((k) => ({ key: k, concern: '照らす先', covers: [], fixed: true }))],
@@ -38,13 +39,16 @@ export const intakeResult = (key, { values = ['文書を 1 つにする'], fixed
     required_categories: [],
     self_containment: { inline: ['本文'], reference: [] },
   },
-  decisions: values.map((value, i) => ({ id: `D-00${i + 1}`, topic: `論点 ${i + 1}`, value, why: '依頼から', source: 'input', quote: '依頼' })),
+  decisions: values.map((value, i) => ({ id: `D-00${i + 1}`, topic: `論点 ${i + 1}`, value, why: '依頼から', source: 'input', quote })),
   open: [],
 })
-// flowFramer の応答。edit は検査に通らない応答を作るときの書き換え。
-export function flowResult(edit = () => {}) {
+// 依頼文の最初の行。決定と flow の要素の引用に使う。
+export const requestQuote = (file) => readFileSync(file, 'utf8').split('\n')[0]
+// flowFramer の応答。quote は fixture の { input } に置き換える引用、edit は検査に通らない応答を作るときの書き換え。
+export function flowResult(quote, edit = () => {}) {
   // fixture の決定の出典を、intakeResult の決定の ID に合わせる。
   const { kinds, closure, elements, open } = JSON.parse(JSON.stringify(baseFlow()).replaceAll('"D-1"', '"D-001"'))
+  for (const e of elements) for (const s of [e.source, e.obtain_source, e.on_fail?.source, ...(e.cases || []).map((c) => c.source)].flat()) if (s?.input) s.input = quote
   edit(elements)
   return { kinds, closure, elements, open }
 }
@@ -75,14 +79,14 @@ export function runTriage(s, stage, { values, fixed = {}, existing = {}, past = 
   const pairs = (flag, files) => Object.entries(files).flatMap(([k, f]) => [flag, `${k}=${f}`])
   ok(triage(['init', '--state', s.state, '--request', s.request, '--stage', stage, ...pairs('--fixed', fixed), ...pairs('--existing', existing), ...past.flatMap((p) => ['--past', p])]))
   assert.equal(ok(triage(['next', '--state', s.state])).step, 'intake')
-  const r = ok(triage(['ingest', '--state', s.state, '--result', putJson(s.dir, 'intake.json', intakeResult(key, { values, fixedKeys: Object.keys(fixed) }))]))
+  const r = ok(triage(['ingest', '--state', s.state, '--result', putJson(s.dir, 'intake.json', intakeResult(key, { values, fixedKeys: Object.keys(fixed), quote: requestQuote(s.request) }))]))
   assert.equal(r.stop, 'complete', JSON.stringify(r))
 }
 
 function flowWave(s, edit) {
   const b = ok(flow(['begin', '--state', s.state]))
   assert.equal(b.step, 'flowFramer', JSON.stringify(b))
-  writeFileSync(b.result, JSON.stringify(flowResult(edit)))
+  writeFileSync(b.result, JSON.stringify(flowResult(requestQuote(s.request), edit)))
   return ok(flow(['check', '--state', s.state, '--result', b.result]))
 }
 export function runFlow(s) {
