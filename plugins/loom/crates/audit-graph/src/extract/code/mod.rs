@@ -706,7 +706,11 @@ fn is_default_arm(arm: TsNode<'_>, src: &str) -> bool {
         && arm
             .named_children(&mut cursor)
             .find(|n| matches!(n.kind(), "match_pattern" | "case_pattern"))
-            .is_some_and(|pattern| node_text(pattern, src) == "_")
+            .is_some_and(|pattern| {
+                // In Python, `case _, 1` and `case _,` match sequences.
+                node_text(pattern, src) == "_"
+                    && pattern.next_sibling().is_none_or(|next| next.kind() != ",")
+            })
 }
 
 fn is_branch_node(node: TsNode<'_>, src: &str) -> bool {

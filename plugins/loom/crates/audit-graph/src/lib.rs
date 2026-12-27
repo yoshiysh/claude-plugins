@@ -2466,6 +2466,10 @@ fn test_something() {}
             ("a.rs", rust("_ if g()"), 11),
             ("a.py", python("_"), 10),
             ("a.py", python("_ if g()"), 11),
+            ("a.py", python("_, 1"), 11),
+            ("a.py", python("_,"), 11),
+            ("a.py", python("1, _"), 11),
+            ("a.rs", rust("#[cfg(x)] _"), 10),
             ("a.js", js("default"), 10),
             ("a.js", js("case 9"), 11),
         ] {
