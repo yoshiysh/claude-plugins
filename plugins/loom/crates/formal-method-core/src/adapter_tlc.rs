@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 pub const TLC_ID: &str = "tlc";
 
 /// JVM の heap の上限。残りの 1/4 は heap の外の分に空ける。
-const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
+pub(crate) const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
 
 /// image の中の tla2tools.jar（`containers/tlc/Dockerfile`）。
 const JAR: &str = "/opt/tla/tla2tools.jar";
@@ -161,6 +161,18 @@ pub(crate) fn state_counts(stdout: &[u8]) -> Option<StateCounts> {
     })
 }
 
+/// 自分の heap を使い切った JVM。`-XX:+ExitOnOutOfMemoryError` を付けると、終了コード 3 とこの行で終わる。
+pub(crate) fn own_heap_exhausted(stdout: &[u8], exit_code: Option<i32>) -> Option<MemoryLimitHit> {
+    let exhausted = exit_code == Some(3)
+        && String::from_utf8_lossy(stdout)
+            .lines()
+            .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
+    exhausted.then_some(MemoryLimitHit {
+        detected_by: "道具",
+        limit_bytes: HEAP_LIMIT_BYTES,
+    })
+}
+
 impl SolverAdapter for TlcAdapter {
     fn id(&self) -> &'static str {
         TLC_ID
@@ -244,20 +256,12 @@ impl SolverAdapter for TlcAdapter {
         true
     }
 
-    /// `-XX:+ExitOnOutOfMemoryError` の JVM は、終了コード 3 とこの行で終わる。
     fn own_memory_limit_hit(
         &self,
         stdout: &[u8],
         exit_code: Option<i32>,
     ) -> Option<MemoryLimitHit> {
-        let exhausted = exit_code == Some(3)
-            && String::from_utf8_lossy(stdout)
-                .lines()
-                .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
-        exhausted.then_some(MemoryLimitHit {
-            detected_by: "道具",
-            limit_bytes: HEAP_LIMIT_BYTES,
-        })
+        own_heap_exhausted(stdout, exit_code)
     }
 
     fn no_static_check_reason(&self, mutation_ids: &[&str]) -> Option<String> {

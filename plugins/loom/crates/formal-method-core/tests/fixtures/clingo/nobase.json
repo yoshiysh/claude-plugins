@@ -1,0 +1,39 @@
+{
+  "Solver": "clingo version 5.8.3",
+  "Input": [
+    "nobase.lp"
+  ],
+  "Call": [
+    {
+      "Start": 0.000,
+      "Witnesses": [
+        {
+          "Time": 0.001,
+          "Value": [
+            
+          ]
+        },
+        {
+          "Time": 0.001,
+          "Value": [
+            "loom_example"
+          ]
+        }
+      ],
+      "Stop": 0.001
+    }
+  ],
+  "Result": "SATISFIABLE",
+  "Models": {
+    "Number": 2,
+    "More": "no"
+  },
+  "Calls": 1,
+  "Time": {
+    "Total": 0.001,
+    "Solve": 0.000,
+    "Model": 0.000,
+    "Unsat": 0.000,
+    "CPU": 0.001
+  }
+}

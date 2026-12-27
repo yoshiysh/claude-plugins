@@ -70,11 +70,13 @@ fm-run と goal（goal を使う router を含む）の実行には、Rust 実�
 cargo install --locked --path crates/formal-method-core
 ```
 
-fm-run の検査（`z3`・`tlc`・`lean`・`isabelle`）と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルに入れた検証器は使いません。使う PC ごとに、先に使うものの image を作ってください。
+fm-run の検査（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`）と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルに入れた検証器は使いません。使う PC ごとに、先に使うものの image を作ってください。
 
 ```bash
 echo '{"adapter":"z3"}' | formal-method-core prepare-image
 echo '{"adapter":"tlc"}' | formal-method-core prepare-image
+echo '{"adapter":"alloy"}' | formal-method-core prepare-image
+echo '{"adapter":"clingo"}' | formal-method-core prepare-image
 echo '{"adapter":"check-evidence"}' | formal-method-core prepare-image
 echo '{"adapter":"lean"}' | formal-method-core prepare-image
 echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
@@ -84,6 +86,8 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 |---|---|---|---|
 | `z3` | fm-run の `smt-lib` のモデル | 測っていない（image は 22.6 MB） | 約 2 GB |
 | `tlc` | fm-run の `tla+` のモデル | 測っていない（image は 44.8 MB） | 約 3 GB |
+| `alloy` | fm-run の `alloy` のモデル | 測っていない（image は 61.1 MB） | 約 3 GB |
+| `clingo` | fm-run の `asp` のモデル | 測っていない（image は 6.5 MB。ソースから作り、arm64 の Mac で 41 秒） | 約 2 GB |
 | `check-evidence` | goal | 約 0.6 GB | 約 6 GB |
 | `lean` | fm-run の `lean4` のモデル | 約 0.6 GB（`check-evidence` を作った後は、builder のキャッシュを使う） | 約 13 GB |
 | `isabelle` | fm-run の `isabelle-hol` のモデル | 約 1.4 GB | 約 10 GB |

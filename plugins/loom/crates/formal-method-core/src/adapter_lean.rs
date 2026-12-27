@@ -9,6 +9,7 @@ use crate::checks_lean::Target;
 use crate::methods::ADAPTER_LEAN;
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, FirstLine, SolverAdapter, ToolJob, Witness, WitnessAssert,
+    fresh_work_dir,
 };
 use crate::storage::sha256_bytes;
 use crate::verdict::End;
@@ -92,11 +93,7 @@ fn checked_source(source: &str, theorem: &str) -> (String, usize) {
 /// 新しい作業ディレクトリに、検査する 1 ファイルを置く。
 pub fn stage(work_dir: &Path, admitted: Admitted) -> Result<LeanJob, String> {
     let fail = |e: std::io::Error| format!("Lean の作業ディレクトリを作れない: {e}");
-    if work_dir.exists() {
-        fs::remove_dir_all(work_dir).map_err(fail)?;
-    }
-    fs::create_dir_all(work_dir).map_err(fail)?;
-    let work_dir = work_dir.canonicalize().map_err(fail)?;
+    let work_dir = fresh_work_dir(work_dir).map_err(fail)?;
     let file = work_dir.join("Check.lean");
     let (text, tail_line) = checked_source(&admitted.source, &admitted.theorem);
     fs::write(&file, text).map_err(fail)?;
@@ -247,7 +244,7 @@ impl SolverAdapter for LeanAdapter {
         _with_model: bool,
         _expected: &str,
     ) -> End {
-        unproved_end(exit_code)
+        unproved_end(exit_code, 0)
     }
 
     fn settle(&self, spec: &ExecutionSpec, outcome: &mut ExecutionOutcome) {

@@ -21,6 +21,8 @@ disable-model-invocation: true
 | 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/plan.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・`combinations`・`questions` を含む） |
 | 入力（許可） | `out/models/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | モデルの `query_ref`・`isabelle.files` が参照する検証 query・theory |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定 |
+| 入力（許可） | alloy の `.als`（`out/plan.json` の検査の `input_refs` が参照するもの） | Alloy が読むモデル |
+| 入力（許可） | asp の `.lp`（`out/plan.json` の検査の `input_refs` が参照するもの） | clingo が読む事実と規則 |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版 |
 | 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |

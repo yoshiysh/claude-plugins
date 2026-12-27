@@ -2,10 +2,14 @@
 //! サブコマンドは入力の JSON（`$defs/<Subcommand>Input`）を読み、1 行の JSON（`$defs/<Subcommand>Output`）を返す。
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
+pub mod adapter_alloy;
+pub mod adapter_clingo;
 pub mod adapter_isabelle;
 pub mod adapter_lean;
 pub mod adapter_tlc;
 pub mod adapter_z3;
+pub mod checks_alloy;
+pub mod checks_clingo;
 pub mod checks_common;
 pub mod checks_compose;
 pub mod checks_det;

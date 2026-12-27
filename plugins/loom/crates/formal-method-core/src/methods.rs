@@ -13,11 +13,15 @@ use std::collections::BTreeSet;
 
 pub const FORMALISM_SMT: &str = "smt-lib";
 pub const FORMALISM_TLA: &str = "tla+";
+pub const FORMALISM_ALLOY: &str = "alloy";
+pub const FORMALISM_ASP: &str = "asp";
 pub const FORMALISM_LEAN: &str = "lean4";
 pub const FORMALISM_ISABELLE: &str = "isabelle-hol";
 
 pub const ADAPTER_Z3: &str = "z3";
 pub const ADAPTER_TLC: &str = "tlc";
+pub const ADAPTER_ALLOY: &str = "alloy";
+pub const ADAPTER_CLINGO: &str = "clingo";
 pub const ADAPTER_LEAN: &str = "lean";
 pub const ADAPTER_ISABELLE: &str = "isabelle";
 
@@ -31,6 +35,8 @@ pub fn adapter_for_formalism(formalism: &str) -> Option<&'static str> {
     match formalism {
         FORMALISM_SMT => Some(ADAPTER_Z3),
         FORMALISM_TLA => Some(ADAPTER_TLC),
+        FORMALISM_ALLOY => Some(ADAPTER_ALLOY),
+        FORMALISM_ASP => Some(ADAPTER_CLINGO),
         FORMALISM_LEAN => Some(ADAPTER_LEAN),
         FORMALISM_ISABELLE => Some(ADAPTER_ISABELLE),
         _ => None,
@@ -85,6 +91,8 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
         }
         "inductive-isabelle" => Some((FORMALISM_ISABELLE, GUARANTEE_UNBOUNDED)),
         "bound-small-tlc" | "finite-tlc" => Some((FORMALISM_TLA, GUARANTEE_BOUNDED)),
+        "relational-alloy" => Some((FORMALISM_ALLOY, GUARANTEE_BOUNDED)),
+        "rules-clingo" => Some((FORMALISM_ASP, GUARANTEE_BOUNDED)),
         "bound-small-smt" | "finite-smt" => Some((FORMALISM_SMT, GUARANTEE_BOUNDED)),
         _ => None,
     }
@@ -133,9 +141,15 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
             ("bound-needs-certificate", vec![])
         };
     }
-    // safety・liveness
+    // safety・liveness・relational_structure・rule_derivation
     if p.state_space == "unbounded" {
         return ("unbounded-needs-certificate", vec![]);
+    }
+    if p.kind == "relational_structure" {
+        return ("relational-alloy", vec![]);
+    }
+    if p.kind == "rule_derivation" {
+        return ("rules-clingo", vec![]);
     }
     let advice = if p.state_space == "small" {
         vec![]
@@ -150,13 +164,23 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     ("finite-tlc", advice)
 }
 
-/// 選ばなかった手法。帰納的性質は `lean4` でも書ける。SMT で書ける性質は、状態機械の網羅（`tla+`）も候補だが、検証器が z3 だけの環境で止まらないよう `smt-lib` を選ぶ。
+/// 選ばなかった手法。帰納的性質は `lean4` でも書ける。関係の構造は、TLC では構造を 1 つずつ列挙し、z3 では推移閉包を手で展開するので `alloy` を選ぶ。事実と規則からの導出は、TLC では状態の変化に、z3 では事実に無いものを偽とする式に書き直すので `asp` を選ぶ。SMT で書ける性質は、状態機械の網羅（`tla+`）も候補だが、検証器が z3 だけの環境で止まらないよう `smt-lib` を選ぶ。
 fn not_chosen_for(code: &str) -> Vec<NotChosen> {
+    let neither_tla_nor_smt = |reason_code| {
+        [FORMALISM_TLA, FORMALISM_SMT]
+            .map(|formalism| NotChosen {
+                formalism,
+                reason_code,
+            })
+            .into()
+    };
     match code {
         "finite-smt" | "bound-small-smt" => vec![NotChosen {
             formalism: FORMALISM_TLA,
             reason_code: "smt-expressible-prefers-smt",
         }],
+        "relational-alloy" => neither_tla_nor_smt("relational-prefers-alloy"),
+        "rules-clingo" => neither_tla_nor_smt("rules-prefer-clingo"),
         "inductive-isabelle" => vec![NotChosen {
             formalism: FORMALISM_LEAN,
             reason_code: "inductive-prefers-isabelle",

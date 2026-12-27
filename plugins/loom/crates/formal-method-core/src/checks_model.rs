@@ -387,6 +387,14 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                 crate::checks_isabelle::check(&subject, &parsed.smt_files, &mut out);
                 continue;
             }
+            if formalism == crate::methods::FORMALISM_ALLOY {
+                crate::checks_alloy::check_property(pid, p, &parsed.smt_files, &mut out);
+                continue;
+            }
+            if formalism == crate::methods::FORMALISM_ASP {
+                crate::checks_clingo::check_property(pid, p, &parsed.smt_files, &mut out);
+                continue;
+            }
             if formalism == crate::methods::FORMALISM_LEAN {
                 crate::checks_lean::check_property(pid, p, &parsed.smt_files, &mut out);
                 continue;

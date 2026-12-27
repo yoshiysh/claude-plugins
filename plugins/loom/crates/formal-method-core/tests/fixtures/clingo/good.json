@@ -1,0 +1,39 @@
+{
+  "Solver": "clingo version 5.8.3",
+  "Input": [
+    "good.lp"
+  ],
+  "Call": [
+    {
+      "Start": 0.000,
+      "Witnesses": [
+        {
+          "Time": 0.004,
+          "Value": [
+            
+          ]
+        },
+        {
+          "Time": 0.004,
+          "Value": [
+            "loom_example", "bad(p)", "bad(q)"
+          ]
+        }
+      ],
+      "Stop": 0.004
+    }
+  ],
+  "Result": "SATISFIABLE",
+  "Models": {
+    "Number": 2,
+    "More": "no"
+  },
+  "Calls": 1,
+  "Time": {
+    "Total": 0.004,
+    "Solve": 0.000,
+    "Model": 0.000,
+    "Unsat": 0.000,
+    "CPU": 0.001
+  }
+}

@@ -22,6 +22,8 @@ disable-model-invocation: true
 | 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/mapping.json`, `out/partitions.json`, `out/plan.json`, `out/checks/*.json` | 観点ごとに必要な確定済み契約ファイルのみ |
 | 入力（許可） | `out/models/*.smt2`, `out/partitions/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | 上記契約の `query_ref`・`isabelle.files` 等が参照する検証 query・theory（`fidelity` / `composition` 観点） |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定（`fidelity` 観点） |
+| 入力（許可） | alloy の `.als`（`out/plan.json` の検査の `input_refs` が参照するもの） | Alloy が読むモデル（`fidelity` 観点） |
+| 入力（許可） | asp の `.lp`（`out/plan.json` の検査の `input_refs` が参照するもの） | clingo が読む事実と規則（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
 | 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
@@ -61,6 +63,8 @@ disable-model-invocation: true
 - **smt-lib のポテンシャルの候補**（性質が `potential` を持つもの）: `state_machine` に出典の遷移の漏れが無く（外した遷移は、対応表の `範囲外` の理由が妥当か）、`initial_condition` と `potential.bound` が出典の初期状態と上界に合うこと（義務はモデルから機械が作るので、モデルに無い遷移や違う上界は検査に現れないため）。
 - **isabelle-hol**: 定理の `statement` の前提と結論が出典の条項に対応し、出典に無い前提・両立しない前提（空虚な仮定）が無いこと（isabelle の検査には sanity が無く、空虚な前提でも `成功` になるため）。
 - **lean4**: 対象定理の命題（Lean が読んだ形は検査の記録の `proof.statement`）と、命題が使う `.lean` の定義が出典の条項に対応し、出典に無い前提・両立しない前提が無いこと（lean の検査にも sanity が無いため）。
+- **alloy**: `alloy_check` の `assert` と `alloy_premise` の `pred` が出典の性質とその前提を写し、`sig`・多重度・`fact` が出典に無い形で構造を狭めていないこと（式の意味は機械が照らさず、変異も無いため）。
+- **asp**: `.lp` の事実の一覧（漏れと余分）・規則・`clingo_example` の違反の例が出典と合い、例が、違反に至る経路のうち書き誤りの起きやすいもの（繰り返したどる規則など）を通ること（機械が確かめるのは、例の通る 1 つの経路で違反が起きることだけのため）。
 - **tla+**: 次の点を見る。どれが外れても、TLC は出典と違うものを検査して `成功` になりうる。`tla_property` と cfg の名前の対応は `check-model` が照らすので、ここでは見ない。
   - `tla_property` の定義（EXTENDS 先を含む）が、出典の性質を写している。
   - 状態だけの条件は `INVARIANT` に、時間にわたる条件は `PROPERTY` に置いている（状態だけの条件をそのまま `PROPERTY` に置くと、初期状態しか検査されない）。

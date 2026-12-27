@@ -51,5 +51,31 @@
         "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
       }
     }
+  },
+  "alloy": {
+    "version": "6.2.0",
+    "archives": {
+      "arm64": {
+        "url": "https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar",
+        "sha256": "6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d"
+      },
+      "amd64": {
+        "url": "https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar",
+        "sha256": "6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d"
+      }
+    }
+  },
+  "clingo": {
+    "version": "5.8.3",
+    "archives": {
+      "arm64": {
+        "url": "https://files.pythonhosted.org/packages/dd/4e/bdd41eec3d3717883c16ec22c69f139101c8396449449d4b91f698b58da1/clingo-5.8.3.tar.gz",
+        "sha256": "28778784f8f4e8d842a027ceabc8afd3493d0ce49494c8a7dfe960a7556be0e9"
+      },
+      "amd64": {
+        "url": "https://files.pythonhosted.org/packages/dd/4e/bdd41eec3d3717883c16ec22c69f139101c8396449449d4b91f698b58da1/clingo-5.8.3.tar.gz",
+        "sha256": "28778784f8f4e8d842a027ceabc8afd3493d0ce49494c8a7dfe960a7556be0e9"
+      }
+    }
   }
 }

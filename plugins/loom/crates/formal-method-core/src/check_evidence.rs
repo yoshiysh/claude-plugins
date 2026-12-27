@@ -80,7 +80,7 @@ impl SolverAdapter for EvidenceAdapter {
         _with_model: bool,
         _expected: &str,
     ) -> End {
-        unproved_end(exit_code)
+        unproved_end(exit_code, 0)
     }
 
     fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {

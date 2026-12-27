@@ -200,10 +200,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: '1.100.1'
-      - name: Run the real z3 and TLC in their containers
+      - name: Run the real z3, TLC, Alloy and clingo in their containers
         run: |
           df -h /
-          time make test-z3 test-tlc
+          time make test-z3 test-tlc test-alloy test-clingo
           df -h /
       - name: Check that no container is left behind
         run: |

@@ -5,8 +5,12 @@
 //! 各検査の契約ファイル `state_dir/out/checks/<check_id>.json`（`$defs/ContractChecks`）を
 //! atomic write で確定する（INV-V2・INV-V4）。
 
+use crate::adapter_alloy;
+use crate::adapter_clingo;
 use crate::adapter_isabelle::{self, ModelTarget, ProofReport, ProofResult, Rejection};
 use crate::adapter_lean;
+use crate::checks_alloy;
+use crate::checks_clingo;
 use crate::checks_common::{expected_answer, sole_input_ref};
 use crate::checks_lean;
 use crate::checks_tla::{self, mutated_input};
@@ -14,7 +18,10 @@ use crate::container::{self, ContainerRun, PreparedImage};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::lemma::{Lemma, is_lemma};
-use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, FORMALISM_SMT};
+use crate::methods::{
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, FORMALISM_ALLOY,
+    FORMALISM_ASP, FORMALISM_LEAN, FORMALISM_SMT, FORMALISM_TLA,
+};
 use crate::obligation_run::{self, ProofTarget};
 use crate::obligations::{
     self, claims_proof, inventory_property_ids, unreadable_certificate, uses_certificate,
@@ -203,10 +210,8 @@ pub(crate) struct Models {
     /// `model_id` ごとの、契約ファイルの指紋（名前順）。
     digests: BTreeMap<String, Vec<Value>>,
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
-    /// tla+ の性質。TLC が読む入力を、`check-model` と同じ規則で照らし直す正本。
-    tla_properties: BTreeMap<PropertyKey, Value>,
-    /// lean4 の性質。流す入力を、`check-model` と同じ規則で照らし直す正本。
-    lean_properties: BTreeMap<PropertyKey, Value>,
+    /// 手法ごとの性質（tla+・alloy・asp・lean4）。流す入力を、`check-model` と同じ規則で照らし直す正本。
+    contracts: BTreeMap<(&'static str, PropertyKey), Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
 }
@@ -216,6 +221,16 @@ impl Models {
         self.properties
             .get(&item.property_key())
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// 検査の対象の、`formalism` のモデルの性質。
+    fn contract(&self, formalism: &'static str, item: &PlannedCheck) -> Result<&Value, String> {
+        let key = item.property_key();
+        let (model_id, target_id) = &key;
+        let missing = format!(
+            "モデル {model_id} の性質 {target_id} が out/models の {formalism} モデルに無い（検査の入力を照らせない）"
+        );
+        self.contracts.get(&(formalism, key)).ok_or(missing)
     }
 
     /// 検査の対象が、`out/models` にちょうど 1 つあり、確かめる inventory の性質も同じであること。
@@ -343,12 +358,6 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
                 models.clauses.insert(key.clone(), clauses);
             }
             match payload["formalism"].as_str() {
-                Some("tla+") => {
-                    models.tla_properties.insert(key, prop.clone());
-                }
-                Some("lean4") => {
-                    models.lean_properties.insert(key, prop.clone());
-                }
                 Some("isabelle-hol") => {
                     models
                         .isabelle_targets
@@ -360,7 +369,17 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
                             target: prop["isabelle"].clone(),
                         });
                 }
-                _ => {}
+                own => {
+                    let known = [
+                        FORMALISM_TLA,
+                        FORMALISM_ALLOY,
+                        FORMALISM_ASP,
+                        FORMALISM_LEAN,
+                    ];
+                    if let Some(formalism) = known.into_iter().find(|f| own == Some(*f)) {
+                        models.contracts.insert((formalism, key), prop.clone());
+                    }
+                }
             }
         }
     }
@@ -595,7 +614,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Lean・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
+    /// 入力がモデルの契約と食い違う（TLC・Alloy・clingo・Lean・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -614,6 +633,8 @@ enum Admission {
     /// `input_refs` をそのまま使う（z3・TLC）。
     Inputs,
     Proof(ProofTarget),
+    Alloy(checks_alloy::Target),
+    Clingo(checks_clingo::Target),
     Lean(adapter_lean::Admitted),
     Isabelle(adapter_isabelle::Admitted),
 }
@@ -622,7 +643,7 @@ impl Admission {
     /// 証明する検査の、対象と入力の指紋。
     fn target_digest(&self) -> Option<String> {
         match self {
-            Self::Inputs => None,
+            Self::Inputs | Self::Alloy(_) | Self::Clingo(_) => None,
             Self::Proof(t) => Some(t.target_digest()),
             Self::Lean(a) => Some(a.target_digest.clone()),
             Self::Isabelle(a) => Some(a.target_digest.clone()),
@@ -689,6 +710,22 @@ impl EvaluatedCheck {
                 Some(reason) => Err(Refusal::ModelContract(reason)),
                 None => Ok(Admission::Inputs),
             },
+            None if item.adapter == ADAPTER_ALLOY => {
+                sole_query_property(models, FORMALISM_ALLOY, &item)
+                    .and_then(|(id, prop)| {
+                        accepted(|out| checks_alloy::check_property(id, prop, &texts, out))
+                    })
+                    .map(Admission::Alloy)
+                    .map_err(Refusal::ModelContract)
+            }
+            None if item.adapter == ADAPTER_CLINGO => {
+                sole_query_property(models, FORMALISM_ASP, &item)
+                    .and_then(|(id, prop)| {
+                        accepted(|out| checks_clingo::check_property(id, prop, &texts, out))
+                    })
+                    .map(Admission::Clingo)
+                    .map_err(Refusal::ModelContract)
+            }
             None if item.adapter == ADAPTER_LEAN => lean_target(models, &item, &texts)
                 .map(Admission::Lean)
                 .map_err(Refusal::ModelContract),
@@ -960,12 +997,10 @@ fn tlc_inputs_defect(
             texts.insert(original.clone(), text);
         }
     }
-    let key = item.property_key();
-    let (model_id, target_id) = &key;
-    let Some(prop) = models.tla_properties.get(&key) else {
-        return Some(format!(
-            "モデル {model_id} の性質 {target_id} が out/models の tla+ モデルに無い（TLC の入力を照らせない）"
-        ));
+    let (_, target_id) = &item.property_key();
+    let prop = match models.contract(FORMALISM_TLA, item) {
+        Ok(prop) => prop,
+        Err(reason) => return Some(reason),
     };
     for x in ["query_ref", "config_ref"]
         .iter()
@@ -987,6 +1022,28 @@ fn defect_texts(defects: &[Value]) -> String {
     texts.join("、")
 }
 
+/// `check-model` と同じ照合の結果。欠陥があれば、その文を理由にする。
+fn accepted<T>(check: impl FnOnce(&mut Vec<Value>) -> Option<T>) -> Result<T, String> {
+    let mut defects = Vec::new();
+    check(&mut defects).ok_or_else(|| defect_texts(&defects))
+}
+
+/// `query_ref` 1 つだけを読む検査（Alloy・clingo）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
+fn sole_query_property<'a>(
+    models: &'a Models,
+    formalism: &'static str,
+    item: &'a PlannedCheck,
+) -> Result<(&'a str, &'a Value), String> {
+    let prop = models.contract(formalism, item)?;
+    let query_ref = prop["query_ref"].as_str();
+    if query_ref.is_none() || item.sole_input_ref.as_deref() != query_ref {
+        return Err(format!(
+            "input_refs がモデルの契約の query_ref {query_ref:?} 1 つちょうどでない"
+        ));
+    }
+    Ok((prop["id"].as_str().unwrap_or_default(), prop))
+}
+
 /// Lean の検査の `input_refs` がモデルの契約の 2 つちょうどで、今の本文が `check-model` の照合を通るときだけ、対象を返す。
 fn lean_target(
     models: &Models,
@@ -995,21 +1052,15 @@ fn lean_target(
 ) -> Result<adapter_lean::Admitted, String> {
     let key = item.property_key();
     let (model_id, target_id) = &key;
-    let prop = models.lean_properties.get(&key).ok_or_else(|| {
-        format!(
-            "モデル {model_id} の性質 {target_id} が out/models の lean4 モデルに無い（Lean の入力を照らせない）"
-        )
-    })?;
+    let prop = models.contract(FORMALISM_LEAN, item)?;
     let query_ref = prop["query_ref"].as_str().unwrap_or_default();
     if !checks_lean::inputs_match(query_ref, item.input_refs.iter().map(String::as_str)) {
         return Err(format!(
             "input_refs が、モデルの契約の query_ref {query_ref:?} と同じディレクトリの lean-toolchain の 2 つちょうどでない"
         ));
     }
-    let mut defects = Vec::new();
-    checks_lean::check_property(target_id, prop, texts, &mut defects)
+    accepted(|out| checks_lean::check_property(target_id, prop, texts, out))
         .map(|target| adapter_lean::Admitted::new(model_id, prop, &target))
-        .ok_or_else(|| defect_texts(&defects))
 }
 
 /// 無界の証明を主張する性質の z3 の検査を、今のモデルに照らし、流す対象を返す。
@@ -1404,7 +1455,7 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
             "evidence": format!("実行: {}", memory.join(", ")),
             "candidates": [
                 { "change": "検査の範囲を分ける", "keeps_scope_and_assurance": "分けた範囲の和が元の範囲と同じなら保つ" },
-                { "change": "次の run-checks で流し直す（入力が原因なら同じ結果になる。TLC が自分の heap を使い切った検査は自動では流し直されない）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
+                { "change": "次の run-checks で流し直す（入力が原因なら同じ結果になる。TLC か Alloy が自分の heap を使い切った検査は自動では流し直されない）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
             ],
             "decision": "この run では採用しない",
             "reason": "run の中で計画を変えない",
@@ -1663,7 +1714,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        // TLC・Lean・Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
+        // TLC・Alloy・clingo・Lean・Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
         let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
         work_dirs.push(dir.clone());
         let image = match &admission {
@@ -1683,6 +1734,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                         proofs.insert(item.id.clone(), target);
                         None
                     }
+                    Admission::Alloy(t) => Some(ToolJob::Alloy(adapter_alloy::stage(&dir, t)?)),
+                    Admission::Clingo(t) => Some(ToolJob::Clingo(adapter_clingo::stage(&dir, t)?)),
                     Admission::Lean(a) => Some(ToolJob::Lean(adapter_lean::stage(&dir, a)?)),
                     Admission::Isabelle(a) => {
                         let job = adapter_isabelle::stage(&dir, a, &image.version)?;

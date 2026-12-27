@@ -703,16 +703,17 @@ fn an_image_is_built_only_when_it_is_absent() {
 #[test]
 fn every_tool_has_its_own_image() {
     let lean = json!({ "adapter": "lean" });
-    let (z3, tlc) = (json!({ "adapter": "z3" }), json!({ "adapter": "tlc" }));
+    let [z3, tlc, alloy, clingo] =
+        ["z3", "tlc", "alloy", "clingo"].map(|id| json!({ "adapter": id }));
     let pinned = json!({ "adapter": "lean", "version": version_of("lean") });
     let evidence = json!({ "adapter": "check-evidence" });
     assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
-    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc]
+    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc, &alloy, &clingo]
         .map(fingerprint_of)
         .into_iter()
         .chain([fingerprint().to_string()])
         .collect();
-    assert_eq!(prints.len(), 5, "{prints:?}");
+    assert_eq!(prints.len(), 7, "{prints:?}");
 
     let dir = temp_path("prepare-each");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "")
@@ -725,6 +726,8 @@ fn every_tool_has_its_own_image() {
         (&evidence, true),
         (&z3, true),
         (&tlc, true),
+        (&alloy, true),
+        (&clingo, true),
     ] {
         for built in [first, false] {
             let out = prepare(input, &rt.envs());
@@ -764,6 +767,8 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         ("check-evidence", version_of("check-evidence"), &[]),
         ("z3", version_of("z3"), &[]),
         ("tlc", version_of("tlc"), &[]),
+        ("alloy", version_of("alloy"), &[]),
+        ("clingo", version_of("clingo"), &[]),
     ] {
         let input = json!({ "adapter": adapter, "version": version }).to_string();
         let o = run_with(&["prepare-image"], &input, &rt.envs());
@@ -1090,7 +1095,7 @@ impl Direct {
             "isabelle" => {
                 format!("--volume {w}:{w} --env HOME={w}/home --env USER_HOME={w}/home")
             }
-            "lean" | "tlc" => format!("--volume {w}:{w}"),
+            "lean" | "tlc" | "alloy" | "clingo" => format!("--volume {w}:{w}"),
             _ => String::new(),
         };
         format!(
@@ -1152,7 +1157,7 @@ fn the_fake_runtime_follows_the_agreed_launch() {
 /// client の標準入力がそのまま道具に届き、道具ごとの mount と環境変数で動く。
 #[test]
 fn the_fake_runtime_gives_the_input_to_the_tool() {
-    for image in ["lean", "tlc", "z3", "check-evidence"] {
+    for image in ["lean", "tlc", "alloy", "clingo", "z3", "check-evidence"] {
         let d = Direct::new("docker", image, "cat; env >&2");
         let args = d.args("n1");
         let input = "{\"text\":\"引用\\r\\n\"}\n\n末尾";
@@ -1206,6 +1211,9 @@ fn a_test_of_a_real_image_must_have_a_name_that_is_selected() {
         ("z3", "real_tlc_proves", false),
         ("z3", "a_real_z3_proves", false),
         ("lean", "real_proves", false),
+        ("alloy", "real_alloy_proves", true),
+        ("alloy", "real_tlc_proves", false),
+        ("clingo", "real_clingo_proves", true),
         ("isabelle", "real_proves", true),
         ("isabelle", "a_theory_is_proved", false),
     ] {

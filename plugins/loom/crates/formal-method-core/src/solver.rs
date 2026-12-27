@@ -3,6 +3,8 @@
 //! 新しい検証器は、このトレイトを実装して `AdapterRegistry::with_defaults()` に登録すると、スケジューラと
 //! 起動を変えずに流せる。image の材料は `container.rs`、検証器の発見は `tools.rs`、入力の照合と実行の準備は `run_checks.rs` に足す。
 
+use crate::adapter_alloy::{AlloyAdapter, AlloyJob};
+use crate::adapter_clingo::{ClingoAdapter, ClingoJob};
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_lean::{LeanAdapter, LeanJob};
 use crate::adapter_z3::Z3Adapter;
@@ -11,6 +13,7 @@ use crate::verdict::End;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,7 +35,7 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
-    /// 標準入力で query を渡さない adapter（TLC・Lean・Isabelle）の入力。z3 は `None`。
+    /// 標準入力で query を渡さない adapter（TLC・Alloy・clingo・Lean・Isabelle）の入力。z3 は `None`。
     pub job: Option<ToolJob>,
 }
 
@@ -40,6 +43,8 @@ pub struct ExecutionSpec {
 #[derive(Debug, Clone)]
 pub enum ToolJob {
     Tlc(TlcJob),
+    Alloy(AlloyJob),
+    Clingo(ClingoJob),
     Lean(LeanJob),
     Isabelle(IsabelleJob),
 }
@@ -48,6 +53,8 @@ impl ToolJob {
     pub fn work_dir(&self) -> &Path {
         match self {
             Self::Tlc(j) => &j.work_dir,
+            Self::Alloy(j) => &j.work_dir,
+            Self::Clingo(j) => &j.work_dir,
             Self::Lean(j) => &j.work_dir,
             Self::Isabelle(j) => &j.work_dir,
         }
@@ -150,7 +157,16 @@ impl ExecutionOutcome {
     }
 }
 
-/// ソルバ adapter の抽象境界。
+/// 作業ディレクトリを空で作り直し、正規化したパスを返す。
+pub(crate) fn fresh_work_dir(work_dir: &Path) -> std::io::Result<PathBuf> {
+    if work_dir.exists() {
+        fs::remove_dir_all(work_dir)?;
+    }
+    fs::create_dir_all(work_dir)?;
+    work_dir.canonicalize()
+}
+
+/// ソルバ adapter の抽象境界。答えの行と証人の読み方は、答えを標準出力の 1 行で返す道具（z3）だけが持つ。
 pub trait SolverAdapter: Send + Sync {
     /// adapter の識別子（例: `"z3"`）。
     fn id(&self) -> &'static str;
@@ -163,14 +179,22 @@ pub trait SolverAdapter: Send + Sync {
         Vec::new()
     }
 
-    /// 実行の後、終わり方を確定する（Lean・Isabelle は証明の根拠を読み、TLC は変異の判定の向きを入れ替える）。
+    /// 実行の後、終わり方を確定する（Lean・Isabelle は証明の根拠を、Alloy は `receipt.json` を、clingo は 2 つの答えを読み、TLC は変異の判定の向きを入れ替える）。
     fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
-    fn answer_result(&self, answer: &str, expected: &str) -> (&'static str, Option<&'static str>);
+    fn answer_result(
+        &self,
+        _answer: &str,
+        _expected: &str,
+    ) -> (&'static str, Option<&'static str>) {
+        ("判定できない", None)
+    }
 
     /// 標準出力バイト列から最初の空でない行が答え行かを見る（改行未到達なら `None`）。
-    fn first_answer_line(&self, stdout: &[u8]) -> Option<FirstLine>;
+    fn first_answer_line(&self, _stdout: &[u8]) -> Option<FirstLine> {
+        None
+    }
 
     /// 道具が自分で終了したときの `End` を決める（標準エラーは読まない）。
     fn decode_end(
@@ -182,13 +206,19 @@ pub trait SolverAdapter: Send + Sync {
     ) -> End;
 
     /// `-model` 出力を `(answer, model_text)` に分ける。
-    fn split_answer(&self, stdout_text: &str) -> Option<(String, String)>;
+    fn split_answer(&self, _stdout_text: &str) -> Option<(String, String)> {
+        None
+    }
 
     /// モデル出力から証人を抽出する。
-    fn read_witness(&self, model_text: &str, query_text: &str) -> Result<Witness, String>;
+    fn read_witness(&self, _model_text: &str, _query_text: &str) -> Result<Witness, String> {
+        Err(format!("{} は証人を返さない", self.id()))
+    }
 
     /// 証人の固定 assert を元の query に挿入した再実行 query を作る。
-    fn replay_query(&self, query_text: &str, asserts: &[WitnessAssert]) -> Option<String>;
+    fn replay_query(&self, _query_text: &str, _asserts: &[WitnessAssert]) -> Option<String> {
+        None
+    }
 
     /// 道具自身には時間の上限の flag が無く、検査ごとの `tool_time_limit_seconds` を呼び出し側が強制する adapter か。
     /// `true` のとき、上限に達したら実行を止め、`判定できない`＋道具の時間切れとして記録する。z3 は `-T:` で自分が止まる。
@@ -233,13 +263,15 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（Z3・TLC・Lean・Isabelle）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC・Alloy・clingo・Lean・Isabelle）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),
         };
         reg.register(Arc::new(Z3Adapter));
         reg.register(Arc::new(crate::adapter_tlc::TlcAdapter));
+        reg.register(Arc::new(AlloyAdapter));
+        reg.register(Arc::new(ClingoAdapter));
         reg.register(Arc::new(LeanAdapter));
         reg.register(Arc::new(IsabelleAdapter));
         reg
