@@ -334,7 +334,7 @@ Claude Code では呼べない（`/loom:audit` と打っても実行されない
 
 ### 破壊的な変更と移行
 
-- `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
+- `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。Claude Code では、利用者による `/loom:<兄弟>` の直接の呼び出しも無くなる（2026-12-27）。使う playbook は router への依頼文で名指す。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
 - 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。playbook の本文は hook で戻す（[圧縮の後の規則](#圧縮の後の規則342)）。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
