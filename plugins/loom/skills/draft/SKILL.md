@@ -6,6 +6,7 @@ description: >
   形式モデルを書く内部スキル。loom の prd・spec の段が settle の後で呼ぶ。利用者が直接呼ばない。
   対象外: 依頼の仕分け（triage）、流れの描画（flow）、裁定（settle）、監査（audit）、通しの依頼（loom）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Draft

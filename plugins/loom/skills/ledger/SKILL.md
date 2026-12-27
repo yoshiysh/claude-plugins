@@ -8,6 +8,7 @@ description: >
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え
   （Use when writing loom skill scripts that need the shared ledger API, or when reading statuses and the decision log of a loom stateDir）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Ledger

@@ -10,6 +10,7 @@ description: >
   対象外: 単体テストの作成、通常のコードレビュー、PRD・仕様書の作成やレビュー、形式手法の一般的な説明や道具の比較の質問、
   対象の修正、法令・規格への適合の認証。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-run

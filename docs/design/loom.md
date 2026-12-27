@@ -45,7 +45,7 @@ mode・並び・差し戻し・retro の役割・反復の上限・Issue 化は 
 | 置き場 | loom のスキル（決定 3 の 11）を同じ plugin の兄弟にする。公開まではそれぞれ `.agents/skills/<name>/` に実体で置き、公開はこの文書の外 |
 | 境界の基準 | 判断（agent の役）を伴う責務はスキルに、静的に決まる処理はコードにする。複数のスキルが使う静的な処理は ledger のコードに、1 つのスキルだけが使う静的な処理はそのスキルの scripts に置く |
 | つなぎ方 | スキルの scripts が import してよい他のスキルのコードは ledger の公開 API だけにする。スキルどうしのデータは、ledger がスキーマを持つ契約ファイルだけで渡す。兄弟のスキルを使うときは、ledger の CLI の `body <ディレクトリ名>` で兄弟の本文を出して従う（#341。[入口と playbook](#入口と-playbook341)） |
-| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` で呼び出し候補から外し、router の索引から playbook として辿る（決定 8） |
+| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` でモデルの候補から、`user-invocable: false` で利用者の `/` の一覧から外し、router の索引から playbook として辿る（決定 8） |
 | 結合の禁止 | 他のスキルの台帳を開くこと、呼ぶ側の名前を値として比べることを禁じ、静的な検査とテストで照らす。今の coverage-* に当てると既知の結合を全て拾うことを、完了の条件にする |
 | Workflow | 1 回の Workflow は 1 つのスキルの波だけを流す。スキルごとに source を持ち、写すしかない区間（波のループと共有の照合）は ledger に正本を置いて一致をテストで照らす |
 | 目標 | 目標の固定と照合は goal だけが行い、audit と design は goal の契約ファイルを読む。`--goal-checked coverage-build` の印をやめる |
@@ -250,6 +250,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 **一次で確かめた事実**（[Claude Code の skills の文書](https://code.claude.com/docs/en/skills)、2026-12-09 に読んだ）。
 - `disable-model-invocation: true` は、description を文脈から外す。利用者は `/name` で呼べ、モデルは自分からは呼べない。利用者の発言に `/name` が語として無いままモデルが呼ぶと、Claude Code が呼び出しを止める。subagent への preload も止める。
 - `user-invocable: false` は、利用者の `/` の一覧から外すだけで、description は文脈に残り、モデルは呼べる。
+- 両方の欄を立てたときの動作は文書に無い。Claude Code 2.1.358 で最小の plugin を流して確かめた（2026-12-27）：一覧（init の `slash_commands`・`skills`）に出ず、`/name` を打っても実行されずに断りの文が返る。
 - plugin のスキルの公開名は frontmatter の `name` が決め、ディレクトリ名と違ってよい（`my-plugin/skills/review/SKILL.md` に `name: fancy` で `/my-plugin:fancy`）。
 - Workflow（`workflows/*.js`）の文書（[workflows](https://code.claude.com/docs/en/workflows)）には、名前つき Workflow をモデルの候補から隠す仕組みが書かれていない。
 - 圧縮の後に戻るもの（[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction と、[skills](https://code.claude.com/docs/en/skills) の Skill content lifecycle）：Skill tool で読み込んだ本文は、各スキルの最も新しい呼び出しの先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される。Read か編集をしたファイルは、最近変更されたものから最大 5 つが読み直され、5,000 tokens を超えるものは中身なしの path だけになる。Bash の結果は表に行が無く、付け直されるとも付け直されないとも書かれていない（文書で確かめられない。2.1.357 の実測では付け直されず、plugin の hook で戻す：[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#圧縮の後の規則342)）。
@@ -259,7 +260,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 | 決めること | 判断 | 理由 |
 |---|---|---|
 | 改名 | `plugins/loom/skills/loom/SKILL.md` の frontmatter を `name: router` にし、ディレクトリ名 `loom` は変えない | ledger は持ち主をディレクトリ名から導く（INV-2）ので、ディレクトリを変えると `out/loom/`・契約の種類 `LOOM_STATUS` の置き場・テストの `ROUTER`・`.agents/skills/loom` の symlink・相対のリンクが全て動く。公開名を frontmatter で変えることは [リポジトリの運用](../guidelines/repository-operations.md#収録スキル) と `verify_install.py` が認め、前例（`notion-organize-knowledge`・`skill-creator-best-practices`）もある |
-| 隠し方 | router を除く全てのスキルの frontmatter に `disable-model-invocation: true` を置く。`user-invocable` は置かない。Codex でも隠す（利用者の決定、2026-12-09）：同じスキルに `agents/openai.yaml` の `policy.allow_implicit_invocation: false` を置く | description を文脈から外すのはこの欄だけ。利用者の `/loom:audit` などの直接の呼び出しは残る。Codex の文書（[build-skills](https://learn.chatgpt.com/docs/build-skills)）は `disable-model-invocation` に触れず、暗黙の呼び出しを止めるのは `agents/openai.yaml` の `policy` で、`$skill` の明示の呼び出しは残る |
+| 隠し方 | router を除く全てのスキルの frontmatter に `disable-model-invocation: true` と `user-invocable: false` を置く（利用者の `/` からも隠すのは利用者の決定、2026-12-27。それまでは直接の呼び出しを残していた）。Codex でも隠す（利用者の決定、2026-12-09）：同じスキルに `agents/openai.yaml` の `policy.allow_implicit_invocation: false` を置く | description を文脈から外すのは前の欄だけで、利用者の `/` の一覧から外すのは後の欄だけ。単体の依頼は router の索引が全て受けるので、`/loom:audit` などの直接の呼び出しは要らない。使う playbook は依頼文で名指せる。Codex の文書（[build-skills](https://learn.chatgpt.com/docs/build-skills)）は `disable-model-invocation` に触れず、暗黙の呼び出しを止めるのは `agents/openai.yaml` の `policy` で、`$skill` の明示の呼び出しは残る |
 | 名前つき Workflow | 9 本の `meta.description` を `'<呼ぶスキル> の波を流す'`、`whenToUse` を `'<呼ぶスキル> から呼ぶ。直接は起動しない'` の 1 文ずつにする。`meta.name` は変えない（利用者の決定、2026-12-09） | Workflow を候補から隠す仕組みは文書に無く、名前で呼ぶのに要るのは `meta.name` と空でない literal の description だけ。`whenToUse` は消さずに 1 文に縮める。Workflow の書き方の正本（[skill-writing-guide](../../plugins/skill-creator/skills/skill-creator-best-practices/references/skill-writing-guide.md#meta-の任意フィールドと-agent-の-opts)）が、args が無いと落ちる script に呼ぶスキルと「直接は起動しない」を求めるため（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#名前つき-workflow-の-meta)） |
 | 兄弟の本文の出し方 | 兄弟のスキルを使う所は全て、ledger の CLI に足す `body <ディレクトリ名>` を Bash の `node` で流し、同じ agent（司令塔）がその出力の手順に従う。CLI は frontmatter を除いた本文を、`[SKILL_DIR]` を兄弟のディレクトリの絶対 path に置き換えて出す。出せなければ推測も Read もせずに止まって報告する | 隠したスキルはモデルから Skill tool で呼べず、router からだけでなく、利用者が `/loom:audit` と打った後の audit → probe も止められるので、audit・design・retro も同じ形にする。Read は install 先が作業ディレクトリの外なので確認が要り、設定で拒まれうる。`node` の CLI は今の流れが段ごとに流している各スキルの CLI と同じ種類の許可で通り、新しい種類の許可を足さない。呼ぶ側ごとにコマンドの path が変わるので、allow rule は呼ぶ側（router・audit・design・retro）のディレクトリを固定した 4 つにし、`*` は末尾の引数にだけ置く。path の区画を `*` にすると、`*` が空白と `..` を含む任意の文字列に当たり、install 先の外のファイルを `node` で流すコマンドにも当たるため（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#許可)）。出力は Bash の結果に全文が載る 30,000 字までに限る（超えると Read の経路に戻るため）。`[SKILL_DIR]` の置き換えが静的なコードになり、モデルの読み違いが無くなる。置き場を ledger にするのは、ledger が既に `plugins/loom/skills/` の下の置き場を扱うスキルとして INV-3 (b)(c) の外にあり、audit・design・retro の scripts に兄弟の名前を持たせずに済むため。`body` も兄弟の名前の一覧を持たず、引数をディレクトリの実在で照らす |
 | playbook | 新しい本文を作らない。router の SKILL.md の索引に、playbook ごとに名前と「いつ使うか」1 行を置き、本文は兄弟の SKILL.md そのもの（`body` で出す） | 兄弟は scripts・Workflow source・台帳の持ち主として `skills/<name>/` に要る。写しを作ると正本が 2 つになる |
@@ -271,8 +272,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 
 **退けた案。**
 - ディレクトリも `skills/router/` に改名する：上の「改名」の理由。利用者に見える違いは無く、変更だけが増える。
-- `user-invocable: false` で隠す：description が文脈に残り、目的を満たさない。
-- 両方の欄を立てる：利用者の `/` からも消え、隠す目的に要らない到達の手段を失う。
+- `user-invocable: false` だけで隠す：description が文脈に残り、目的を満たさない。
+- 利用者の `/` の一覧には残す（2026-12-27 までの形）：入口が 22 個並び、利用者が直接呼ばない内部スキルまで出る。
 - 兄弟を Skill tool で呼び続ける：上の一次の事実で止められる。
 - 兄弟の SKILL.md を Read で読む（この設計の前の版）：install 先は作業ディレクトリの外で、既定の mode では Read に確認が要り、`blockReadsOutsideWorkingDirectories` が真なら拒まれる（auto mode は既定で確認なしに通すが、この設定では拒まれる）。今の Skill tool の経路は Read の許可を要らないので、許可の前提が今より悪くなる。本文の中の `[SKILL_DIR]` の解き方もモデルの読みに残る。
 - loom の CLI に `playbook <name>` を足す、または `next` の返り値に本文を入れる：router の流れには足りるが、audit・design・retro が goal・probe を出すには router の CLI を呼ぶことになり、呼ばれる側が呼ぶ側（router）を知る。`next` に入れると段ごとに返り値が大きくなり、単体の playbook（`next` を経ない）には届かない。

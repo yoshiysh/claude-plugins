@@ -6,6 +6,7 @@ description: >
   query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib・tla+・alloy・asp・isabelle-hol・lean4）は性質ごとに select-method で引き、差し替え可能な拡張境界を持つ。
   対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-model（形式モデル化と対応表）

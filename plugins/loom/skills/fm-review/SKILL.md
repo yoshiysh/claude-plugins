@@ -7,6 +7,7 @@ description: >
   作成側の作業記録や会話履歴は受け取らない。
   対象外: 抽出・モデル化・分割・計画・ソルバ実行・成果物の修正（Use internally when running aspect-based independent review into out/reviews/*.json）.
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-review（観点別の独立確認）

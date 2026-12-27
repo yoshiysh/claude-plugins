@@ -10,6 +10,7 @@ description: >
   （Use when running fixed check commands without shell, end-to-end verification with post-cleanup evidence checks, checking test power before and after implementation, or reproducing behavior audit findings）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、テストや実装の執筆・修正（loom:test・loom:implement）、振り返り（loom:retro）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # verify

@@ -1,14 +1,14 @@
 {
     "name": "loom",
     "version": "0.1.5",
-    "description": "目標を固定して作る・直す・確かめる作業のスキル群（要求文書・仕様書の作成も受ける router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、形式手法による検証 fm-run と内部スキル fm-*）",
+    "description": "目標を固定して作る・直す・確かめる作業のスキル群（入口は loom:router の 1 つ。要求文書・仕様書の作成、設計・テスト・実装・検査・振り返り、形式手法による検証を受ける）",
     "author": {
         "name": "yoshiysh"
     },
     "interface": {
         "displayName": "loom",
-        "shortDescription": "目標を固定して作る・直す・確かめる作業のスキル群（要求文書・仕様書の作成も受ける router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、形式手法による検証 fm-run と内部スキル fm-*）",
-        "longDescription": "目標を固定して作る・直す・確かめる作業のスキル群（要求文書・仕様書の作成も受ける router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、形式手法による検証 fm-run と内部スキル fm-*）",
+        "shortDescription": "目標を固定して作る・直す・確かめる作業のスキル群（入口は loom:router の 1 つ。要求文書・仕様書の作成、設計・テスト・実装・検査・振り返り、形式手法による検証を受ける）",
+        "longDescription": "目標を固定して作る・直す・確かめる作業のスキル群（入口は loom:router の 1 つ。要求文書・仕様書の作成、設計・テスト・実装・検査・振り返り、形式手法による検証を受ける）",
         "developerName": "yoshiysh",
         "category": "Productivity",
         "capabilities": [],

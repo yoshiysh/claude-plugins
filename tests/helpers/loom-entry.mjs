@@ -136,7 +136,7 @@ export function checkHidden(pluginDir) {
       if (userOff) out.push(problem('entry-hidden', s.dir, 'router が user-invocable: false を持つ'))
     } else {
       if (!hidden) out.push(problem('not-hidden', s.dir, 'disable-model-invocation: true が無い（description が文脈に残る）'))
-      if (userOff) out.push(problem('user-invocable', s.dir, 'user-invocable: false で利用者の / の呼び出しを失う'))
+      if (!userOff) out.push(problem('user-invocable', s.dir, 'user-invocable: false が無い（利用者の / の一覧に出る）'))
     }
     const yaml = path.join(pluginDir, 'skills', s.dir, 'agents', 'openai.yaml')
     const has = existsSync(yaml)

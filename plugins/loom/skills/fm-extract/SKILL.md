@@ -6,6 +6,7 @@ description: >
   formal-method-core（schema-defs / check-inventory / check-verifiability）で照合して out/inventory.json を確定する。
   対象外: モデル化・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when extracting cited properties into out/inventory.json）.
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # fm-extract（性質の洗い出し）

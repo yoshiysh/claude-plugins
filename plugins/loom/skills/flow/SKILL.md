@@ -6,6 +6,7 @@ description: >
   loom の create の playbook の spec の段が triage の後で呼ぶ（prd の段では呼ばない）。利用者が直接呼ばない。
   対象外: 依頼の仕分け（triage）、前提の裁定（settle）、文書の執筆（draft）、通しの依頼（loom）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Flow

@@ -9,6 +9,7 @@ description: >
   （Use when writing unit tests ahead of implementation from a design contract with strict owned-file verification）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、実装の設計書の作成（loom:design）、実装の執筆（loom:implement）、check や通しの実行（loom:verify）。
 disable-model-invocation: true
+user-invocable: false
 ---
 
 # Test
