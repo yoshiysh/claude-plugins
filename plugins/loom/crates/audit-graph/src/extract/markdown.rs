@@ -1,6 +1,6 @@
 //! Markdown document extractor for `GraphIr`.
 
-use crate::ir::{EdgeKind, GraphIr, Layer, Node, NodeKind, PendingRef, Source};
+use crate::ir::{EdgeKind, GraphIr, Layer, Node, NodeKind, Source};
 use std::collections::BTreeSet;
 
 const MAX_PENDING_REFS: usize = 10_000;
@@ -72,11 +72,7 @@ fn extract_tables(ir: &mut GraphIr, lines: &mut [&str], fenced: &[bool]) -> Resu
         };
         for a in words(req).filter(|w| w.starts_with("PR-") && is_item_id(w)) {
             for b in words(spec).filter(|w| w.starts_with("SP-") && is_item_id(w)) {
-                ir.pending_refs.insert(PendingRef {
-                    kind: EdgeKind::TableLink,
-                    from_id: a.into(),
-                    to_id: b.into(),
-                });
+                ir.insert_ref(EdgeKind::TableLink, a.into(), b.into());
                 if ir.pending_refs.len() > MAX_PENDING_REFS {
                     return Err("too many references: narrow --target".into());
                 }
@@ -155,11 +151,7 @@ pub fn extract(file: usize, source: &Source, ir: &mut GraphIr) -> Result<(), Str
                 .filter(|w| w.starts_with("PR-") && is_item_id(w))
                 .collect::<BTreeSet<_>>()
             {
-                ir.pending_refs.insert(PendingRef {
-                    kind: EdgeKind::ExplicitRef,
-                    from_id: r.into(),
-                    to_id: name.into(),
-                });
+                ir.insert_ref(EdgeKind::ExplicitRef, r.into(), name.into());
             }
         }
     }

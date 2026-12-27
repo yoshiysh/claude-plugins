@@ -3,7 +3,7 @@
 //! Extractors (`extract::*`) populate `GraphIr` from source snapshots, and analyzers
 //! (`analyze::*`) compute deterministic structural findings and comparison leads on top of it.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Snapshot input fed on stdin by `audit-cli.mjs`.
@@ -22,30 +22,22 @@ pub struct Source {
 }
 
 /// Logical layer in Loom's artifact hierarchy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Layer {
     Prd,
     Spec,
-    Design,
-    Test,
     Impl,
-    Doc,
-    Unknown,
 }
 
 /// Kind of a graph node independent of source language or document syntax.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NodeKind {
     DocItem,
-    DocSection,
     Symbol,
-    File,
 }
 
 /// A unit of text or code indexed into the unified graph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub file: usize,
     pub start: usize,
@@ -53,32 +45,20 @@ pub struct Node {
     pub name: String,
     pub kind: NodeKind,
     pub layer: Layer,
-    /// Raw normalized body or content digest used for cross-version drift detection.
-    #[serde(skip_serializing)]
+    /// Item text with traceability-table rows blanked and trailing whitespace trimmed
+    /// (`None` for code symbols); compared across versions to detect drift.
     pub body: Option<String>,
 }
 
 /// Kind of directed relation between two nodes (or a node and a named target).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EdgeKind {
     ExplicitRef,
     TableLink,
-    CrossLayerBridge,
-    Import,
-    Call,
-}
-
-/// Named reference emitted by an extractor before resolving against `GraphIr::definitions`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct PendingRef {
-    pub kind: EdgeKind,
-    pub from_id: String,
-    pub to_id: String,
 }
 
 /// Resolved edge between two node indices in `GraphIr::nodes`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Edge {
     pub kind: EdgeKind,
     pub from: usize,
@@ -100,7 +80,9 @@ pub struct GraphIr {
     pub files: Vec<String>,
     pub nodes: Vec<Node>,
     pub definitions: BTreeMap<String, usize>,
-    pub pending_refs: BTreeSet<PendingRef>,
+    /// Keyed by `(from_id, to_id)` so the pair count matches deduplicated references
+    /// even when the same pair appears in both inline text and traceability tables.
+    pub pending_refs: BTreeMap<(String, String), BTreeSet<EdgeKind>>,
     pub edges: BTreeSet<Edge>,
     pub features: FeatureIndex,
 }
@@ -113,25 +95,30 @@ impl GraphIr {
         index
     }
 
-    /// Resolve `pending_refs` against `definitions`, returning unresolved IDs
-    /// and deduplicated resolved edges.
+    /// Record a pending named reference between `from_id` and `to_id`.
+    pub fn insert_ref(&mut self, kind: EdgeKind, from_id: String, to_id: String) {
+        self.pending_refs
+            .entry((from_id, to_id))
+            .or_default()
+            .insert(kind);
+    }
+
+    /// Resolve `pending_refs` against `definitions`, adding deduplicated edges to
+    /// `edges` and returning the unresolved IDs.
     pub fn resolve_refs(&mut self) -> BTreeSet<String> {
         let mut unresolved = BTreeSet::new();
-        for r in &self.pending_refs {
-            for id in [&r.from_id, &r.to_id] {
+        for ((from_id, to_id), kinds) in &self.pending_refs {
+            for id in [from_id, to_id] {
                 if !self.definitions.contains_key(id) {
                     unresolved.insert(id.to_owned());
                 }
             }
-            if let (Some(&from), Some(&to)) = (
-                self.definitions.get(&r.from_id),
-                self.definitions.get(&r.to_id),
-            ) {
-                self.edges.insert(Edge {
-                    kind: r.kind,
-                    from,
-                    to,
-                });
+            if let (Some(&from), Some(&to)) =
+                (self.definitions.get(from_id), self.definitions.get(to_id))
+            {
+                for &kind in kinds {
+                    self.edges.insert(Edge { kind, from, to });
+                }
             }
         }
         unresolved

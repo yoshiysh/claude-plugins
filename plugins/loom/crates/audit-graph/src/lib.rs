@@ -333,42 +333,60 @@ mod tests {
 
     #[test]
     fn ir_is_independent_of_extractors_and_resolves_edges() {
-        use crate::ir::{EdgeKind, GraphIr, Layer, Node, NodeKind, PendingRef};
+        use crate::ir::{EdgeKind, GraphIr, Layer, Node, NodeKind};
 
         let mut ir = GraphIr::default();
         let a = ir.push_node(Node {
             file: 0,
             start: 1,
             end: 2,
-            name: "DOC-1".into(),
-            kind: NodeKind::DocSection,
-            layer: Layer::Design,
-            body: Some("design".into()),
+            name: "PR-A01".into(),
+            kind: NodeKind::DocItem,
+            layer: Layer::Prd,
+            body: Some("requirement".into()),
         });
         let b = ir.push_node(Node {
             file: 1,
             start: 10,
             end: 20,
-            name: "handle".into(),
-            kind: NodeKind::Symbol,
-            layer: Layer::Impl,
-            body: None,
+            name: "SP-A01".into(),
+            kind: NodeKind::DocItem,
+            layer: Layer::Spec,
+            body: Some("spec".into()),
         });
-        ir.definitions.insert("DOC-1".into(), a);
-        ir.definitions.insert("handle".into(), b);
-        ir.pending_refs.insert(PendingRef {
-            kind: EdgeKind::CrossLayerBridge,
-            from_id: "DOC-1".into(),
-            to_id: "handle".into(),
-        });
-        ir.pending_refs.insert(PendingRef {
-            kind: EdgeKind::ExplicitRef,
-            from_id: "DOC-1".into(),
-            to_id: "MISSING-1".into(),
-        });
+        ir.definitions.insert("PR-A01".into(), a);
+        ir.definitions.insert("SP-A01".into(), b);
+        ir.insert_ref(EdgeKind::ExplicitRef, "PR-A01".into(), "SP-A01".into());
+        ir.insert_ref(EdgeKind::TableLink, "PR-A01".into(), "SP-A01".into());
+        ir.insert_ref(EdgeKind::ExplicitRef, "PR-A01".into(), "MISSING-1".into());
 
         let unresolved = ir.resolve_refs();
         assert_eq!(unresolved, BTreeSet::from(["MISSING-1".to_string()]));
-        assert_eq!(ir.edges.len(), 1);
+        assert_eq!(ir.pending_refs.len(), 2);
+        assert_eq!(ir.edges.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_inline_and_table_refs_count_once_against_limit() {
+        // 6,000 inline refs followed by the same 6,000 table links must stay at 6,000 pairs
+        // (under MAX_PENDING_REFS = 10,000), matching pre-refactor behavior.
+        let mut pr = String::new();
+        let mut sp = String::new();
+        let mut table = String::from("| 要求 ID | 仕様項目 ID |\n|---|---|\n");
+        for i in 0..6_000 {
+            pr.push_str(&format!("PR-A{i:04} 項目\n"));
+            sp.push_str(&format!("SP-A{i:04} PR-A{i:04}\n"));
+            table.push_str(&format!("| PR-A{i:04} | SP-A{i:04} |\n"));
+        }
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![
+                source("pr.md", &pr),
+                source("sp.md", &sp),
+                source("table.md", &table),
+            ],
+        })
+        .unwrap();
+        assert_eq!(result.pairs.len(), 6_000);
     }
 }

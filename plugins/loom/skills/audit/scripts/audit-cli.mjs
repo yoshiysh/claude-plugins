@@ -1,11 +1,11 @@
 // audit の CLI（references/design.md「CLI」「次の 1 手と波」「全体の段と probe の契約」）。
 // 台帳と契約ファイルは ledger の openLedger・readContract だけで読み書きし、stateDir の値を node:fs に渡さない（INV-2）。
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assertProcessOk, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, resolveCrateBin, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -1180,40 +1180,6 @@ function cmdStatus(o) {
   return statusOf(L)
 }
 
-function latestMtimeMs(p) {
-  const st = statSync(p)
-  if (!st.isDirectory()) return st.mtimeMs
-  let latest = st.mtimeMs
-  for (const entry of readdirSync(p, { withFileTypes: true })) {
-    const child = latestMtimeMs(path.join(p, entry.name))
-    if (child > latest) latest = child
-  }
-  return latest
-}
-
-function resolveAuditGraphBin(crateDir) {
-  const targetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.join(crateDir, 'target')
-  const binPath = path.join(targetDir, 'release', process.platform === 'win32' ? 'audit-graph.exe' : 'audit-graph')
-  const srcMtime = Math.max(
-    latestMtimeMs(path.join(crateDir, 'Cargo.toml')),
-    latestMtimeMs(path.join(crateDir, 'Cargo.lock')),
-    latestMtimeMs(path.join(crateDir, 'src')),
-  )
-  const stale = !existsSync(binPath) || statSync(binPath).mtimeMs < srcMtime
-  if (stale) {
-    const b = spawnSync('cargo', ['build', '--quiet', '--release', '--locked'], {
-      cwd: crateDir, encoding: 'utf8',
-    })
-    if (b.error || b.status !== 0) {
-      const reasons = [b.error?.message, b.stderr?.trim(), b.signal].filter(Boolean)
-      throw new Error(`audit-graph: ${reasons.join(': ') || `exit ${b.status}`}`)
-    }
-  }
-  return binPath
-}
-
 // No state or Goal: a candidate is not a finding or evidence of coverage.
 function cmdCandidates(o) {
   if (!o.target?.length) throw fail('候補の抽出には --target が要る')
@@ -1222,15 +1188,11 @@ function cmdCandidates(o) {
     return { path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) }
   })
   const input = { targets: sources(o.target), previous: sources(o.previous || []) }
-  const crateDir = path.resolve(HERE, '../../../crates/audit-graph')
-  const binPath = resolveAuditGraphBin(crateDir)
+  const binPath = resolveCrateBin('audit-graph')
   const r = spawnSync(binPath, [], {
     input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   })
-  if (r.error || r.status !== 0) {
-    const reasons = [r.error?.message, r.stderr?.trim(), r.signal].filter(Boolean)
-    throw new Error(`audit-graph: ${reasons.join(': ') || `exit ${r.status}`}`)
-  }
+  assertProcessOk('audit-graph', r)
   return JSON.parse(r.stdout)
 }
 

@@ -1,9 +1,9 @@
 // audit-cli.mjs の単体テスト: init（goal 契約の性質照合）・reframe・config・hint・status・answer・判断ログ・--context。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { KIND, crateTargetDir, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { cli, putContract, putFile, setup, validGoalContract } from './test-harness.mjs'
 
 test('init: out/goal/goal.json が無ければ拒み、unmet が残る goal.json も拒む', (t) => {
@@ -188,7 +188,7 @@ for (const [eol, name] of [['\n', 'LF'], ['\r\n', 'CRLF']]) {
   }
 }
 
-test('candidates はビルド済みバイナリを再利用し、cargo や実行体の失敗理由を返す', (t) => {
+test('candidates はビルド済みバイナリを再利用し、相対 CARGO_TARGET_DIR・古い実行体の作り直し・失敗理由を扱う', (t) => {
   const { repo } = setup(t, { init: false, goal: null })
   const small = putFile(repo, 'pr.md', 'PR-A01 保管期間は90日')
   const big = putFile(repo, 'big.md', 'x\n'.repeat(500_000))
@@ -196,7 +196,9 @@ test('candidates はビルド済みバイナリを再利用し、cargo や実行
   mkdirSync(bin)
   const beforePath = process.env.PATH
   const beforeTarget = process.env.CARGO_TARGET_DIR
+  const beforeCwd = process.cwd()
   t.after(() => {
+    process.chdir(beforeCwd)
     process.env.PATH = beforePath
     if (beforeTarget === undefined) delete process.env.CARGO_TARGET_DIR
     else process.env.CARGO_TARGET_DIR = beforeTarget
@@ -209,7 +211,16 @@ test('candidates はビルド済みバイナリを再利用し、cargo や実行
   assert.equal(reused.code, 0, reused.error)
   assert.equal(reused.mode, 'candidates_only')
 
+  // crateDir 以外の cwd から相対 CARGO_TARGET_DIR を渡しても、build 先と実行先が一致して成功する
+  process.env.PATH = beforePath
+  process.chdir(repo)
+  process.env.CARGO_TARGET_DIR = 'rel-target'
+  const relOk = cli('candidates', '--target', small)
+  assert.equal(relOk.code, 0, relOk.error)
+  assert.equal(relOk.mode, 'candidates_only')
+
   // 未ビルドの CARGO_TARGET_DIR で cargo が無ければ ENOENT を返す
+  process.env.PATH = bin
   const freshTarget = path.join(repo, 'target')
   process.env.CARGO_TARGET_DIR = freshTarget
   const missing = cli('candidates', '--target', small)
@@ -217,7 +228,7 @@ test('candidates はビルド済みバイナリを再利用し、cargo や実行
   assert.match(missing.error, /ENOENT/)
 
   // バイナリが stdin を読まずに落ちたときは EPIPE と stderr の理由を両方返す
-  const releaseDir = path.join(freshTarget, 'release')
+  const releaseDir = path.join(crateTargetDir('audit-graph'), 'release')
   mkdirSync(releaseDir, { recursive: true })
   const fakeBin = path.join(releaseDir, process.platform === 'win32' ? 'audit-graph.exe' : 'audit-graph')
   writeFileSync(fakeBin, '#!/bin/sh\necho "stdin を読まない理由" >&2\nexit 1\n', { mode: 0o755 })
@@ -225,4 +236,12 @@ test('candidates はビルド済みバイナリを再利用し、cargo や実行
   assert.equal(unread.code, 1)
   assert.match(unread.error, /EPIPE/)
   assert.match(unread.error, /stdin を読まない理由/)
+
+  // 実行体がソースより古ければ作り直し、cargo の失敗理由を返す（古い実行体は起動しない）
+  writeFileSync(path.join(bin, 'cargo'), '#!/bin/sh\necho "build の失敗理由" >&2\nexit 101\n', { mode: 0o755 })
+  writeFileSync(fakeBin, '#!/bin/sh\necho \'{"mode":"stale_binary"}\'\n', { mode: 0o755 })
+  utimesSync(fakeBin, 0, 0)
+  const failed = cli('candidates', '--target', small)
+  assert.equal(failed.code, 1)
+  assert.match(failed.error, /build の失敗理由/)
 })
