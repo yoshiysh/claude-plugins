@@ -304,11 +304,11 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 
 ### 名前つき Workflow の meta
 
-利用者の決定（2026-12-09）：#341 の中で、Workflow 9 本の `meta.description` と `whenToUse` を最小にし、呼び出し候補に残る文字を減らす。縮めた形は、Workflow の書き方の正本（[skill-writing-guide](../../../../skill-creator/skills/skill-creator-best-practices/references/skill-writing-guide.md#meta-の任意フィールドと-agent-の-opts) の `whenToUse`：args が無いと落ちる script は、どのスキルから呼ぶかと「直接は起動しない」を書く）から外れない形にする。
+利用者の決定（2026-12-09）：#341 の中で、名前つき Workflow の全ての `meta.description` と `whenToUse` を最小にし、呼び出し候補に残る文字を減らす。縮めた形は、Workflow の書き方の正本（[skill-writing-guide](../../../../skill-creator/skills/skill-creator-best-practices/references/skill-writing-guide.md#meta-の任意フィールドと-agent-の-opts) の `whenToUse`：args が無いと落ちる script は、どのスキルから呼ぶかと「直接は起動しない」を書く）から外れない形にする。
 
 - 名前で呼ぶのに要るのは `meta.name`（`<plugin>:<meta.name>` で解く）と、空でない literal の `meta.description` だけ。Claude Code は `meta` を `name` と `description` を持つ literal の object にすることを求め、literal でない値を含むと `/<name>` を補完から外す（[workflows](https://code.claude.com/docs/en/workflows) の Edit a saved script。description が無いときの振る舞いは書かれていない）。workflow plugin の runner は `meta requires name and description` で拒む（`dynamic-workflow-runner/scripts/runtime/source.mjs:38`）。
 - そこで `meta.name`・`phases`・`requirements`・`limits` は変えず、`meta.description` を `'<呼ぶスキルのディレクトリ名> の波を流す'`、`whenToUse` を `'<呼ぶスキルのディレクトリ名> から呼ぶ。直接は起動しない'` の 1 文ずつにする（例 `'goal の波を流す'` と `'goal から呼ぶ。直接は起動しない'`）。どれも args の波の行か workspace を要るので、全てに `whenToUse` を置く。
-- 残る文字は 9 本で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は今のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
+- 残った文字は、当時の 9 本（後に #366 で消した旧 `prd-spec.js` を含む。今は 8 本）で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は縮めた後のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
 - 既存の検査との関係：`tests/workflow-callers.test.mjs` は名前と Codex の分類だけを照らし、description を見ないので変えない。`tests/workflow-source-native-meta.test.mjs` と各スキルの meta のテスト（`loom-locate-workflow.test.mjs` など）は name・phases・requirements・limits を照らし、description を見ないので変えない。runner の `source.mjs` の空でない description の要求は満たす。
 
 ### router の SKILL.md の形
@@ -444,7 +444,7 @@ Claude Code では呼べない（`/loom:audit` と打っても実行されない
 | `audit/references/design.md:22`・`:82`、`retro/references/design.md:9`・`:15`・`:22`、`goal/references/design.md:316` | `loom:goal`・`loom:probe` の呼び出しの文を `body` で出して従う形に |
 | 兄弟の本文（`audit`・`design`・`locate`・`implement`・`test`・`verify`・`retro`・`probe` のうち本文に `loom:<スキル名>` がある所） | スキル名の言及をディレクトリ名にする（C の 3 行目） |
 | router を除く 18 のスキル | `agents/openai.yaml` を足す（`policy:` の下に `allow_implicit_invocation: false` だけ） |
-| `plugins/loom/workflows/*.js`（9 本） | `meta.description` を `'<呼ぶスキル> の波を流す'` に、`whenToUse` を `'<呼ぶスキル> から呼ぶ。直接は起動しない'` にする（prd-spec.js は置き換え、ほかの 8 本は足す） |
+| `plugins/loom/workflows/*.js`（当時の 9 本。`prd-spec.js` は後に #366 で消した） | `meta.description` を `'<呼ぶスキル> の波を流す'` に、`whenToUse` を `'<呼ぶスキル> から呼ぶ。直接は起動しない'` にする（prd-spec.js は置き換え、ほかの 8 本は足す） |
 | `prd-spec/evals/trigger-evals.json` | router の `evals/trigger-evals.json` に移し、全ての行のラベルを router の立場で判じ直し、索引の 12 と通しの依頼の流れに選ばれるべき依頼を足す |
 | `locate/evals/evals.json`・`fm-run/evals/evals.json`・`prd-spec/evals/evals.json` | 「<スキル> が発動し」の期待を「router が <playbook> に振り分け」に直す。手順と出力の期待は変えない。`prd-spec` の分は loom の `evals/evals.json` に移し、問いで止まる期待を、settle の問いと自律判断の開示に改めた |
 | `docs/design/verification-split.md:103` | fm-run の `disable-model-invocation` の欄を `true`（`loom:router` の playbook）に |

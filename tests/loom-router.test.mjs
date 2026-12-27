@@ -440,7 +440,7 @@ test('#341 E 負例: router の description が 1,025 字、対象外: が無い
 
 // ---------- G. 名前つき Workflow の meta ----------
 
-test('#341 G: 本物の workflows の meta.description と whenToUse が呼ぶスキルの 1 文ずつで名前が揃い、そのスキルの SKILL.md が loom:<meta.name> を呼び、meta.name の集合が 9 つ', () => {
+test('#341 G: 本物の workflows の meta.description と whenToUse が呼ぶスキルの 1 文ずつで名前が揃い、そのスキルの SKILL.md が loom:<meta.name> を呼び、meta.name の集合が WORKFLOW_NAMES と等しい', () => {
   const ps = checkWorkflowMeta(PLUGIN)
   assert.deepEqual(ps, [], show(ps))
 })
