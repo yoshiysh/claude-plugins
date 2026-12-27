@@ -33,7 +33,7 @@
 | `fm-review` | 兄弟から | 内部スキル | 作成側と分離した別モデルで観点別の独立確認を行い `out/reviews/*.json` を確定する |
 | `fm-diagnose` | 兄弟から | 内部スキル | 反例・未対応組合せ・問い・証明の原因を 5 区分へ分類し `out/causes.json` を確定する |
 
-入口は router だけで、router 以外は同梱する部品である。Claude Code では、router 以外に `disable-model-invocation: true` と `user-invocable: false` を置き、モデルの候補からも利用者の `/` の一覧からも外す（`/loom:audit` のように打っても実行されない）。Codex では `agents/openai.yaml` で暗黙の呼び出しから外すが、`$skill` の明示の呼び出しは残り、description が文脈から外れるかは確かめていない（残りうる）。
+入口は router だけで、router 以外は同梱する部品である。Claude Code では、router 以外に `disable-model-invocation: true` と `user-invocable: false` を置き、モデルの候補からも利用者の `/` の一覧からも外す（`/loom:audit` のように打っても実行されない）。名前付き Workflow 8 本（`/loom:<name>-run`）は `/` の一覧に残るが、各スキルが呼ぶ部品なので直接は起動しない。Codex では `agents/openai.yaml` で暗黙の呼び出しから外すが、`$skill` の明示の呼び出しは残り、description が文脈から外れるかは確かめていない（残りうる）。
 
 ## 使い方
 

@@ -45,7 +45,7 @@ mode・並び・差し戻し・retro の役割・反復の上限・Issue 化は 
 | 置き場 | loom のスキル（決定 3 の 11）を同じ plugin の兄弟にする。公開まではそれぞれ `.agents/skills/<name>/` に実体で置き、公開はこの文書の外 |
 | 境界の基準 | 判断（agent の役）を伴う責務はスキルに、静的に決まる処理はコードにする。複数のスキルが使う静的な処理は ledger のコードに、1 つのスキルだけが使う静的な処理はそのスキルの scripts に置く |
 | つなぎ方 | スキルの scripts が import してよい他のスキルのコードは ledger の公開 API だけにする。スキルどうしのデータは、ledger がスキーマを持つ契約ファイルだけで渡す。兄弟のスキルを使うときは、ledger の CLI の `body <ディレクトリ名>` で兄弟の本文を出して従う（#341。[入口と playbook](#入口と-playbook341)） |
-| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` でモデルの候補から、`user-invocable: false` で利用者の `/` の一覧から外し、router の索引から playbook として辿る（決定 8） |
+| 入口 | 利用者とモデルの入口は `loom:router` 1 つ。ほかのスキルは全て `disable-model-invocation: true` でモデルの候補から、`user-invocable: false` で利用者の `/` の一覧から外し、router の索引から playbook として辿る（決定 8）。名前つき Workflow 8 本（`/loom:<name>-run`）は隠す仕組みが無く、一覧に残る |
 | 結合の禁止 | 他のスキルの台帳を開くこと、呼ぶ側の名前を値として比べることを禁じ、静的な検査とテストで照らす。今の coverage-* に当てると既知の結合を全て拾うことを、完了の条件にする |
 | Workflow | 1 回の Workflow は 1 つのスキルの波だけを流す。スキルごとに source を持ち、写すしかない区間（波のループと共有の照合）は ledger に正本を置いて一致をテストで照らす |
 | 目標 | 目標の固定と照合は goal だけが行い、audit と design は goal の契約ファイルを読む。`--goal-checked coverage-build` の印をやめる |
@@ -247,10 +247,10 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 
 決定 8 の方式。テストで示す振る舞いと実装で変えるものは [router の詳細設計](../../plugins/loom/skills/loom/references/design.md#入口と-playbook341) が持つ。
 
-**一次で確かめた事実**（[Claude Code の skills の文書](https://code.claude.com/docs/en/skills)、2026-12-09 に読んだ）。
+**一次で確かめた事実**（[Claude Code の skills の文書](https://code.claude.com/docs/en/skills)、2026-12-09 に読み、2026-12-27 に呼び出しの欄を読み直した）。
 - `disable-model-invocation: true` は、description を文脈から外す。利用者は `/name` で呼べ、モデルは自分からは呼べない。利用者の発言に `/name` が語として無いままモデルが呼ぶと、Claude Code が呼び出しを止める。subagent への preload も止める。
-- `user-invocable: false` は、利用者の `/` の一覧から外すだけで、description は文脈に残り、モデルは呼べる。
-- 両方の欄を立てたときの動作は文書に無い。Claude Code 2.1.358 で最小の plugin を流して確かめた（2026-12-27）：一覧（init の `slash_commands`・`skills`）に出ず、`/name` を打っても実行されずに断りの文が返る。
+- `user-invocable: false` は、利用者の `/` の一覧から外し、`/name` を打っても実行しない。description は文脈に残り、モデルは呼べる。モデルにも呼ばせないなら `disable-model-invocation: true` を併せて置く。
+- 併せて置いたときの動作は、Claude Code 2.1.358 でも最小の plugin を流して確かめた（2026-12-27）：一覧（init の `slash_commands`・`skills`）に出ず、`/name` を打っても実行されずに断りの文が返る。
 - plugin のスキルの公開名は frontmatter の `name` が決め、ディレクトリ名と違ってよい（`my-plugin/skills/review/SKILL.md` に `name: fancy` で `/my-plugin:fancy`）。
 - Workflow（`workflows/*.js`）の文書（[workflows](https://code.claude.com/docs/en/workflows)）には、名前つき Workflow をモデルの候補から隠す仕組みが書かれていない。
 - 圧縮の後に戻るもの（[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction と、[skills](https://code.claude.com/docs/en/skills) の Skill content lifecycle）：Skill tool で読み込んだ本文は、各スキルの最も新しい呼び出しの先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される。Read か編集をしたファイルは、最近変更されたものから最大 5 つが読み直され、5,000 tokens を超えるものは中身なしの path だけになる。Bash の結果は表に行が無く、付け直されるとも付け直されないとも書かれていない（文書で確かめられない。2.1.357 の実測では付け直されず、plugin の hook で戻す：[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#圧縮の後の規則342)）。
