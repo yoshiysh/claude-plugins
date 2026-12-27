@@ -21,6 +21,7 @@ import { formalModelOf } from './formal-model.mjs'
 import { DIR_DOC, REPO_DIRS, carriesOf, formalDirOf, indexTextsOf, noProgressOf, progressCount, repoCarryOf, repoDocOf, repoIndexOf } from './put-core.mjs'
 import { createHash } from 'node:crypto'
 
+const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const FILES = { status: 'status.json' }
 // 自分の台帳（stateDir/draft/ の下）: 依頼文の写し・入口の基準・監査した木・改稿の基準・申告。
