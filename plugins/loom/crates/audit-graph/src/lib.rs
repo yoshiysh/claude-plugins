@@ -2877,6 +2877,11 @@ fn test_something() {}
                 "function setup() {}\nexport function run() { setup(); }\n",
                 Certainty::Lead,
             ),
+            // The files are tied, but `run` is not known to use the definition standing for the test.
+            (
+                "import * as t from './app.test';\nexport function run() { t.setup(); }\n",
+                Certainty::Lead,
+            ),
             (
                 "import { setup } from './app.test';\nexport function run() { setup(); }\n",
                 Certainty::Fact,
