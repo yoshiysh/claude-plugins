@@ -316,7 +316,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 | 節 | 中身 |
 |---|---|
 | frontmatter | `name: router`、description（下の条件）。`disable-model-invocation`・`user-invocable`・`allowed-tools` は置かない |
-| 手順の頭 | 最初に名指しを扱う（規則の正本は SKILL.md の「## 振り分け」。名指した playbook は、通しの流れに含まれるか、単体で流れるかのどちらかで、流されずに終わらない）。名指しが無く、求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと、`goal`・`design` を、router を呼んで依頼文で名指せば単体で頼めることを返す。要求・仕様・Rust の比較候補を挙げるだけの依頼は、通しでなく `audit` に当てる。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
+| 手順の頭 | 最初に名指しを扱う（規則の正本は SKILL.md の「## 振り分け」。名指した仕事を通しの流れが段として行うときだけ流れに任せ、ほかは単体で流す。流れが行うかは playbook の名前でなく仕事で決まる）。残りか、名指しの無い依頼は次のとおり。求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと、`goal`・`design` を、router を呼んで依頼文で名指せば単体で頼めることを返す。要求・仕様・Rust の比較候補を挙げるだけの依頼は、通しでなく `audit` に当てる。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
 | `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 6（goal・design・test・implement・verify・audit。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目にあれば、その名前を `body` に渡す。ほかの値は「## playbook」の行か [create.md](create.md) の手順で流す |
 | `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・fm-run の 11）。どの行をいつ使うかは「手順の頭」の規則に従う |
 
