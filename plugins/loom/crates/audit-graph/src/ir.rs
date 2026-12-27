@@ -26,6 +26,7 @@ pub struct Source {
 pub enum Layer {
     Prd,
     Spec,
+    Doc,
     Impl,
 }
 
@@ -33,6 +34,7 @@ pub enum Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NodeKind {
     DocItem,
+    DocSection,
     Symbol,
 }
 
@@ -45,7 +47,10 @@ pub struct Node {
     pub name: String,
     pub kind: NodeKind,
     pub layer: Layer,
-    /// Item text with traceability-table rows blanked and trailing whitespace trimmed
+    /// Stable key used to match the same node across `previous` and `targets` snapshots
+    /// (`PR-*`/`SP-*` ID for `DocItem`, `<file_basename>#<heading>` for `DocSection`).
+    pub version_key: Option<String>,
+    /// Item or section text with traceability-table rows blanked and trailing whitespace trimmed
     /// (`None` for code symbols); compared across versions to detect drift.
     pub body: Option<String>,
 }
@@ -55,6 +60,7 @@ pub struct Node {
 pub enum EdgeKind {
     ExplicitRef,
     TableLink,
+    MarkdownLink,
 }
 
 /// Resolved edge between two node indices in `GraphIr::nodes`.
@@ -65,11 +71,25 @@ pub struct Edge {
     pub to: usize,
 }
 
-/// Inverted feature indices used for similarity / DRY candidate generation.
+/// Unresolved markdown link recorded during extraction before all files are indexed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingLink {
+    pub from_node: usize,
+    pub from_file: usize,
+    pub raw_target: String,
+}
+
+/// Inverted feature indices used for similarity / conflict / DRY candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
     /// 4-char window occurrences for requirement items (`PR-*`).
     pub doc_grams: BTreeMap<[char; 4], Vec<usize>>,
+    /// 4-char window occurrences across all document nodes (`DocItem` + `DocSection`).
+    pub all_doc_grams: BTreeMap<[char; 4], Vec<usize>>,
+    /// Backtick-quoted identifier occurrences across document nodes.
+    pub doc_identifiers: BTreeMap<String, Vec<usize>>,
+    /// Numeric quantities (`unit -> value -> node indices`) extracted from document nodes.
+    pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
     /// Integer literal (and simple sum/diff) occurrences for code functions.
     pub code_integers: BTreeMap<String, Vec<usize>>,
 }
@@ -80,9 +100,17 @@ pub struct GraphIr {
     pub files: Vec<String>,
     pub nodes: Vec<Node>,
     pub definitions: BTreeMap<String, usize>,
+    /// Lookup from `version_key` to node index for cross-version drift matching.
+    pub version_keys: BTreeMap<String, usize>,
+    /// File-level first node index (`file_idx -> node_idx`) for file-level markdown links.
+    pub file_entry_nodes: BTreeMap<usize, usize>,
+    /// Per-file heading anchors (`(file_idx, slug_or_heading) -> node_idx`).
+    pub section_anchors: BTreeMap<(usize, String), usize>,
     /// Keyed by `(from_id, to_id)` so the pair count matches deduplicated references
     /// even when the same pair appears in both inline text and traceability tables.
     pub pending_refs: BTreeMap<(String, String), BTreeSet<EdgeKind>>,
+    /// Pending markdown links `[label](path#anchor)` to resolve once all files are loaded.
+    pub pending_links: Vec<PendingLink>,
     pub edges: BTreeSet<Edge>,
     pub features: FeatureIndex,
 }
@@ -91,6 +119,9 @@ impl GraphIr {
     /// Add a node and return its index.
     pub fn push_node(&mut self, node: Node) -> usize {
         let index = self.nodes.len();
+        if let Some(key) = &node.version_key {
+            self.version_keys.entry(key.clone()).or_insert(index);
+        }
         self.nodes.push(node);
         index
     }
@@ -124,9 +155,9 @@ impl GraphIr {
         unresolved
     }
 
-    /// Look up the body stored on a named definition.
-    pub fn body_of(&self, id: &str) -> Option<&str> {
-        let &idx = self.definitions.get(id)?;
+    /// Look up the body stored on a node matched by `version_key`.
+    pub fn body_by_version_key(&self, key: &str) -> Option<&str> {
+        let &idx = self.version_keys.get(key)?;
         self.nodes[idx].body.as_deref()
     }
 }

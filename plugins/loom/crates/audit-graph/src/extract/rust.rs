@@ -53,6 +53,7 @@ impl Functions<'_> {
             name: sig.ident.to_string(),
             kind: NodeKind::Symbol,
             layer: Layer::Impl,
+            version_key: None,
             body: None,
         });
         let mut numbers = Numbers::default();

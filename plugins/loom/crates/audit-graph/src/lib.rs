@@ -343,6 +343,7 @@ mod tests {
             name: "PR-A01".into(),
             kind: NodeKind::DocItem,
             layer: Layer::Prd,
+            version_key: Some("PR-A01".into()),
             body: Some("requirement".into()),
         });
         let b = ir.push_node(Node {
@@ -352,6 +353,7 @@ mod tests {
             name: "SP-A01".into(),
             kind: NodeKind::DocItem,
             layer: Layer::Spec,
+            version_key: Some("SP-A01".into()),
             body: Some("spec".into()),
         });
         ir.definitions.insert("PR-A01".into(), a);
@@ -364,6 +366,89 @@ mod tests {
         assert_eq!(unresolved, BTreeSet::from(["MISSING-1".to_string()]));
         assert_eq!(ir.pending_refs.len(), 2);
         assert_eq!(ir.edges.len(), 2);
+    }
+
+    #[test]
+    fn general_sections_markdown_links_and_unresolved_anchors() {
+        let design = "## 認証設計\nトークンの有効期限は 30 日とする。`session_ttl` で管理する。\n";
+        let readme = "## 概要\n詳細は [認証設計](design.md#認証設計) と [存在しない節](design.md#存在しない) と [欠落文書](missing.md) を参照。\nトークンの有効期限は 7 日とする。`session_ttl` を使用する。\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![
+                source("docs/design.md", design),
+                source("docs/README.md", readme),
+            ],
+        })
+        .unwrap();
+        assert_eq!(result.indexed, 2);
+        assert!(result.pairs.contains(&("doc_link", 0, 1)));
+        assert_eq!(
+            result.unresolved,
+            vec!["design.md#存在しない", "missing.md"]
+        );
+        assert_eq!(result.numeric_conflicts.len(), 1);
+        assert_eq!(result.numeric_conflicts[0].unit, "日");
+        assert_eq!(result.numeric_conflicts[0].value_a, "30");
+        assert_eq!(result.numeric_conflicts[0].value_b, "7");
+    }
+
+    #[test]
+    fn same_file_overlaps_and_numeric_conflicts_are_detected() {
+        let doc = "#### PR-AUTH-01 復元期限\nアカウントの復元期限は 7 日とする。\n#### PR-AUTH-02 猶予期間\nアカウントの復元期限は 30 日とする。\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![source("prd.md", doc)],
+        })
+        .unwrap();
+        assert_eq!(result.same_file_overlaps, vec![(0, 1)]);
+        assert_eq!(result.numeric_conflicts.len(), 1);
+        assert_eq!(result.numeric_conflicts[0].unit, "日");
+        assert_eq!(result.numeric_conflicts[0].value_a, "7");
+        assert_eq!(result.numeric_conflicts[0].value_b, "30");
+    }
+
+    #[test]
+    fn multi_hop_drift_tracks_pr_to_spec_to_design_to_readme() {
+        let pr = |days| format!("#### PR-AUTH-01 復元\n復元期限は {days} 日とする。\n");
+        let sp = "#### SP-AUTH-01 復元仕様\nPR-AUTH-01 に従い 30 日保持する。\n";
+        let design = "## 認証設計\nSP-AUTH-01 を実装する設計。\n";
+        let readme = "## 運用手順\n[認証設計](design.md#認証設計) に従う。\n";
+        let result = scan(Input {
+            previous: vec![
+                source("docs/prd.md", &pr(30)),
+                source("docs/spec.md", sp),
+                source("docs/design.md", design),
+                source("docs/README.md", readme),
+            ],
+            targets: vec![
+                source("docs/prd.md", &pr(7)),
+                source("docs/spec.md", sp),
+                source("docs/design.md", design),
+                source("docs/README.md", readme),
+            ],
+        })
+        .unwrap();
+        assert!(result.pairs.contains(&("changed_pr_unchanged_sp", 0, 1)));
+        assert!(result.pairs.contains(&("stale_downstream", 0, 2)));
+        assert!(result.pairs.contains(&("stale_downstream", 0, 3)));
+        assert!(
+            result
+                .drift_paths
+                .iter()
+                .any(|d| d.from == 0 && d.to == 3 && d.path == vec![0, 1, 2, 3])
+        );
+    }
+
+    #[test]
+    fn fenced_links_and_numbers_are_ignored() {
+        let doc = "## 設計\n```md\n[壊れたリンク](missing.md)\n復元期限は 999 日\n```\n復元期限は 30 日。\n";
+        let result = scan(Input {
+            previous: vec![],
+            targets: vec![fenced("design.md", doc, 1..=4)],
+        })
+        .unwrap();
+        assert!(result.unresolved.is_empty());
+        assert!(result.numeric_conflicts.is_empty());
     }
 
     #[test]
