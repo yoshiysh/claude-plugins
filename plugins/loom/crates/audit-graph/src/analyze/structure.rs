@@ -66,6 +66,9 @@ pub struct StructureReport {
     pub boundary_violations: Vec<BoundaryViolation>,
     pub bottlenecks: Vec<Bottleneck>,
     pub layer_orphans: Vec<LayerOrphan>,
+    /// Undirected 1-to-2-hop neighbor file indices per file index (excluding self),
+    /// used by `audit` to prioritize per-unit `context` without narrowing target coverage.
+    pub file_neighbors: BTreeMap<usize, Vec<usize>>,
 }
 
 /// Tarjan's strongly connected components algorithm returning all SCCs of size >= 2.
@@ -230,6 +233,7 @@ pub fn analyze_structure(
     let mut forward_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut reverse_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut file_undirected: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut explicit_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut explicit_file_adj: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
 
@@ -240,6 +244,14 @@ pub fn analyze_structure(
         let to_file = ir.nodes[edge.to].file;
         if from_file != to_file {
             file_adj.entry(from_file).or_default().insert(to_file);
+            file_undirected
+                .entry(from_file)
+                .or_default()
+                .insert(to_file);
+            file_undirected
+                .entry(to_file)
+                .or_default()
+                .insert(from_file);
         }
         if is_explicit(edge.kind) {
             if edge.kind != EdgeKind::Import || ir.exact_imports.contains(&(edge.from, edge.to)) {
@@ -410,10 +422,32 @@ pub fn analyze_structure(
     check_candidates(violations.len())?;
     check_candidates(layer_orphans.len())?;
 
+    // 5. Undirected 1-to-2-hop neighbor files per file for `audit` context scoping.
+    let mut file_neighbors = BTreeMap::new();
+    for file in 0..file_count {
+        let mut neighbors = BTreeSet::new();
+        if let Some(hop1) = file_undirected.get(&file) {
+            for &n1 in hop1 {
+                neighbors.insert(n1);
+                if let Some(hop2) = file_undirected.get(&n1) {
+                    for &n2 in hop2 {
+                        if n2 != file {
+                            neighbors.insert(n2);
+                        }
+                    }
+                }
+            }
+        }
+        if !neighbors.is_empty() {
+            file_neighbors.insert(file, neighbors.into_iter().collect());
+        }
+    }
+
     Ok(StructureReport {
         cycles,
         boundary_violations: violations.into_iter().collect(),
         bottlenecks,
         layer_orphans,
+        file_neighbors,
     })
 }

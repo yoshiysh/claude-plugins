@@ -9,9 +9,9 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
-  C, DEFAULT_CONFIG, FULL_REVIEW, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
+  C, DEFAULT_CONFIG, FULL_REVIEW, GRAPH_EXTENSIONS, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   dropOpenGoalJudgments,
-  basisList, basisOf, contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
+  basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
@@ -27,8 +27,8 @@ const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 const REPEAT = new Set(['target', 'context', 'previous'])
 const FLAGS = {
   candidates: ['target', 'previous'],
-  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage', 'stage-hand'],
-  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage', 'stage-hand'],
+  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage', 'stage-hand', 'graph'],
+  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage', 'stage-hand', 'graph'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   'import-probe': ['state', 'bundle'],
@@ -75,6 +75,12 @@ const checkStageArg = (v) => {
   if (v === undefined || v === null) return null
   if (!STAGE_IDS.includes(v)) throw fail(`--stage が段の外: ${v}（段は ${STAGE_IDS.join('・')}）`)
   return v
+}
+const checkGraphArg = (v) => {
+  if (v === undefined || v === null) return true
+  if (v === 'on') return true
+  if (v === 'off') return false
+  throw fail(`--graph は on か off で指定する: ${v}`)
 }
 // 層ごとの path の列を repo からの相対にする（--layer-files と --stage-hand の 1 つの規則）。読めない path は missing に足す。
 // keep と等しい値はファイルでなく名前（goal_text_rel）なので、解決せずに残す。
@@ -289,6 +295,66 @@ function currentAssets(H, L) {
   return { units, missing }
 }
 
+// 統一グラフ（crates/audit-graph）をスナップショット（H.readOwn 経由、INV-2 厳守）で実行し、
+// 近傍 context マップと静的リードを台帳 L.graph / L.static へ同期する。
+// 未対応ファイルやエラー時は無言で「問題なし」にせず、フォールバックして events に開示する。
+function syncGraphAndStatic(H, L) {
+  const textOf = (a) => snapText(H, a)
+  const baseStatic = staticFacts(L, textOf)
+  if (L.graph_enabled === false) {
+    L.graph = { status: 'disabled', error: null, skipped_files: [], neighbors: {}, leads_by_path: {} }
+    L.static = baseStatic
+    return
+  }
+  const byPath = new Map()
+  for (const a of Object.values(L.assets)) {
+    if (!byPath.has(a.path)) byPath.set(a.path, a)
+  }
+  const sources = []
+  const skipped = []
+  const goalRel = L.stage_hand && L.stage_hand.goal_text_rel
+  for (const [relPath, a] of byPath.entries()) {
+    if (goalRel && relPath === goalRel) continue
+    if (!GRAPH_EXTENSIONS.some((ext) => relPath.endsWith(ext))) {
+      skipped.push(relPath)
+      continue
+    }
+    const text = H.readOwn(`snap/${path.basename(a.file)}`)
+    sources.push({ path: relPath, text, ...(relPath.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) })
+  }
+  if (!sources.length) {
+    L.graph = { status: skipped.length ? 'partial' : 'ok', error: null, skipped_files: skipped.sort(), neighbors: {}, leads_by_path: {} }
+    L.static = baseStatic
+    return
+  }
+  try {
+    const binPath = resolveCrateBin('audit-graph')
+    const r = spawnSync(binPath, [], {
+      input: JSON.stringify({ targets: sources, previous: [] }), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    })
+    assertProcessOk('audit-graph', r)
+    const scan = JSON.parse(r.stdout)
+    const { facts, leadsByPath, neighbors } = graphLeadsFromScan(L, scan, textOf)
+    const status = skipped.length ? 'partial' : 'ok'
+    L.graph = { status, error: null, skipped_files: skipped.sort(), neighbors, leads_by_path: leadsByPath }
+    L.static = [...baseStatic, ...facts]
+    if (skipped.length) {
+      const msg = `グラフ解析の対象外ファイル（${skipped.length} 件）は全量 context フォールバックで扱う: ${skipped.join(', ')}`
+      if (!L.events.some((e) => e.kind === 'graph_partial' && e.text === msg)) {
+        addEvent(L, { stage: 'graph', kind: 'graph_partial', text: msg })
+      }
+    }
+  } catch (e) {
+    const err = String((e && e.message) || e)
+    L.graph = { status: 'fallback', error: err, skipped_files: skipped.sort(), neighbors: {}, leads_by_path: {} }
+    L.static = baseStatic
+    const msg = `グラフ解析に失敗したため全量 context へフォールバックした（未検査であり問題なしではない）: ${err}`
+    if (!L.events.some((e) => e.kind === 'graph_fallback' && e.text === msg)) {
+      addEvent(L, { stage: 'graph', kind: 'graph_fallback', text: msg })
+    }
+  }
+}
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
@@ -303,6 +369,7 @@ function cmdInit(o) {
   const stage = checkStageArg(o.stage)
   const layerFiles = layerFilesOf(o['layer-files'], repo)
   const stageHand = stageHandOf(o['stage-hand'], repo, goalContract)
+  const graphEnabled = checkGraphArg(o.graph)
   const { lenses, rules } = lensesOf(o.lenses)
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
@@ -310,12 +377,12 @@ function cmdInit(o) {
     max_cycles: o['max-cycles'] !== undefined ? posInt(o['max-cycles'], 'max-cycles') : DEFAULT_CONFIG.max_cycles,
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, layerFiles, stage, stageHand })
+  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, layerFiles, stage, stageHand, graphEnabled })
   const H = ledgerOf(o)
   H.withLock(() => {
     const { units } = currentAssets(H, L)
     refresh(L, units)
-    L.static = staticFacts(L, (a) => snapText(H, a))
+    syncGraphAndStatic(H, L)
     syncFullReview(L)
     H.init(L, { repo })
     writePhase(H, L)
@@ -366,9 +433,10 @@ function cmdReframe(o) {
       L.stage_hand = nextStageHand
       if (nextStageHand) restoreFrame(L, nextSig)
     }
+    if (o.graph !== undefined) L.graph_enabled = checkGraphArg(o.graph)
     const { units } = currentAssets(H, L)
     refresh(L, units)
-    L.static = staticFacts(L, (a) => snapText(H, a))
+    syncGraphAndStatic(H, L)
     syncFullReview(L)
     writePhase(H, L)
     persist(H, L)
@@ -386,8 +454,10 @@ function stageRows(L, step, inCallRows = 0) {
   if (step === FULL_REVIEW) return { rows: budgetLeft >= 1 ? [mk('W1', 'full_reviewer', FULL_REVIEW)] : [], bundles: null }
   if (step === 'file') {
     const todo = todoUnits(L)
-    // 担当は context も読むので、詰める大きさは context の合計を引いた残り。残りが単位 1 つに満たなくても packUnitsTo が 1 単位ずつ詰める。
-    const ctxBytes = contextUnits(L).reduce((n, a) => n + (a.bytes || 0), 0)
+    // 担当は単位ごとのグラフ近傍 context（フォールバック時は全 context）を読む。
+    const ctxBytes = todo.length
+      ? Math.max(...todo.map((id) => contextUnitsFor(L, id).reduce((n, a) => n + (a.bytes || 0), 0)))
+      : contextUnits(L).reduce((n, a) => n + (a.bytes || 0), 0)
     const max = Math.max(0, lineOf(L.roles, READER_ROLES) - ctxBytes)
     const packs = packUnitsTo(todo, (id) => (L.assets[id] ? L.assets[id].bytes : 0), max)
     const cap = Math.min(C.LIMITS.maxAgents, budgetLeft, packs.length)
@@ -439,7 +509,7 @@ function cmdNext(o) {
     const { units, missing } = currentAssets(H, L)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
     refresh(L, units)
-    L.static = staticFacts(L, (a) => snapText(H, a))
+    syncGraphAndStatic(H, L)
     syncFullReview(L)
 
     // 開いた呼び出しがあれば冪等に同じ args を返す。
@@ -662,13 +732,14 @@ function cmdClaim(o) {
         }
         P.taken[w.id] = todo
         P.claims += 1
-        const context = contextUnits(L).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end }))
         const tasks = todo.map((id) => {
           const a = L.assets[id]
+          const unitContext = contextUnitsFor(L, id).map((c) => ({ id: c.id, path: c.path, file: c.file, start: c.start, end: c.end }))
+          const graphHints = C.arr(L.graph && L.graph.leads_by_path && L.graph.leads_by_path[a.path])
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
-            obligations: obligations(L), hints: activeHints, context: context.filter((c) => c.id !== id),
+            obligations: obligations(L), hints: [...activeHints, ...graphHints], context: unitContext,
             ...rulesFor(L),
             result_path: H.resultPath(P.call_id, w.id, id),
           }

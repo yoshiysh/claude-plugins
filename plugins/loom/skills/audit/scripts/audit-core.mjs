@@ -247,7 +247,7 @@ const goalOf = (goalContract) => ({
   decisions: goalContract.decisions.map((x) => ({ ...x })),
 })
 
-export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null, layerFiles = null, stage = null, stageHand = null }) {
+export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null, layerFiles = null, stage = null, stageHand = null, graphEnabled = true }) {
   const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
   return {
     version: 1,
@@ -293,6 +293,8 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     full_review: null,
     facts: [],
     static: [],
+    graph_enabled: graphEnabled !== false,
+    graph: null,
     probe: { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0, discarded: 0 },
     findings: {},
     groups: [],
@@ -685,6 +687,147 @@ export function staticFacts(L, textOf) {
 // ---------------- 全文レビュー ----------------
 // 対象でも照らす先でもあると呼び手が示したファイル（段の手の shared）の単位は、対象のまま参照としても返す。
 export const contextUnits = (L) => Object.values(L.assets).filter((a) => a.context || C.arr(L.stage_hand?.shared_rel).includes(a.path)).sort((a, b) => a.id.localeCompare(b.id))
+
+export const GRAPH_EXTENSIONS = Object.freeze(['.md', '.rs', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.py'])
+
+// グラフ近傍（1〜2 hop）を使って、対象単位ごとの context を絞り込む。
+// 網羅性（全対象単位を読む）は削らず、グラフ無効・フォールバック・未解析・近傍ヒット 0 件のときは全 contextUnits(L) へ安全にフォールバックする。
+export function contextUnitsFor(L, unitId) {
+  const all = contextUnits(L).filter((c) => c.id !== unitId)
+  const unit = L.assets[unitId]
+  const g = L.graph
+  if (!unit || L.graph_enabled === false || !g || g.status === 'fallback' || g.status === 'disabled') return all
+  const skipped = new Set(C.arr(g.skipped_files))
+  if (skipped.has(unit.path)) return all
+  const neighborPaths = new Set(C.arr(g.neighbors && g.neighbors[unit.path]))
+  if (!neighborPaths.size) return all
+  const goalRel = L.stage_hand && L.stage_hand.goal_text_rel
+  const narrowed = all.filter((c) => neighborPaths.has(c.path) || (goalRel && c.path === goalRel) || skipped.has(c.path))
+  return narrowed.length ? narrowed : all
+}
+
+// 対象単位の指定行範囲から、逐語照合に通る引用を 1 行選ぶ。
+function pickUnitQuote(unit, text, startLine, endLine) {
+  const lines = String(text || '').split(/\r?\n/)
+  const lo = Math.max(0, (startLine || unit.start) - unit.start)
+  const hi = Math.min(lines.length - 1, (endLine || startLine || unit.start) - unit.start)
+  for (let i = lo; i <= hi; i++) {
+    const line = lines[i].trim()
+    if (line && !/^#{1,6}\s/.test(line)) return line
+  }
+  for (let i = lo; i <= hi; i++) {
+    const line = lines[i].trim()
+    if (line) return line
+  }
+  const fallback = lines.find((l) => l.trim())
+  return fallback ? fallback.trim() : ''
+}
+
+// audit-graph のスキャン結果から、本番 audit の L.static（probe へ流す静的リード）と
+// file 段の担当へ渡すファイルごとの注目ヒント（leadsByPath）を生成する。
+export function graphLeadsFromScan(L, scan, textOf) {
+  const facts = []
+  const leadsByPath = {}
+  const addHint = (relPath, text) => {
+    if (!relPath || !text) return
+    const list = (leadsByPath[relPath] = leadsByPath[relPath] || [])
+    if (!list.includes(text)) list.push(text)
+  }
+  const files = C.arr(scan && scan.files)
+  const sites = (scan && scan.sites) || {}
+  const targetsByPath = new Map()
+  for (const a of Object.values(L.assets)) {
+    if (!isTarget(a)) continue
+    const list = targetsByPath.get(a.path) || []
+    list.push(a)
+    targetsByPath.set(a.path, list)
+  }
+  const unitFor = (fileIdx, line) => {
+    const rel = files[fileIdx]
+    const list = targetsByPath.get(rel)
+    if (!list || !list.length) return null
+    return list.find((a) => line >= a.start && line <= a.end) || list[0]
+  }
+  const pushStatic = (keyParts, a, startLine, endLine, claim, severity = 'MEDIUM') => {
+    if (!a) return
+    const quote = pickUnitQuote(a, textOf(a), startLine, endLine)
+    if (!quote) return
+    const id = factId('graph', [a.id, a.hash, ...keyParts])
+    facts.push({
+      id, type: 'static', origin: 'static', unit: a.id, path: a.path, paths: [a.path],
+      file: a.file, start: a.start, end: a.end, read: a.hash,
+      claim, quote, obligation: null, confidence: 'high', severity, layer: null,
+      claim_kind: 'doc_mismatch', evidence_level: 2,
+      locations: [{ unit: a.id, file: a.file, start: a.start, end: a.end, quote }],
+    })
+  }
+
+  // 1. 存在しないアンカーへの Markdown リンク
+  for (const u of C.arr(scan && scan.unresolved_links)) {
+    if (u.reason !== 'anchor_not_found') continue
+    const a = unitFor(u.file, u.line)
+    const msg = `グラフ静的検出: リンク先アンカーが見つからない（${u.target}、${u.line} 行目）`
+    addHint(files[u.file], msg)
+    pushStatic(['anchor', u.line, u.target], a, u.line, u.line, msg, 'MEDIUM')
+  }
+
+  // 2. 数値＋単位の齟齬候補
+  for (const c of C.arr(scan && scan.numeric_conflicts)) {
+    const sa = sites[c.a]
+    const sb = sites[c.b]
+    if (!sa || !sb) continue
+    const msg = `グラフ静的検出: 数値齟齬の候補（${sa.name}: ${c.value_a}${c.unit} vs ${sb.name}: ${c.value_b}${c.unit}）`
+    addHint(files[sa.file], msg)
+    addHint(files[sb.file], msg)
+    pushStatic(['numeric', c.a, c.b, c.unit], unitFor(sa.file, sa.start), sa.start, sa.end, msg, 'MEDIUM')
+  }
+
+  // 3. 構造診断: 循環依存・境界違反（事実/リード）
+  const st = (scan && scan.structure) || {}
+  for (const cyc of C.arr(st.cycles)) {
+    if (cyc.scope === 'node' && cyc.members.length >= 2) {
+      const first = sites[cyc.members[0]]
+      if (!first) continue
+      const names = cyc.members.map((m) => (sites[m] ? sites[m].name : String(m))).join(' ↔ ')
+      const msg = `グラフ静的検出: 循環依存（${names}）`
+      for (const m of cyc.members) if (sites[m]) addHint(files[sites[m].file], msg)
+      pushStatic(['cycle', ...cyc.members], unitFor(first.file, first.start), first.start, first.end, msg, 'HIGH')
+    }
+  }
+  for (const v of C.arr(st.boundary_violations)) {
+    const dep = sites[v.dependent]
+    if (!dep) continue
+    const msg = `グラフ静的検出: 層境界違反 ${v.rule}（${v.detail}）`
+    addHint(files[dep.file], msg)
+    pushStatic(['boundary', v.dependent, v.dependency, v.rule], unitFor(dep.file, dep.start), dep.start, dep.end, msg, 'HIGH')
+  }
+
+  // 4. コーディング原則（KISS 事実を L.static へ、DRY/SSoT/YAGNI 等は file 段の注目ヒントへ）
+  for (const p of C.arr(scan && scan.principles)) {
+    const first = p.sites.length ? sites[p.sites[0]] : null
+    const msg = `グラフ静的検出 [${p.principle}/${p.rule}]: ${p.detail}`
+    for (const s of p.sites) if (sites[s]) addHint(files[sites[s].file], msg)
+    if (p.certainty === 'fact' && first) {
+      pushStatic(['principle', p.rule, ...p.sites], unitFor(first.file, first.start), first.start, first.end, msg, 'MEDIUM')
+    }
+  }
+
+  // 5. 層間孤立候補は file 段の注目ヒントへ
+  for (const o of C.arr(st.layer_orphans)) {
+    const s = sites[o.node]
+    if (s) addHint(files[s.file], `グラフ静的検出 [${o.kind}]: ${o.detail}`)
+  }
+
+  // 6. ファイル近傍マップ（ファイルインデックス → 相対 path）
+  const neighbors = {}
+  for (const [idxStr, list] of Object.entries(st.file_neighbors || {})) {
+    const rel = files[Number(idxStr)]
+    if (!rel) continue
+    neighbors[rel] = C.arr(list).map((n) => files[n]).filter(Boolean)
+  }
+
+  return { facts, leadsByPath, neighbors }
+}
 const unitOrder = (L) => Object.values(L.assets).filter((a) => isTarget(a)).sort((a, b) => {
   const ai = L.targets.indexOf(a.path)
   const bi = L.targets.indexOf(b.path)

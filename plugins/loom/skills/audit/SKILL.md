@@ -90,7 +90,7 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
    ```bash
    CLI init --state <stateDir> --target <file> [--target <file> ...] \
      [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--roles roles.json] \
-     [--seeds seeds.json] [--max-cycles N] [--max-agents-total N] [--phase <段>] [--link <正規表現>]
+     [--seeds seeds.json] [--max-cycles N] [--max-agents-total N] [--phase <段>] [--link <正規表現>] [--graph on|off]
    ```
 
    `--lenses` は観点の束 `{ "lenses": [{ id, name, procedure }], "rules": { "layers": [...], "text": "..." } }`（`rules` は任意。観点の配列だけの形は拒む）。`rules.layers` は指摘に付けてよい層、`rules.text` は束の全ての読み手に渡す共通の規則。文書（要求文書・仕様書）を監査する固定の観点は [references/doc-lenses.json](references/doc-lenses.json) で、そのまま `--lenses` に渡す（[文書の観点](references/design.md#文書の観点)）。
@@ -99,7 +99,7 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
 
    ```bash
    CLI reframe --state <stateDir> --phase <段> --target <file> [--target <file> ...] \
-     [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>]
+     [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>] [--graph on|off]
    ```
 
    loom の段の手（手 2・4 の LLM）から呼ぶときは、手の返り値の `audit.phase` を `--phase` に、`audit.stage_hand` を JSON で `--stage-hand` に渡す。`next` が `complete` で止まったら `CLI write-findings --state <stateDir> --stage <stage> --run <n> --entry <n> --round <n> --hand <2|4>` で、合格を止める反例を段の記録に、残り（追加の提案と、前の決定を新しい根拠なしに逆にする指摘を含む）を follow-up の記録に書く（`complete` の前は拒む。[段の手](references/design.md#段の手p2c)）。

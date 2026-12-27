@@ -2965,4 +2965,26 @@ fn test_something() {}
             .collect();
         assert_eq!(found, [("impl_without_doc", "delete_account")]);
     }
+
+    #[test]
+    fn structure_file_neighbors_returns_undirected_1_to_2_hop_files() {
+        let result = scan_targets(&[
+            ("src/a.ts", "export function fa() { return 1; }\n"),
+            (
+                "src/b.ts",
+                "import { fa } from './a';\nexport function fb() { return fa(); }\n",
+            ),
+            (
+                "src/c.ts",
+                "import { fb } from './b';\nexport function fc() { return fb(); }\n",
+            ),
+            (
+                "src/d.ts",
+                "import { fc } from './c';\nexport function fd() { return fc(); }\n",
+            ),
+        ]);
+        // a(0) -- b(1) -- c(2) -- d(3): 1..=2 hops from a(0) are [1, 2], excluding 3-hop d(3).
+        assert_eq!(result.structure.file_neighbors.get(&0), Some(&vec![1, 2]));
+        assert_eq!(result.structure.file_neighbors.get(&3), Some(&vec![1, 2]));
+    }
 }
