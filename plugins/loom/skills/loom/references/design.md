@@ -308,7 +308,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 
 - 名前で呼ぶのに要るのは `meta.name`（`<plugin>:<meta.name>` で解く）と、空でない literal の `meta.description` だけ。Claude Code は `meta` を `name` と `description` を持つ literal の object にすることを求め、literal でない値を含むと `/<name>` を補完から外す（[workflows](https://code.claude.com/docs/en/workflows) の Edit a saved script。description が無いときの振る舞いは書かれていない）。workflow plugin の runner は `meta requires name and description` で拒む（`dynamic-workflow-runner/scripts/runtime/source.mjs:38`）。
 - そこで `meta.name`・`phases`・`requirements`・`limits` は変えず、`meta.description` を `'<呼ぶスキルのディレクトリ名> の波を流す'`、`whenToUse` を `'<呼ぶスキルのディレクトリ名> から呼ぶ。直接は起動しない'` の 1 文ずつにする（例 `'goal の波を流す'` と `'goal から呼ぶ。直接は起動しない'`）。どれも args の波の行か workspace を要るので、全てに `whenToUse` を置く。
-- 残った文字は、当時の 9 本（後に #366 で消した旧 `prd-spec.js` を含む。今は 8 本）で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は縮めた後のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
+- 残った文字は、当時の 9 本（後に #366 で消した旧 `prd-spec.js` を含む）で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は縮めた後のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
 - 既存の検査との関係：`tests/workflow-callers.test.mjs` は名前と Codex の分類だけを照らし、description を見ないので変えない。`tests/workflow-source-native-meta.test.mjs` と各スキルの meta のテスト（`loom-locate-workflow.test.mjs` など）は name・phases・requirements・limits を照らし、description を見ないので変えない。runner の `source.mjs` の空でない description の要求は満たす。
 
 ### router の SKILL.md の形
