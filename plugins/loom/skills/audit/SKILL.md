@@ -37,7 +37,7 @@ disable-model-invocation: true
 node [SKILL_DIR]/scripts/audit-cli.mjs candidates --target <現行.md> --target <現行.rs> [--previous <旧版.md> ...]
 ```
 
-- Cargo で同梱の解析器を実行する。Rust の版は `[SKILL_DIR]/../../crates/audit-graph/Cargo.toml` の `rust-version` 以上。初回は依存の取得に crates.io への接続が要り、build は同梱 crate の `target/`（`CARGO_TARGET_DIR` で変更可）に書き込む。対象のコードは実行しない。各ファイルを別々の引数で渡す。要求と仕様は同じ版の中で ID を一意にする。任意の旧版は比較用に直前の要求と仕様の両方を渡す。
+- 同梱の解析器を実行する（release バイナリが無いか source より古いときだけ `cargo build` し、それ以外は直接実行する）。Rust の版は `[SKILL_DIR]/../../crates/audit-graph/Cargo.toml` の `rust-version` 以上。初回は依存の取得に crates.io への接続が要り、build は同梱 crate の `target/`（`CARGO_TARGET_DIR` で変更可）に書き込む。対象のコードは実行しない。各ファイルを別々の引数で渡す。要求と仕様は同じ版の中で ID を一意にする。任意の旧版は比較用に直前の要求と仕様の両方を渡す。
 - 出力は `candidates_only`。各 `pairs` は種類と `sites` のキー 2 個。各位置の `file` は `files` の 0 始まりの番号、行は 1 始まりで両端を含む。候補一覧だけならここで返す。意味の確認も求められたら両端の原文を読み、適用範囲・単位・同じ変更理由を持つかを照合し、根拠を付ける。
 - Markdown は見出しの先頭（項目見出しがない文書では行頭）の PR-AUTH-001・SP-AUTH-001 などを読む。見出しは行頭の `#` 1〜6 個の直後に空白がある行。区間は次の同じか浅い見出し（`#` の数が同じか少ない見出し）の手前まで、行はその行だけ。code fence の中は見出し・項目・対応表として読まず、項目の本文としてだけ扱う。別ファイルの要求同士の連続 4 文字共有が `prd`、頻出する 4 文字は除き、種類数を `ignored_common_grams` に示す。対応表（要求 ID・仕様項目 ID の列）や仕様本文から要求への明示参照が `trace`。旧版と比べ要求だけ変わった参照は `changed_pr_unchanged_sp`。入力中に定義がない参照 ID は `unresolved`。整数リテラル（単純な和・差も含む）を共有する関数・impl メソッドが `dry`。多くの関数に出る整数は除き、値の種類数を `ignored_common_integers` に示す。
 - `indexed` は抽出した項目・関数数。候補外は未確認。言い換え、暗黙の依存、異なる式、マクロ展開などは漏れ得る。候補ゼロや解析エラーを「問題なし」とせず、台帳や合格の根拠に使わない。

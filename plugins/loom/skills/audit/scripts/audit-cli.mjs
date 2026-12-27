@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assertProcessOk, canon, fenceMask, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, resolveCrateBin, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -1188,14 +1188,11 @@ function cmdCandidates(o) {
     return { path: file, text, ...(file.endsWith('.md') && { fenced: fenceMask(text.split(/\r?\n/)) }) }
   })
   const input = { targets: sources(o.target), previous: sources(o.previous || []) }
-  const cwd = path.resolve(HERE, '../../../crates/audit-graph')
-  const r = spawnSync('cargo', ['run', '--quiet', '--locked'], {
-    cwd, input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  const binPath = resolveCrateBin('audit-graph')
+  const r = spawnSync(binPath, [], {
+    input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   })
-  if (r.error || r.status !== 0) {
-    const reasons = [r.error?.message, r.stderr?.trim(), r.signal].filter(Boolean)
-    throw new Error(`audit-graph: ${reasons.join(': ') || `exit ${r.status}`}`)
-  }
+  assertProcessOk('audit-graph', r)
   return JSON.parse(r.stdout)
 }
 

@@ -157,6 +157,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `mergeBoundaryRules(prevText, rules, exists) → { files, unchecked }` | 前に作ったテストの本文から、今の設計に無く `exists(path)` が真のファイルの規則を引き継ぐ。`prevText` が null なら `rules` のまま。生成の印が無いか規則を読めなければ `LedgerError` |
 | `CORE_INSTALL` | `formal-method-core` を導入するコマンドの文字列。`resolveCoreBin` の理由と goal の理由が使う |
 | `resolveCoreBin() → path` | `formal-method-core` の実行体を、`FORMAL_METHOD_CORE_BIN`・`PATH`・同じ plugin の crate の `target/release` の順に探す。無ければ導入のコマンドを添えて投げる。`FORMAL_METHOD_CORE_BIN` が実行できるファイルを指していなければ、他を探さずに投げる。goal と loom が使う |
+| `crateTargetDir(crateName) → path` | 同梱 Rust crate（`plugins/loom/crates/<crateName>`）の build 出力先。`CARGO_TARGET_DIR` が指定されていれば Node の cwd 基準で絶対化し、checkout ごとの実パスハッシュを挟んで衝突を防ぐ |
+| `resolveCrateBin(crateName) → path` | 同梱 Rust crate（`audit-graph`・`prd-graph` 等）の release 実行体を返す。無いか `Cargo.toml`・`Cargo.lock`・`src` より古ければ `cargo build --release --locked --target-dir <dir> --message-format=json` で作り直し、実際の出力パスをキャッシュして返す |
+| `assertProcessOk(label, r)` | `spawnSync` の結果が失敗していれば error・stderr・signal・exit code をまとめて投げる |
 | `runTest(argv, cwd, timeout) → { code, end, out, stdout }` | repo のテストを shell なしの子プロセスで流す。`NODE_TEST_CONTEXT` は渡さない。`error` か signal で終われば `code` は null で、`end` が終わり方。verify と implement が使う |
 | `boundaryTestOf(rules, { path }) → string`・`BOUNDARY_MARK`・`isBoundaryTest(text) → boolean` | repo の `path` に置くテストの本文と、その先頭行の印、印があるかの判定。同じ規則からは同じ本文になる。照合の規則と限界の正本は design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約) |
 | `caseId(case) → string` | テストの設計のケースの契約の ID `TC-<番号>-<hash>`。hash は `spec_ids`（重複を除いて並べる）・`condition`・`expect`・`property` を、空白を揃えて作る（小文字の 16 進 6 桁）。`before`・`covers`・番号・単位は入れない |

@@ -20,7 +20,7 @@ import {
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, goalQuotes, isRel, norm, quoteFound, quoteProblem } from './canon.mjs'
 import { reopenGroundOf } from './items.mjs'
-import { CORE_INSTALL, resolveCoreBin } from './core-bin.mjs'
+import { CORE_INSTALL, assertProcessOk, crateTargetDir, resolveCoreBin, resolveCrateBin } from './core-bin.mjs'
 import { BOUNDARY_MARK, boundaryProblems, boundaryRulesOf, boundaryTestOf, isBoundaryTest, mergeBoundaryRules } from './boundaries.mjs'
 import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reordersSince, stageEntry, stageResets, stageRounds } from './board.mjs'
 
@@ -892,7 +892,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, quoteFound, goalQuotes, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY, CORE_INSTALL, resolveCoreBin,
+  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, quoteFound, goalQuotes, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY, CORE_INSTALL, assertProcessOk, crateTargetDir, resolveCoreBin, resolveCrateBin,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
   BOUNDARY_MARK, isBoundaryTest, boundaryRulesOf, boundaryProblems, mergeBoundaryRules, boundaryTestOf, runTest,
 }
@@ -906,7 +906,7 @@ export const SURFACE = Object.freeze({
     'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'quoteFound', 'goalQuotes', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'resolveCoreBin',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'quoteFound', 'goalQuotes', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'assertProcessOk', 'crateTargetDir', 'resolveCoreBin', 'resolveCrateBin',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',

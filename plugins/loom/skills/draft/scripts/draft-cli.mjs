@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, NO_FLOW, isPrdPlan, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, NO_FLOW, isPrdPlan, openLedger, readContract, resolveCrateBin } from '../../ledger/scripts/api.mjs'
 import {
   DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
   fixedMismatch, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
@@ -23,7 +23,6 @@ import { createHash } from 'node:crypto'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
-const GRAPH_BIN = path.join(HERE, 'prd-graph')
 const FILES = { status: 'status.json' }
 // 自分の台帳（stateDir/draft/ の下）: 依頼文の写し・入口の基準・監査した木・改稿の基準・申告。
 // run: 文書を書く repo と段（stage）。saved: put が書いたもの。progress: 前の周の指摘の件数（no_progress）。report: 事後報告。
@@ -132,7 +131,9 @@ function upstream(state) {
 // ---------------- 木（repo の文書と自分の台帳の meta） ----------------
 
 const graphRun = (cmd, facts) => {
-  const r = spawnSync(GRAPH_BIN, [cmd], { input: JSON.stringify(facts), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  let bin
+  try { bin = resolveCrateBin('prd-graph') } catch (e) { throw Object.assign(new Error(`prd-graph ${cmd} が失敗した: ${e.message}`), { graph: true }) }
+  const r = spawnSync(bin, [cmd], { input: JSON.stringify(facts), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (r.error || r.status !== 0) throw Object.assign(new Error(`prd-graph ${cmd} が失敗した（exit ${r.status}）: ${(r.error && r.error.message) || String(r.stderr || '').trim()}`), { graph: true })
   return JSON.parse(r.stdout)
 }
