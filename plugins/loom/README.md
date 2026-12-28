@@ -181,6 +181,40 @@ node <plugin root>/skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --
 - 生成物の控え（`onPass` の `mark-audited`）は手 3 ではなく、段の合格時に loom-cli が行います。
 - Goal の基準の種類による段の保護は、`--criterion <kind>` で渡した種類だけで判定します（段ごとの `requiredForCriteria`）。実際の Goal は読みません。
 
+### 外部から一手ずつ進める
+
+`single-hand` は Goal を確定して `expand-todo` を済ませた run で使います。
+`begin` は `next` と同じ判定で現在の一手を選びます。外部の呼び出し元がその手を実行し、`record` で結果を確定します。
+どの操作も次の手を起動せず、周を進めません。
+
+次は test の手1を開始する例です。プラグインのルートで `state` を既存の状態ディレクトリに設定してください。
+
+```sh
+cli=skills/loom/scripts/loom-cli.mjs
+node "$cli" single-hand begin --state "$state" --stage test --hand 1 --subkind design --actor maker-a
+# 応答の session を変数 session に設定し、指定された手だけを実行する
+node "$cli" single-hand record --state "$state" --session "$session" --actor maker-a
+node "$cli" single-hand resume --state "$state" --session "$session"
+```
+
+- `--stage`、`--hand`、`--subkind`、`--entry`、`--round` を指定すると、現在の手と違う場合に拒否します。
+- `session` は run、手、試行を識別します。開始時の版と担い手は台帳に残ります。呼び出し元は作成者と検証者に別々の実行環境と一貫した `--actor` を割り当ててください。CLI は識別子を比較しますが、本人確認は行いません。
+- 同じ `record` を再送しても確定行は一つです。結果の分類と指摘を確定時のまま返します。検査ごとの証拠は通常の `record-hand` と同じ形式です。検査の途中で `--target-files` や `--layer-files` を差し替えることはできません。
+- 中断後は `resume` で確認してください。`recorded` は確定済み、`awaiting_record` は子の完了を確認済みで記録待ちです。`begun` は開始済みで、外部の実行状況を確認する必要があります。開始を再送した場合も `action: resume` は新規の起動指示ではありません。
+- `stale` は入力の版が変わった状態です。元の版を復元するか、run を取り消して準備し直します。`superseded` は試行が移った状態です。通常の `next` や `record-hand` と同じ手を並行して進めないでください。
+
+| class | 意味 |
+|---|---|
+| `ok` | 開始、再開、または記録に成功 |
+| `counterexample` | 対象の検査に重大な指摘がある |
+| `question` | 子が質問で停止中。回答後に同じ試行を確認する |
+| `stop` | 明示的な取消などによる停止 |
+| `infra_error` | ロック競合、台帳の不整合など |
+| `refused` | 版の不一致、自己監査、競合など。理由は reason または state に示す |
+
+一度に扱えるのは一手です。周の終わりや probe、最終判定は単体の `next` に委ねます。
+明示的な取消は `record-hand --cancel` で行います。作成者が記録されていない手の自己監査は判別できないため、対になる検査は拒否します。
+
 ## 構成
 
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook

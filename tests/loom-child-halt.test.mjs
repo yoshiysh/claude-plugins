@@ -660,3 +660,29 @@ for (const already of [false, true]) {
     assert.ok(Object.values(seen).every((x) => x > 0), `3 つの結果を全て照らす: ${JSON.stringify(seen)}`)
   })
 }
+
+test('single-hand は子の質問を返し、回答を待つ間は同じ手を確定しない', (t) => {
+  const s = playbook(t, { skip: ['spec', 'test'] })
+  const begin = () => loom(s, 'single-hand', 'begin', '--actor', 'writer')
+  const started = begin()
+  report(s, 'triage', triageStatus({ stopped: { stop: 'needs_input', reasons: ['問い'] }, questions: [ask('T1')] }))
+  for (const result of [begin(), loom(s, 'single-hand', 'resume', '--session', started.session),
+    loom(s, 'single-hand', 'record', '--session', started.session, '--actor', 'writer')]) {
+    assert.equal(result.class, 'question')
+    assert.deepEqual(result.questions.map((q) => q.id), ['T1'])
+    assert.equal(result.session, started.session)
+  }
+  expectOpen(s, HAND1)
+})
+
+test('子の完了後に中断したとき、再送で同じ設計をもう一度始めない', async (t) => {
+  const s = playbook(t)
+  const begin = () => loom(s, 'single-hand', 'begin', '--actor', 'designer')
+  const started = begin()
+  await designDone(s)
+  const recovered = loom(s, 'single-hand', 'resume', '--session', started.session)
+  assert.equal(recovered.state, 'awaiting_record')
+  const replay = begin()
+  assert.deepEqual([replay.action, replay.state, replay.session], ['resume', 'awaiting_record', started.session])
+  assert.equal(ofHand(s, 'start', HAND1).length, 1)
+})
