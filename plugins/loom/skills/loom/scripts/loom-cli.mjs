@@ -11,7 +11,7 @@ import {
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
-import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
+import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
@@ -369,7 +369,7 @@ function stageCaseFindings(L, stateDir, stage, hand) {
 // 症状の判定は分析の申告でなく verify の status の symptom の行（今の goal の版）から読み、分析の symptoms がそれと一致することだけを照らす。
 const ANALYSIS_DIR = ['out', 'analyze']
 const analysisDefaults = (stateDir) => ({
-  design: path.resolve(stateDir, ...ANALYSIS_DIR, 'design.json'),
+  design: path.resolve(stateDir, HAND1_DESIGN_PATHS.analyze),
   analysis: path.resolve(stateDir, ...ANALYSIS_DIR, 'analysis.json'),
 })
 const relPathProblem = (p) => {
@@ -515,7 +515,7 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus, baseli
 const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'test_design', 'design_trace', 'analysis_design', 'analysis_evidence', 'goal_coverage'])
 
 // テストの設計の契約（分け方とケース）を仕様と goal に照らす。契約が無い・壊れていれば、指摘 0 件と読まずに投げる。
-const TEST_DESIGN_REL = 'out/test/design.json'
+const TEST_DESIGN_REL = HAND1_DESIGN_PATHS.test
 function testDesignFindings(L, snap) {
   const design = readContract(snap.stateDir, KIND.TEST_DESIGN)
   if (!design) throw new LedgerError(`テストの設計の契約（${TEST_DESIGN_REL}）が無い（先に test の design を流す）`)

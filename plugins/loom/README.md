@@ -132,6 +132,39 @@ JSON
 
 設計や検査を単独で再開するときは、更新済みの Goal で `next` を実行し、契約の照合を済ませてから使ってください。router は設計・検査に進む前にこの確認を行います。
 
+### playbook の目録
+
+`skills/loom/scripts/playbook-catalog.mjs` は、create・fix・review の段と手を版付きの JSON で返します。各手について、成果の層、照らす先、検査、担うスキル、独立の有無、書く先を示します。書く先は、成果の層（`writes.target`）と指摘の記録（`writes.evidence`）に分けて示します。値は段の定義（`playbooks.mjs`）と `next` の決め方（`stage-driver.mjs`）から導きます。
+
+```sh
+node skills/loom/scripts/playbook-catalog.mjs list
+node skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --stage impl --hand 4
+node skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --skip prd:既存 --skip spec:既存 --have prd --have spec
+node skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook review --layer impl
+node skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --skip test:無し --criterion repro
+```
+
+`lookup` は照会を厳密に扱います。次の場合は `ok: false` と理由のコードを返し、終了コード 1 で終わります。
+
+| コード | 断る照会 |
+|---|---|
+| `unknown_schema` | 版（`--schema`）の指定が無いか、目録の版と違う |
+| `unknown_playbook` | 未知の playbook |
+| `stage_not_in_playbook` | playbook に無い段 |
+| `undefined_hand` | 段に無い手 |
+| `missing_prerequisite` | 照らす先が欠けているか、外せない段を外している |
+
+引数の誤り（未知の層・基準の種類、review 以外への `--layer`、段の無い `--hand`）は `bad_argument` で、終了コード 2 で終わります。
+
+限界:
+
+- 目録は説明のためのものです。次の手を決めるのは `next` だけで、目録は経路を変えず、状態を読み書きせず、手を流しません。
+- `check` の段には手 4 しかありません。どの検査を足すかは対象の層で決まり、`list` では層ごとに示します（`hand4DerivedByLayer`）。各検査の前提（`needs`、`CHECK_NEEDS`）は示しますが、目録は前提がそろっていると仮定し、実際の run の前提は調べません。
+- `machine:goal_coverage` は、外していない最後の段にだけ付きます。
+- `probe` は、周の終わりに手段を打ち切るときだけ現れます（`conditionalHands`）。
+- 生成物の控え（`onPass` の `mark-audited`）は手 3 ではなく、段の合格時に loom-cli が行います。
+- Goal の基準の種類による段の保護は、`--criterion <kind>` で渡した種類だけで判定します（段ごとの `requiredForCriteria`）。実際の Goal は読みません。
+
 ## 構成
 
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook
