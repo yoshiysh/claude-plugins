@@ -7,7 +7,7 @@ import { makeWorkspace } from './workspace.mjs'
 import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16, writeAtomic } from './store.mjs'
 import {
   RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, checkRunRow, failureClass, listRuns, openRun, readParentRef, readRun, readSelfRun,
-  removeRunContract, runTransition, runsParent, scanRuns, openHandsOf, unsettledOf, writeRunContract,
+  removeRunContract, runTransition, runsParent, scanRuns, childRowsOf, openHandsOf, unsettledOf, writeRunContract,
 } from './runlog.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
@@ -350,7 +350,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
           if (last && last.state === 'complete') found = { state: last.state, refs: [`run:${pr.run_id}`] }
         }
       } else {
-        const rows = run.rows.filter((x) => x.kind === 'child' && x.seq > hand.from && typeof x.attempt === 'string' && x.attempt.startsWith(`${hand.attempt}/`) && !x.subject.endsWith(':accept'))
+        const rows = childRowsOf(run.rows, hand)
         const used = [...childOf({ hand, start, rows })].sort((a, b) => a.seq - b.seq)
         if (used.length) found = { state: used.at(-1).state, refs: used.map((x) => `child:${x.seq}`) }
       }
@@ -475,7 +475,7 @@ export function preventionProblems(prev) {
 
 export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
-export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
+export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, childRowsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, afterFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
@@ -911,6 +911,6 @@ export const SURFACE = Object.freeze({
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
     'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'afterFile', 'findingKey', 'boardProblems',
-    'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
+    'checkRunRow', 'unsettledOf', 'openHandsOf', 'childRowsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

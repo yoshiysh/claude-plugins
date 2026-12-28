@@ -660,3 +660,70 @@ for (const already of [false, true]) {
     assert.ok(Object.values(seen).every((x) => x > 0), `3 つの結果を全て照らす: ${JSON.stringify(seen)}`)
   })
 }
+
+test('single-hand は子の質問を返し、回答を待つ間は同じ手を確定しない', (t) => {
+  const s = playbook(t, { skip: ['spec', 'test'] })
+  const begin = () => loom(s, 'single-hand', 'begin', '--actor', 'writer')
+  const started = begin()
+  report(s, 'triage', triageStatus({ stopped: { stop: 'needs_input', reasons: ['問い'] }, questions: [ask('T1')] }))
+  for (const result of [begin(), loom(s, 'single-hand', 'resume', '--session', started.session),
+    loom(s, 'single-hand', 'record', '--session', started.session, '--actor', 'writer')]) {
+    assert.equal(result.class, 'question')
+    assert.deepEqual(result.questions.map((q) => q.id), ['T1'])
+    assert.equal(result.session, started.session)
+  }
+  expectOpen(s, HAND1)
+})
+
+test('子の完了後に中断したとき、再送で同じ設計をもう一度始めない', async (t) => {
+  const s = playbook(t)
+  const begin = () => loom(s, 'single-hand', 'begin', '--actor', 'designer')
+  const started = begin()
+  await designDone(s)
+  const recovered = loom(s, 'single-hand', 'resume', '--session', started.session)
+  assert.equal(recovered.state, 'awaiting_record')
+  const replay = begin()
+  assert.deepEqual([replay.action, replay.state, replay.session], ['resume', 'awaiting_record', started.session])
+  assert.equal(ofHand(s, 'start', HAND1).length, 1)
+})
+
+test('begin が開始の行の後で中断しても、再送の後に流した子の結果は同じ手に結び付く', async (t) => {
+  const s = playbook(t)
+  const parentFile = path.join(s.state, 'out/run/parent.json')
+  const before = readFileSync(parentFile, 'utf8')
+  const begin = () => loom(s, 'single-hand', 'begin', '--actor', 'designer')
+  const { session } = begin()
+  writeFileSync(parentFile, before)
+  assert.equal(begin().state, 'begun')
+  await designDone(s)
+  assert.equal(loom(s, 'single-hand', 'resume', '--session', session).state, 'awaiting_record')
+})
+
+test('next --advance-only は子が完了した single-hand の手を確定せず、担い手を付けて記録できる', async (t) => {
+  const s = playbook(t)
+  const { session } = loom(s, 'single-hand', 'begin', '--actor', 'designer')
+  await designDone(s)
+  assert.equal(loom(s, 'next', '--advance-only').action, 'advanced')
+  expectOpen(s, HAND1)
+  assert.equal(loom(s, 'single-hand', 'record', '--session', session, '--actor', 'designer').recorded, true)
+})
+
+test('起動数の上限に達しても、完了した子の結果は記録でき、新しい手は開始しない', async (t) => {
+  const s = playbook(t)
+  const { session } = loom(s, 'single-hand', 'begin', '--actor', 'designer')
+  await designDone(s)
+  loom(s, 'config', '--max-agents-total', '1')
+  assert.equal(loom(s, 'single-hand', 'resume', '--session', session).state, 'awaiting_record')
+  assert.equal(loom(s, 'single-hand', 'record', '--session', session, '--actor', 'designer').recorded, true)
+  assert.equal(loom(s, 'single-hand', 'begin', '--actor', 'reviewer').stop, 'limit')
+})
+
+test('起動数の上限に達しても、子の質問を記録待ちや上限で隠さない', (t) => {
+  const s = playbook(t, { skip: ['spec', 'test'] })
+  const { session } = loom(s, 'single-hand', 'begin', '--actor', 'writer')
+  report(s, 'triage', triageStatus({ stopped: { stop: 'needs_input', reasons: ['問い'] }, questions: [ask('T1')] }))
+  loom(s, 'config', '--max-agents-total', '1')
+  assert.equal(loom(s, 'single-hand', 'resume', '--session', session).class, 'question')
+  assert.equal(loom(s, 'single-hand', 'record', '--session', session, '--actor', 'writer').class, 'question')
+  expectOpen(s, HAND1)
+})

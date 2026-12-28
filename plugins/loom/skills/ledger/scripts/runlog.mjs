@@ -418,6 +418,10 @@ export function openHandsOf(rows) {
   const same = (a) => starts.filter((b) => b.attempt === a.attempt && b.subject === a.subject).map((b) => b.seq)
   return unsettledOf(rows).filter((u) => u.seq === Math.max(...same(u))).map((u) => ({ ...u, from: Math.min(...same(u)) }))
 }
+// 開いている手 hand（openHandsOf の要素）の間に、その試行の下で書かれた子の行。受付の行は含めない。
+export function childRowsOf(rows, hand) {
+  return rows.filter((x) => x.kind === 'child' && x.seq > hand.from && typeof x.attempt === 'string' && x.attempt.startsWith(`${hand.attempt}/`) && !x.subject.endsWith(':accept'))
+}
 // run ID の時刻の部分（開始時刻から作った名前）を ISO 8601 に戻す。
 const startOfId = (id) => id.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z.*$/, '$1-$2-$3T$4:$5:$6.$7Z')
 // 読めない記録の種類。1 行目がこの記録の場所の受付の行のときだけ分かる。

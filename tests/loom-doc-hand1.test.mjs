@@ -151,3 +151,19 @@ for (const stage of ['prd', 'spec']) {
     }
   })
 }
+
+test('single-hand は spec の手 1 を、record が受ける状態になるまで記録待ちと返さない', (t) => {
+  const s = setup(t, { skips: ['prd'] })
+  const single = (sub, ...args) => run(['single-hand', sub, '--state', s.state, ...args])
+  const { session } = ok(single('begin', '--actor', 'writer'))
+  const state = () => ok(single('resume', '--session', session)).state
+  const record = () => single('record', '--session', session, '--actor', 'writer')
+  triageOf(s, 'spec')
+  runFlow(s)
+  runSettle(s)
+  assert.equal(state(), 'begun')
+  assert.equal(record().code, 2)
+  recountFlow(s)
+  assert.equal(state(), 'awaiting_record')
+  ok(record())
+})
