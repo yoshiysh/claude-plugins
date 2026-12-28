@@ -520,7 +520,7 @@ function cmdRework(o) {
     const subset = units.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, depends_on: arr(u.depends_on).filter((d) => ids.includes(d)) }))
     const waves = wavesOf(subset)
     const rework = ids.map((unit) => ({ unit, causes: merged.get(unit) }))
-    H.writeContract(FILES.status, { ...st, phase: 'write', waves, wave: 0, done: [], rework })
+    H.writeContract(FILES.status, { ...st, phase: 'write', waves, wave: 0, done: [], rework, ...(st.stage ? { saved: null, report: null } : {}) })
     return { ok: true, phase: 'write', rework, waves }
   })
 }
@@ -587,6 +587,11 @@ function cmdPut(o) {
       written.push({ path: rel, sha256: sha256(text) })
     }
     H.writeOwn(OWN.saved, JSON.stringify({ audited_digest: now, repo, written, removed }))
+    // 段の run だけ、保存した結果を DRAFT_STATUS に残す（loom が readContract で読む）。前の報告は保存した版のものと限らないので消す。
+    if (st.stage) {
+      const saved = { digest: now, repo, written, removed, formal_models: models.map(({ doc, warnings }) => ({ doc, warnings: arr(warnings).map(String) })) }
+      H.writeContract(FILES.status, { ...st, saved, report: null })
+    }
     return { ok: true, saved_digest: now, repo, written, removed, formal_models: models }
   })
 }
@@ -632,8 +637,16 @@ function cmdReport(o) {
     })),
     '## 上位文書の改訂の文案', '', ...none(upstreamRev, upstreamRev.flatMap((r) => [`### ${r.id}`, '', ...block('改訂の文案', r.upstream_revision)])),
   ].join('\n')
-  H.writeOwn(OWN.report, md)
-  return { ok: true, path: H.ownPath(OWN.report), method: method.length, answered_by: answeredBy.length, measured: measured.length, holds: holds.length, upstream_revisions: upstreamRev.length, sha256: sha256(md) }
+  const digest = sha256(md)
+  return H.withLock(() => {
+    H.writeOwn(OWN.report, md)
+    // 段の run で、監査した版を put が保存した後だけ、報告を DRAFT_STATUS に残す。status が無い・段を持たない・未保存の run は書かない（単独の report）。
+    const st = statusOf(o)
+    if (st && st.stage && st.audited_digest && st.saved && st.saved.digest === st.audited_digest) {
+      H.writeContract(FILES.status, { ...st, report: { digest: st.audited_digest, sha256: digest, resolutions_digest: up.resolutionsDigest, markdown: md } })
+    }
+    return { ok: true, path: H.ownPath(OWN.report), method: method.length, answered_by: answeredBy.length, measured: measured.length, holds: holds.length, upstream_revisions: upstreamRev.length, sha256: digest }
+  })
 }
 
 const COMMANDS = {

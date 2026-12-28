@@ -20,7 +20,7 @@ import {
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
 import { goalItemStates, goalItemsOf, itemIn, judgeCompletion } from './completion.mjs'
-import { REFUSALS, actorOf, classify, payloadDigest, payloadOf, selfAuditProblem, sessionId, sessionOf, sessionRefs, sessionRows, sessionView, staleKeys } from './single-hand.mjs'
+import { REFUSALS, actorOf, auditBindingProblem, classify, finalizeProblem, payloadDigest, payloadOf, pendingFinalize, selfAuditProblem, sessionId, sessionOf, sessionRefs, sessionRows, sessionView, staleKeys, wholeDocProblem } from './single-hand.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -2305,6 +2305,18 @@ function generatedProblem(L, stateDir, stage, st) {
   return null
 }
 
+// 生成の担当の CLI のコマンドを子のプロセスで流す（loom は兄弟を import しない）。失敗すれば problem に理由を返す。
+function runGenerator(skill, command, stateDir) {
+  const cli = path.join(path.dirname(CLI_PATH), '..', '..', skill, 'scripts', `${skill}-cli.mjs`)
+  const r = spawnSync(process.execPath, [cli, command, '--state', stateDir], { encoding: 'utf8', timeout: 60_000 })
+  let out = null
+  try { out = JSON.parse(String(r.stdout || '').trim().split('\n').pop()) } catch { out = null }
+  if (r.error) return { problem: `${command} を起動できない: ${r.error.message}` }
+  if (r.status !== 0) return { problem: (out && out.error) || String(r.stderr || '').trim() || `${command} が終了状態 ${r.status} で終わった` }
+  if (!out || out.ok !== true) return { problem: `${command} の出力を読めない` }
+  return { out }
+}
+
 // 段の合格の前に、生成した担当の「監査した版を控える」コマンドを driver が子のプロセスで流す（docs/design/loom-playbook.md の P5、I6）。
 // 控える前に、今の status が手 3 で結んだ版（同じ入り・周・tree_digest・work）のままかを確かめる。手 4 の後に書き直されて別の版が
 // 書き終わっていれば、mark-audited はその版を受けるので、ここで拒む。控えた後も、控えた digest が結んだ版と同じかを確かめる。
@@ -2321,13 +2333,8 @@ function sealStage(H, L, snap, stateDir, todo, d) {
   }
   let digest = null
   if (!problem) {
-    const cli = path.join(path.dirname(CLI_PATH), '..', '..', gen.skill, 'scripts', `${gen.skill}-cli.mjs`)
-    const r = spawnSync(process.execPath, [cli, gen.seal, '--state', stateDir], { encoding: 'utf8', timeout: 60_000 })
-    let out = null
-    try { out = JSON.parse(String(r.stdout || '').trim().split('\n').pop()) } catch { out = null }
-    if (r.error) problem = `${gen.seal} を起動できない: ${r.error.message}`
-    else if (r.status !== 0) problem = (out && out.error) || String(r.stderr || '').trim() || `${gen.seal} が終了状態 ${r.status} で終わった`
-    else if (!out || out.ok !== true) problem = `${gen.seal} の出力を読めない`
+    const { out, problem: failed } = runGenerator(gen.skill, gen.seal, stateDir)
+    if (failed) problem = failed
     else if (out.audited_digest !== bound.tree_digest) problem = `${gen.seal} が控えた版（${out.audited_digest}）が手 3 で結んだ版（${bound.tree_digest}）と違う`
     else digest = out.audited_digest
   }
@@ -2440,6 +2447,7 @@ const SINGLE_OPTIONS = new Map([
   ['begin', ['state', 'actor', ...SINGLE_KEYS]],
   ['record', ['state', 'actor', 'session', ...SINGLE_RECORD_FIELDS]],
   ['resume', ['state', 'session']],
+  ['finalize', ['state', 'stage']],
 ])
 
 // record-hand が版に使う検査の名前と同じ式（--check が無ければ subkind から）。
@@ -2467,6 +2475,8 @@ function singleBegin(H, L, snap, stateDir, b, o) {
   const board = singleBoard(H, L, snap, stateDir, b)
   if (board.stop) return board.stop
   const { todo } = board
+  const unsaved = pendingFinalize(L.sealed, L.finalized, todo)
+  if (unsaved.length) refuse(REFUSALS.finalize, `段 ${unsaved.join('・')} は合格したが保存と事後報告がまだ（次の段の init が裁定と報告を消す）。single-hand finalize --stage ${unsaved[0]} を先に流す`)
   const { runRows, now, V, d } = decideNow(H, L, snap, stateDir, todo)
   if (d.stop === 'complete') refuse(REFUSALS.notReady, '完了の照合には next を使う')
   if (d.action === 'round_end') refuse(REFUSALS.roundEnd, `段 ${d.stage} の周の終わり（${d.outcome}）が先に要る。single-hand は周を進めない（next --advance-only を流してから begin する）`)
@@ -2559,6 +2569,18 @@ function singleRecord(H, L, snap, stateDir, b, o) {
   if (o.check && (!isCheck || o.check.length !== 1 || o.check[0] !== checkNameOf(view.subkind))) refuse(REFUSALS.mismatch, '開始した検査と違う')
   if (o.method && (!isCheck || o.method !== view.subkind.split(':')[0])) refuse(REFUSALS.mismatch, '開始した検査方法と違う')
   if (isCheck && (o['layer-files'] !== undefined || o['target-files'] !== undefined)) refuse(REFUSALS.mismatch, '検査中に対象を指定し直せない')
+  if (sealSpecOf(view.stage) && !settle) {
+    const st = readContract(stateDir, KIND.DRAFT_STATUS)
+    if (view.hand === 3) {
+      const targets = o['target-files'] === undefined ? [] : parseArgv(o['target-files'], '--target-files').map((p) => resolveExistingFile(p, '--target-files'))
+      const whole = wholeDocProblem(st, view.stage, targets)
+      if (whole) refuse(REFUSALS.mismatch, `段 ${view.stage} の手 3 を記録できない: ${whole}`)
+    }
+    if (view.hand === 4) {
+      const bound = auditBindingProblem(L.generated && L.generated[view.stage], st, view)
+      if (bound) refuse(REFUSALS.stale, `段 ${view.stage} の手 4 を記録できない: ${bound}（監査した版と控える版を同じにする）`)
+    }
+  }
   const fields = { actor, ...Object.fromEntries(SINGLE_RECORD_FIELDS.map((k) => [k, o[k]])), stage: view.stage, entry: String(view.entry), round: String(view.round), hand: String(view.hand), subkind: view.subkind }
   const digest = payloadDigest(fields, (f) => readFileSync(resolveExistingFile(f, '--findings-file'), 'utf8'))
   if (settle) {
@@ -2586,16 +2608,66 @@ function singleResume(H, L, snap, stateDir, b, o) {
   return { ok: true, ...pendingHand(H, L, snap, stateDir, b, rows, view, id, start) }
 }
 
+// 封印して合格した文書の段を、draft の put と report で確定する。次の手を開始も確定もせず、周も進めない。
+// 同じ封印の再送は記録した結果を返す。並べ直しで同じ段がまた合格したら、新しい封印で確定し直す。
+function singleFinalize(H, L, snap, stateDir, o) {
+  const stage = need(o, 'stage')
+  const gen = sealSpecOf(stage)
+  if (!gen) refuse(REFUSALS.mismatch, `段 ${stage} は生成物を控える段でない（finalize は ${Object.keys(STAGE_SPECS).filter(sealSpecOf).join('・')} だけ）`)
+  const seal = L.sealed && L.sealed[stage]
+  const done = L.finalized && L.finalized[stage]
+  if (seal && done && done.entry === seal.entry && done.round === seal.round && done.digest === seal.digest) return { ok: true, action: 'finalized', stage, ...done, replay: true }
+  const todo = readTodo(stateDir)
+  const st = readContract(stateDir, KIND.DRAFT_STATUS)
+  const sr = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)
+  const problem = finalizeProblem({ stage, seal, item: todo && todo.items.find((i) => i.stage === stage), st, resolutionsDigest: sr ? sr.resolutions_digest : null })
+  if (problem) refuse(seal ? REFUSALS.stale : REFUSALS.notReady, `段 ${stage} を確定できない: ${problem}`)
+  const bound = auditBindingProblem(L.generated && L.generated[stage], st, { stage, entry: seal.entry, round: seal.round })
+  if (bound) refuse(REFUSALS.stale, `段 ${stage} を確定できない: ${bound}`)
+  // put と report は流すだけにし、結果は stdout でなく、流した後の DRAFT_STATUS の saved・report の欄から読む（INV-4）。
+  const put = runGenerator(gen.skill, 'put', stateDir)
+  if (put.problem) refuse(REFUSALS.stale, `段 ${stage} の put が拒んだ: ${put.problem}`)
+  const report = runGenerator(gen.skill, 'report', stateDir)
+  if (report.problem) refuse(REFUSALS.stale, `段 ${stage} の report が拒んだ: ${report.problem}`)
+  const after = readContract(stateDir, KIND.DRAFT_STATUS)
+  const rebound = auditBindingProblem(L.generated && L.generated[stage], after, { stage, entry: seal.entry, round: seal.round })
+  if (rebound) refuse(REFUSALS.stale, `段 ${stage} を確定できない: put・report の後に ${rebound}`)
+  if (after.audited_digest !== seal.digest) refuse(REFUSALS.stale, `put・report の後の draft の控え（${after.audited_digest}）が控えた版（${seal.digest}）と違う`)
+  const saved = after.saved
+  if (!saved || saved.digest !== seal.digest) refuse(REFUSALS.stale, `put が保存した版（${saved ? saved.digest : '保存の記録が無い'}）が控えた版（${seal.digest}）と違う`)
+  const rep = after.report
+  if (!rep || rep.digest !== seal.digest) refuse(REFUSALS.stale, `段 ${stage} の report の記録（${rep ? rep.digest : '無い'}）が控えた版（${seal.digest}）のものでない`)
+  const md = rep.markdown
+  if (createHash('sha256').update(md).digest('hex') !== rep.sha256) refuse(REFUSALS.stale, `段 ${stage} の report の本文が記録した sha256 と合わない`)
+  if (rep.resolutions_digest !== after.resolutions_digest) refuse(REFUSALS.stale, `段 ${stage} の report が導いた裁定の版（${rep.resolutions_digest}）が draft の書いた時の版（${after.resolutions_digest}）と違う`)
+  // 次の段の draft の init が report.md を消すので、loom の台帳へ写す（draft の台帳は開かない。INV-2）。
+  const copy = `report-${stage}.md`
+  H.writeOwn(copy, md)
+  const record = {
+    entry: seal.entry,
+    round: seal.round,
+    digest: seal.digest,
+    saved: { repo: saved.repo, written: saved.written, removed: saved.removed },
+    formal_models: listOf(saved.formal_models).map(({ doc, warnings }) => ({ doc, warnings })),
+    report: { path: H.ownPath(copy), sha256: rep.sha256 },
+    open_tbd: listOf(after.open_tbd),
+  }
+  L.finalized = { ...(L.finalized || {}), [stage]: record }
+  H.save(L)
+  return { ok: true, action: 'finalized', stage, ...record }
+}
+
 function cmdSingleHand(o) {
   const sub = o._[1]
-  if (o._.length !== 2 || !SINGLE_OPTIONS.has(sub)) throw new LedgerError(`使い方: loom-cli.mjs single-hand <begin|record|resume> --state DIR ...（未知の操作: ${sub}）`)
+  if (o._.length !== 2 || !SINGLE_OPTIONS.has(sub)) throw new LedgerError(`使い方: loom-cli.mjs single-hand <begin|record|resume|finalize> --state DIR ...（未知の操作: ${sub}）`)
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
   const result = H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
     const snap = readSnapshot(stateDir)
-    const out = sub === 'resume' ? singleResume(H, L, snap, stateDir, b, o)
+    const out = sub === 'finalize' ? singleFinalize(H, L, snap, stateDir, o)
+      : sub === 'resume' ? singleResume(H, L, snap, stateDir, b, o)
       : sub === 'begin' ? singleBegin(H, L, snap, stateDir, b, o) : singleRecord(H, L, snap, stateDir, b, o)
     const invalid = out.state === 'stale' || out.state === 'superseded'
     return { ...out, class: out.class ?? (invalid ? 'refused' : classify(out)) }

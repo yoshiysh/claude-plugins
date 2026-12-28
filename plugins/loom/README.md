@@ -220,6 +220,17 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 
 明示的な取消は `record-hand --cancel` で行います。作成者が記録されていない手の自己監査は判別できないため、対になる検査は拒否します。
 
+#### PRD と仕様の段
+
+`prd`・`spec` の手 1 と手 3 は、[create.md](skills/loom/references/create.md) の「手 1」「手 3」の手順で triage・flow・settle・draft を個別に流します。一手の間に別の手の手順を流さないでください。
+
+- 手 3 の `record` は、draft がこの段で書いた文書（固定の文書を除く）を全て `--target-files` に含めないと `mismatch` で拒否します。部分修正の周も、手 4 は段の文書の全体を検査します。
+- 手 4 の `record` は、draft の版と段が手 3 で結んだものから変わっていれば `stale` で拒否します。監査中に draft を流し直さないでください。
+- 段が合格すると、`next --advance-only` が監査した版を `mark-audited` で控えます。続けて `single-hand finalize --state "$state" --stage <prd|spec>` を流してください。控えた版のまま `draft put` と `draft report` を流し、報告の写しを loom の台帳に残します。次の手は開始しません。
+- `finalize` の前の `begin` は `needs_finalize` で拒否します。次の段の triage・settle・draft の `init` は前の段の裁定と報告を消すので、`begin` の後に流してください。
+- 控えた版、段の印、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も `finalize` できます。同じ版の再送は記録した結果を返します。
+- 通常の `next` にはこの関門がありません。単体の流し方は create.md の「通し」の 6 に従います。
+
 ## 構成
 
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook
