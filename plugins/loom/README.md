@@ -132,6 +132,55 @@ JSON
 
 設計や検査を単独で再開するときは、更新済みの Goal で `next` を実行し、契約の照合を済ませてから使ってください。router は設計・検査に進む前にこの確認を行います。
 
+### playbook の目録
+
+`skills/loom/scripts/playbook-catalog.mjs` は、create・fix・review の段と手を版付きの JSON で返します。段ごとに成果の層と照らす先を、手ごとに検査、担うスキル、独立性、書く先を示します。
+
+書く先は次の 3 つに分けて示します。
+
+- `writes.target`: 設計・生成の手が書く成果の層
+- `writes.designContracts`: 手 1 が書く設計の契約（黒板からの相対パス）
+- `writes.evidence`: 検査の手は指摘の記録（`findings`）、`probe` は確定の行の refs（`settle_refs`）
+
+段の並び、照らす先、検査、担うスキル、流し直す版（`rerunOn`）、`probe` の打ち切りの理由の値（`when`）などは、段の定義（`playbooks.mjs`）と `next` の決め方（`stage-driver.mjs`）から導きます。役割の名前、手の並び、成果の層と証拠をどの手が書くかの割り当て、`probe` の手、最後の段から `reorder_limit` を除く規則、独立性の要求などは、目録が直接書いています。
+
+`independence.separateContext` は、設計・生成の担当と別の context で検査することを LLM の検査の手に求める印です。実行者がそうしたかは確かめていません。`method` が `machine` の検査（`machine:repro` を含む）には要求を定めていないので `null` です。独立でなくてよいという判断ではありません。
+
+```sh
+node <plugin root>/skills/loom/scripts/playbook-catalog.mjs list
+node <plugin root>/skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --stage impl --hand 4
+node <plugin root>/skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --skip prd:既存 --skip spec:既存 --have prd --have spec
+node <plugin root>/skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook review --layer impl
+# 断られる例: 再現（repro）の基準には test の段が要る（missing_prerequisite、終了コード 1）
+node <plugin root>/skills/loom/scripts/playbook-catalog.mjs lookup --schema 1 --playbook create --skip test:無し --criterion repro
+```
+
+`lookup` は照会を厳密に扱います。次の場合は `ok: false` と理由のコードを返し、終了コード 1 で終わります。
+
+| コード | 断る照会 |
+|---|---|
+| `unknown_schema` | 版（`--schema`）の指定が無いか、目録の版と違う |
+| `unknown_playbook` | 未知の playbook |
+| `stage_not_in_playbook` | playbook に無い段（`--stage`・`--skip`） |
+| `undefined_hand` | 段に無い手 |
+| `missing_prerequisite` | 照らす先が欠けているか、外せない段を外している |
+
+引数の誤りは `bad_argument` で、終了コード 2 で終わります。次のものが当たります。
+
+- `--layer`・`--have` の未知の層、`--criterion` の未知の種類
+- `--skip` の形の誤り（`<stage>:<reason>` でない）、同じ段の重複、空の理由
+- review 以外への `--layer`、`--stage` の無い `--hand`
+- 未知のコマンド・引数、値の無い引数、`--playbook` の無い照会
+
+限界:
+
+- 目録は説明のためのものです。次の手を決めるのは `next` だけで、目録は経路を変えず、状態を読み書きせず、手を流しません。
+- `check` の段には手 4 しかありません。どの検査を足すかは対象の層で決まり、`list` では層ごとに示します（`hand4DerivedByLayer`）。各検査の前提（`needs`、`CHECK_NEEDS`）は示しますが、目録は前提がそろっていると仮定し、実際の run の前提は調べません。
+- `machine:goal_coverage` は、外していない最後の段にだけ付きます。
+- `probe` は、周の終わりに手段を打ち切るときだけ現れます（`conditionalHands`）。`reorder_limit` は後ろの段の指摘で戻される段の理由なので、並びで最後の段には付きません。
+- 生成物の控え（`onPass` の `mark-audited`）は手 3 ではなく、段の合格時に loom-cli が行います。
+- Goal の基準の種類による段の保護は、`--criterion <kind>` で渡した種類だけで判定します（段ごとの `requiredForCriteria`）。実際の Goal は読みません。
+
 ## 構成
 
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook

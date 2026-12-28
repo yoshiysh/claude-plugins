@@ -15,6 +15,12 @@ const arr = (x) => (Array.isArray(x) ? x : [])
 
 // ---------------- todo の展開と機械検査 ----------------
 
+// --skip の値 <stage>:<reason> を分ける。段の名前が無い形は null（reason の空は expandTodo が断る）。
+export function parseSkip(raw) {
+  const at = raw.indexOf(':')
+  return at < 1 ? null : { stage: raw.slice(0, at), reason: raw.slice(at + 1) }
+}
+
 export function expandTodo({
   playbookId,
   goal,
@@ -138,12 +144,14 @@ export function settledHandVersions(rows, key) {
   return r && r.versions ? r.versions : null
 }
 
-// goal の変化は再検証のトリガにしない（開示のみ）。basis・target・check の 3 つを照合する。
+// 手を流し直す版の鍵。設計・生成の手（1・3）は照らす先、検査の手（2・4）は basis・target・check を照合する。goal の変化は再検証のトリガにしない（開示のみ）。
+export const MAKER_VERSION_KEYS = Object.freeze(['basis'])
+export const CHECK_VERSION_KEYS = Object.freeze(['basis', 'target', 'check'])
+const makerStale = (settled, current) => Boolean(settled.versions && current && MAKER_VERSION_KEYS.some((k) => settled.versions[k] !== current[k]))
+
 export function versionsMatch(settledVersions, currentVersions) {
   if (!settledVersions || !currentVersions) return false
-  return settledVersions.basis === currentVersions.basis
-    && settledVersions.target === currentVersions.target
-    && settledVersions.check === currentVersions.check
+  return CHECK_VERSION_KEYS.every((k) => settledVersions[k] === currentVersions[k])
 }
 
 // ---------------- 実装後テスト失敗の層規則 ----------------
@@ -203,6 +211,8 @@ export function currentRoundFor(runRows, stage, entry) {
 
 // 手段の有限の列（F2）。最初の手段の後は単純化 → 代替案 → 再分解の順に、まだ使っていない手段へ移る。
 export const MEANS = Object.freeze(['initial', 'simplify', 'alternative', 'redecompose'])
+// 手段を打ち切って probe の手を返す理由（決定の cut）。
+export const PROBE_CUT = Object.freeze({ roundLimit: 'round_limit', sameState: 'same_state', reorderLimit: 'reorder_limit' })
 // 打ち切った試行の共通の前提を probe で反証する手の subject。手の subject（e<n>:hand…）とも差し戻しの subject とも重ならない。
 // 段の中の打ち切りと並べ直しの打ち切り（reorder）は、同じ入りと周でも別の subject になる。
 export const probeSubject = ({ entry, stage, round, reorder = false }) => `e${entry}:${stage}:probe:${reorder ? 'reorder:' : ''}round-${round}`
@@ -352,6 +362,13 @@ function missingRecord({ stage, entry, round, hand, check }) {
 // LLM の検査の手が audit に渡す phase。
 export const auditPhaseOf = ({ stage, hand }) => `${stage}-h${hand}`
 
+// 設計・生成の手と検査の手（checkHandsOf の要素）を担い、手の確定の前に終えるスキル。空なら loom の機械検査で、record-hand だけが確定する。
+export const makerSkills = (maker) => (maker ? maker.skills || [maker.skill] : [])
+export function checkSkills(c) {
+  const skill = c && (VERIFY_CHECKS.includes(c.check) ? 'verify' : c.skill)
+  return skill ? [skill] : []
+}
+
 // 手を担うスキルと、その audit の phase。goal の手は開始の行の skill:、段の手は段の data から導く。
 // skills が空の手（loom の機械検査・probe）は record-hand だけが確定する。
 function handOwners(start, stageSpecs) {
@@ -361,10 +378,8 @@ function handOwners(start, stageSpecs) {
   const hand = Number(refVal(start.refs, 'hand:'))
   const phase = auditPhaseOf({ stage: start.stage, hand })
   const maker = { 1: spec.designer, 3: spec.generator }[hand]
-  if (maker) return { skills: maker.skills || [maker.skill], phase }
-  const c = checkHandsOf(spec).find((x) => x.hand === hand && x.subkind === refVal(start.refs, 'subkind:'))
-  const skill = c && (VERIFY_CHECKS.includes(c.check) ? 'verify' : c.skill)
-  return { skills: skill ? [skill] : [], phase }
+  if (maker) return { skills: makerSkills(maker), phase }
+  return { skills: checkSkills(checkHandsOf(spec).find((x) => x.hand === hand && x.subkind === refVal(start.refs, 'subkind:'))), phase }
 }
 
 // 手の確定に使う子の行（ledger の settleOwn の childOf）。担う全てのスキルが終えていなければ空。
@@ -476,7 +491,7 @@ function evaluateReorder({ todo, findings, stage, entry, round, runRows, current
       subject: probeSubject({ ...at, reorder: true }),
       versions: resolveVersions(currentVersions, { stage: owner, hand: 1, subkind: 'design' }),
       chk: roundCheckVersions(runRows, at),
-      cut: 'reorder_limit',
+      cut: PROBE_CUT.reorderLimit,
       trial: {
         means: trail.current,
         premise: trail.premise,
@@ -601,7 +616,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
         subject: probeSubject({ entry, stage, round }),
         versions: resolveVersions(currentVersions, { stage, hand: 1, subkind: 'design' }),
         chk,
-        cut: sameState ? 'same_state' : 'round_limit',
+        cut: sameState ? PROBE_CUT.sameState : PROBE_CUT.roundLimit,
         trial: {
           means: trail.current,
           premise: trail.premise,
@@ -761,7 +776,7 @@ export function decidePlaybook({
     const subkind = 'design'
     const s1 = latestSettledHand(runRows, { stage, entry, round, hand: 1, subkind })
     const v1 = resolveVersions(currentVersions, { stage, hand: 1, subkind })
-    if (!s1 || (s1.versions && v1 && s1.versions.basis !== v1.basis)) {
+    if (!s1 || makerStale(s1, v1)) {
       return {
         action: 'hand',
         stage,
@@ -785,7 +800,7 @@ export function decidePlaybook({
     const sub3 = 'generate'
     const s3 = latestSettledHand(runRows, { stage, entry, round, hand: 3, subkind: sub3 })
     const v3 = resolveVersions(currentVersions, { stage, hand: 3, subkind: sub3 })
-    if (!s3 || (s3.versions && v3 && s3.versions.basis !== v3.basis)) {
+    if (!s3 || makerStale(s3, v3)) {
       return {
         action: 'hand',
         stage,
