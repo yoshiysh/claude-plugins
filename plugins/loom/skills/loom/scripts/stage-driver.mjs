@@ -15,6 +15,12 @@ const arr = (x) => (Array.isArray(x) ? x : [])
 
 // ---------------- todo の展開と機械検査 ----------------
 
+// --skip の値 <stage>:<reason> を分ける。段の名前が無い形は null（reason の空は expandTodo が断る）。
+export function parseSkip(raw) {
+  const at = raw.indexOf(':')
+  return at < 1 ? null : { stage: raw.slice(0, at), reason: raw.slice(at + 1) }
+}
+
 export function expandTodo({
   playbookId,
   goal,
@@ -205,6 +211,8 @@ export function currentRoundFor(runRows, stage, entry) {
 
 // 手段の有限の列（F2）。最初の手段の後は単純化 → 代替案 → 再分解の順に、まだ使っていない手段へ移る。
 export const MEANS = Object.freeze(['initial', 'simplify', 'alternative', 'redecompose'])
+// 手段を打ち切って probe の手を返す理由（決定の cut）。
+export const PROBE_CUT = Object.freeze({ roundLimit: 'round_limit', sameState: 'same_state', reorderLimit: 'reorder_limit' })
 // 打ち切った試行の共通の前提を probe で反証する手の subject。手の subject（e<n>:hand…）とも差し戻しの subject とも重ならない。
 // 段の中の打ち切りと並べ直しの打ち切り（reorder）は、同じ入りと周でも別の subject になる。
 export const probeSubject = ({ entry, stage, round, reorder = false }) => `e${entry}:${stage}:probe:${reorder ? 'reorder:' : ''}round-${round}`
@@ -483,7 +491,7 @@ function evaluateReorder({ todo, findings, stage, entry, round, runRows, current
       subject: probeSubject({ ...at, reorder: true }),
       versions: resolveVersions(currentVersions, { stage: owner, hand: 1, subkind: 'design' }),
       chk: roundCheckVersions(runRows, at),
-      cut: 'reorder_limit',
+      cut: PROBE_CUT.reorderLimit,
       trial: {
         means: trail.current,
         premise: trail.premise,
@@ -608,7 +616,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
         subject: probeSubject({ entry, stage, round }),
         versions: resolveVersions(currentVersions, { stage, hand: 1, subkind: 'design' }),
         chk,
-        cut: sameState ? 'same_state' : 'round_limit',
+        cut: sameState ? PROBE_CUT.sameState : PROBE_CUT.roundLimit,
         trial: {
           means: trail.current,
           premise: trail.premise,

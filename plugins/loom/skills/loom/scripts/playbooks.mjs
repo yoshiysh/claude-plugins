@@ -35,8 +35,8 @@ const TEST_ORACLE = lens('test-oracle', 'テストが欠陥を見逃さないか
 // prd・spec の手 1 が作る契約（stateDir からの相対 path）。この data を持つ段は、手 2 の対象をこれだけにし、手 1 をこの手で作った契約でだけ確定する。
 const DOC_CONTRACTS = Object.freeze(['out/triage/triage.json', 'out/triage/decisions.json', 'out/settle/resolutions.json'])
 
-// 段の data が designContracts を持たない test・analyze の段で、手 1 が書く設計の契約（黒板からの相対 path）。loom-cli と目録が共有する。
-export const HAND1_DESIGN_PATHS = Object.freeze({ test: 'out/test/design.json', analyze: 'out/analyze/design.json' })
+// 段の data が designContracts を持たない test・analyze・impl の段で、手 1 が書く設計の契約（黒板からの相対 path）。loom-cli と目録が共有する。
+export const HAND1_DESIGN_PATHS = Object.freeze({ test: 'out/test/design.json', analyze: 'out/analyze/design.json', impl: 'out/design/design.json' })
 
 // 段の表（data 正本）。段を進める driver はこの表だけを駆動し、段ごとの分岐を持たない。
 export const STAGE_SPECS = Object.freeze({

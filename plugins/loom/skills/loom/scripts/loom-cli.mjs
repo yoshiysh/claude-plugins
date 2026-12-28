@@ -15,7 +15,7 @@ import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookInd
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  CHECK_VERSION_KEYS, MEANS, PROBE_CUT, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, parseSkip, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
@@ -107,9 +107,9 @@ function parseLayerFiles(raw) {
 
 function parseSkipArgs(raws) {
   return (raws || []).map((raw) => {
-    const i = raw.indexOf(':')
-    if (i <= 0) throw new LedgerError(`--skip は <stage>:<reason> の形: ${raw}`)
-    return { stage: raw.slice(0, i), reason: raw.slice(i + 1) }
+    const skip = parseSkip(raw)
+    if (!skip) throw new LedgerError(`--skip は <stage>:<reason> の形: ${raw}`)
+    return skip
   })
 }
 
@@ -597,7 +597,7 @@ export function traceUnreadableMarks(specFiles) {
   return out
 }
 
-const DESIGN_REL = Object.freeze({ DESIGN: 'out/design/design.json', TEST_DESIGN: TEST_DESIGN_REL })
+const DESIGN_REL = Object.freeze({ DESIGN: HAND1_DESIGN_PATHS.impl, TEST_DESIGN: TEST_DESIGN_REL })
 // 対象（手 1 の対象）の中の trace（schema が TRACE_SCHEMA の JSON）を、run の設計（contract の種類。readContract が形を照らす）と仕様の層に照らす。layer は指摘の層。
 // 設計は trace が名指す物でなく run の黒板の契約だけを使い（無関係な設計へのすり替えを受けない）、方式の文書（arch_file。無い契約では契約のファイル）と単位の文書（units[].file）は
 // readAttached で files の hash と今の中身を照らしてから使う。各行の証拠は checkDesignEvidence が照らす。
@@ -821,8 +821,8 @@ const hashOf = (f) => hashFiles([f])[f]
 // CHECK_NEEDS の前提ごとの、欠けている理由（そろっていれば null）。
 const REVIEW_NEEDS = {
   cases: ({ L }) => (L.cases ? null : '--cases（依頼文を覆う場合の manifest）が無い'),
-  design: ({ design }) => (design ? null : '設計の契約（out/design/design.json）が無い'),
-  test_design: ({ testDesign }) => (testDesign ? null : 'テストの設計の契約（out/test/design.json）が無い'),
+  design: ({ design }) => (design ? null : `設計の契約（${HAND1_DESIGN_PATHS.impl}）が無い`),
+  test_design: ({ testDesign }) => (testDesign ? null : `テストの設計の契約（${TEST_DESIGN_REL}）が無い`),
   spec_ids: ({ specs }) => (specIdsOf(specs).length ? null : 'ID の宣言行を持つ仕様が無い'),
   trace: ({ targets }) => (targets.some((t) => t.layer === 'design' && (readJson(t.abs) || {}).schema === TRACE_SCHEMA) ? null : `対象の design の層に ${TRACE_SCHEMA} の JSON が無い`),
   analysis: ({ stateDir, targets }) => analyzePathProblem(stateDir, 'analysis', targets.filter((t) => t.layer === 'analysis').map((t) => t.abs)),
@@ -1302,7 +1302,7 @@ function staleAuditStop(L, snap, todo, runRows, findings = []) {
       // 設計の契約の置き場は段ごとに分かれず、次の段が正当に上書きする。
       if (hand === 2 && specs[stage].designContracts) v.target = s.versions && s.versions.target
       if (!versionsMatch(s.versions, v)) {
-        const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
+        const what = CHECK_VERSION_KEYS.filter((k) => !s.versions || s.versions[k] !== v[k])
         stale(at, `の手 ${hand} ${subkind} は合格の後に ${what.join('・')} の版が変わった`)
         break
       }
@@ -1742,7 +1742,7 @@ function probeFiles(L, stateDir, stage) {
 }
 
 // 打ち切った試行がどこで失敗したか。問いの文面と next の案内が同じ文を使う。
-const trialFailure = (d) => (d.cut === 'reorder_limit'
+const trialFailure = (d) => (d.cut === PROBE_CUT.reorderLimit
   ? `段 ${d.stage} の生成物の欠陥が、手段 ${d.trial.means} の間に ${d.trial.stopped.map((x) => `段 ${x.stage}（入り ${x.entry}・周 ${x.round}）`).join('・')} で見つかった`
   : `段 ${d.stage} の手段 ${d.trial.means} は周 ${d.trial.rounds.join('・')} で失敗した`)
 

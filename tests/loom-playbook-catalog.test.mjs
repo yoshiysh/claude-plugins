@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { LAYER_IDS, LAYER_STAGE, afterRound } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { CHECK_NEEDS, PLAYBOOKS, STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { deriveCheckSpec } from '../plugins/loom/skills/loom/scripts/review-target.mjs'
 import { applyRoundEnd, decidePlaybook, expandTodo, makerSkills, stageSpecsFor } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
@@ -123,13 +124,58 @@ test('書く先: 段の成果の層はちょうど一つの設計・生成の手
       const targets = s.hands.flatMap((h) => h.writes.target)
       assert.deepEqual([...targets].sort(), s.verifyOnly ? [] : [...s.artifact].sort(), `${pb.id}/${s.stage}`)
       for (const h of s.hands.filter((x) => x.method !== 'maker')) {
-        assert.deepEqual([h.writes.target, h.writes.evidence, h.independence.separateContext], [[], 'findings', true])
+        assert.deepEqual([h.writes.target, h.writes.evidence, h.independence.separateContext], [[], 'findings', h.method === 'llm' ? true : null])
       }
     }
   }
   const analyze = lookup({ schema: 1, playbook: 'fix', stage: 'analyze', hand: 4 }).stages[0].hands
   assert.equal(analyze.find((h) => h.subkind === 'machine:repro').independence.sharesSkillWithMaker, true)
 })
+
+test('別の context の要求は LLM の検査の手にだけ付き、機械の検査では null', () => {
+  const hands = lookup({ schema: 1, playbook: 'create', stage: 'impl' }).stages[0].hands
+  assert.deepEqual(hands.map((h) => [`${h.hand}:${h.subkind}`, h.independence && h.independence.separateContext]), [
+    ['1:design', null],
+    ['2:machine:design_spec', null], ['2:machine:design_trace', null], ['2:llm:audit', true],
+    ['3:generate', null],
+    ['4:machine:impl_ownership', null], ['4:machine:full', null], ['4:llm:audit', true], ['4:machine:repro', null], ['4:machine:goal_coverage', null],
+  ])
+  const review = lookup({ schema: 1, playbook: 'review', layers: ['impl'] }).stages[0].hands
+  assert.deepEqual(review.map((h) => [h.method, h.independence.separateContext]), [['machine', null], ['machine', null], ['llm', true], ['machine', null]])
+})
+
+const ANY = ['round_limit', 'same_state', 'reorder_limit']
+const LAST = ['round_limit', 'same_state']
+const PROBE_CASES = [
+  { name: 'create', playbook: 'create', when: { prd: ANY, spec: ANY, test: ANY, impl: LAST } },
+  { name: 'fix', playbook: 'fix', when: { analyze: ANY, prd: ANY, spec: ANY, test: ANY, impl: LAST } },
+  { name: 'create で最後の段 impl を外す', playbook: 'create', skips: [{ stage: 'impl', reason: 'r' }], when: { prd: ANY, spec: ANY, test: ANY, impl: LAST } },
+]
+
+// 外していない段から始め、各段の周に各層の指摘を 1 件置いて afterRound に流し、並べ直しの from の持ち主になる段を集める。戻った段（revive）も周を回す。
+function reorderOwners(todo) {
+  const running = todo.items.filter((i) => i.state !== 'skipped').map((i) => i.stage)
+  const owners = new Set()
+  for (const stage of running) {
+    for (const layer of LAYER_IDS) {
+      const finding = { id: 'f1', layer, severity: 'high', claim: 'c', path: 'p', quote: 'q' }
+      const data = { schema: 1, run: todo.run, entry: 1, round: 1, hand: 4, check: 'llm', method: 'llm', findings: [finding] }
+      const r = afterRound(todo, [{ stage, file: `findings-${todo.run}-1-1-4-llm.json`, data }], stage)
+      running.push(...r.revive.filter((s) => !running.includes(s)))
+      if (r.kind === 'reorder') owners.add(LAYER_STAGE[r.from])
+    }
+  }
+  return todo.items.map((i) => i.stage).filter((s) => owners.has(s))
+}
+
+for (const c of PROBE_CASES) {
+  test(`probe の打ち切りの理由: reorder_limit は後ろの段から並べ直されうる段にだけ付く: ${c.name}`, () => {
+    const { stages } = lookup({ schema: 1, playbook: c.playbook, skips: c.skips })
+    assert.deepEqual(Object.fromEntries(stages.map((s) => [s.stage, s.conditionalHands.flatMap((h) => h.when)])), c.when)
+    const { todo } = expandTodo({ playbookId: c.playbook, goal: null, skips: c.skips })
+    assert.deepEqual(stages.filter((s) => s.conditionalHands[0].when.includes('reorder_limit')).map((s) => s.stage), reorderOwners(todo))
+  })
+}
 
 test('CLI: list は版付きの目録を返し、次を決める権限を持たないと明示する', () => {
   const r = cli(['list'])
@@ -152,6 +198,12 @@ const CLI_CASES = [
   { name: 'check の probe', args: ['lookup', '--schema', '1', '--playbook', 'review', '--stage', 'check', '--hand', 'probe'], code: 1, err: 'undefined_hand' },
   { name: '照らす先の欠け', args: ['lookup', '--schema', '1', '--playbook', 'create', '--skip', 'prd:r', '--skip', 'spec:r'], code: 1, err: 'missing_prerequisite' },
   { name: '確かめるだけの段は外せない', args: ['lookup', '--schema', '1', '--playbook', 'review', '--skip', 'check:r'], code: 1, err: 'missing_prerequisite' },
+  { name: 'goal は黒板に在る層として渡せる', args: ['lookup', '--schema', '1', '--playbook', 'create', '--have', 'goal'], code: 0, check: (o) => assert.deepEqual(o.stages.map((s) => s.stage), ['prd', 'spec', 'test', 'impl']) },
+  { name: '外す段が playbook に無い', args: ['lookup', '--schema', '1', '--playbook', 'create', '--skip', 'tset:r'], code: 1, err: 'stage_not_in_playbook' },
+  { name: '同じ段を重ねて外す', args: ['lookup', '--schema', '1', '--playbook', 'create', '--skip', 'test:a', '--skip', 'test:b'], code: 2, err: 'bad_argument' },
+  { name: '外す理由が無い', args: ['lookup', '--schema', '1', '--playbook', 'create', '--skip', 'test:'], code: 2, err: 'bad_argument' },
+  { name: '外す理由が空白だけ', args: ['lookup', '--schema', '1', '--playbook', 'create', '--skip', 'test:  '], code: 2, err: 'bad_argument' },
+  { name: '黒板に在る層が未知', args: ['lookup', '--schema', '1', '--playbook', 'create', '--have', 'nope'], code: 2, err: 'bad_argument' },
   { name: '未知の引数', args: ['lookup', '--schema', '1', '--playbook', 'create', '--route', 'x'], code: 2, err: 'bad_argument' },
   { name: '段の無い手', args: ['lookup', '--schema', '1', '--playbook', 'create', '--hand', '1'], code: 2, err: 'bad_argument' },
   { name: '未知のコマンド', args: ['run'], code: 2, err: 'bad_argument' },
@@ -166,6 +218,27 @@ for (const c of CLI_CASES) {
   })
 }
 
+test('CLI: symlink 越しに起動しても目録を返す', () => {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../.agents/skills/loom/scripts/playbook-catalog.mjs', import.meta.url)), 'list'], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout), buildCatalog())
+})
+
+// 古い Node には import.meta.main が無い。読み込みの hook でそれを消し、同じ環境を作る。
+const WITHOUT_META_MAIN = `data:text/javascript,${encodeURIComponent(`
+import module from 'node:module'
+module.registerHooks?.({
+  load(url, context, next) {
+    const r = next(url, context)
+    return url.endsWith('/playbook-catalog.mjs') ? { ...r, source: Buffer.from(r.source).toString().replace('\\n', '\\ndelete import.meta.main;\\n') } : r
+  },
+})`)}`
+test('CLI: import.meta.main の無い Node でも目録を返す', () => {
+  const r = spawnSync(process.execPath, ['--import', WITHOUT_META_MAIN, CLI, 'list'], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout), buildCatalog())
+})
+
 test('CLI は作業ディレクトリに何も書かない', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'loom-catalog-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -174,10 +247,12 @@ test('CLI は作業ディレクトリに何も書かない', (t) => {
   assert.deepEqual(readdirSync(dir), [])
 })
 
-test('手 1 の書く先: test と analyze の設計の契約を示す', () => {
+test('手 1 の書く先: test・analyze・impl の設計の契約を示す', () => {
   const w = (pb, stage) => lookup({ schema: 1, playbook: pb, stage, hand: 1 }).stages[0].hands[0].writes.designContracts
   assert.deepEqual(w('create', 'test'), ['out/test/design.json'])
   assert.deepEqual(w('fix', 'analyze'), ['out/analyze/design.json'])
+  assert.deepEqual(w('create', 'impl'), ['out/design/design.json'])
+  assert.deepEqual(w('fix', 'impl'), ['out/design/design.json'])
   assert.deepEqual(w('create', 'spec'), [...STAGE_SPECS.spec.designContracts])
 })
 
@@ -197,6 +272,14 @@ test('review の検査は前提（CHECK_NEEDS）を示す', () => {
   for (const { checks } of s.hand4DerivedByLayer) for (const c of checks) assert.deepEqual(c.needs, [...(CHECK_NEEDS[c.check] ?? [])])
   const r = lookup({ schema: 1, playbook: 'review', layers: ['impl'] }).stages[0].hands
   for (const h of r.filter((x) => x.check)) assert.deepEqual(h.needs, [...(CHECK_NEEDS[h.check] ?? [])])
+})
+
+test('review の層ごとの検査は、buildCatalog に渡した段の data から導く', () => {
+  const { spec } = STAGE_SPECS
+  const stageSpecs = { ...STAGE_SPECS, spec: { ...spec, checks: { ...spec.checks, hand4: { ...spec.checks.hand4, machine: [] } } } }
+  const specChecks = (catalog) => catalog.playbooks.find((p) => p.id === 'review').stages[0].hand4DerivedByLayer.find((l) => l.layer === 'spec').checks.map((c) => c.check)
+  assert.deepEqual(specChecks(buildCatalog()), ['case_coverage'])
+  assert.deepEqual(specChecks(buildCatalog({ stageSpecs })), [])
 })
 
 test('lookup は不正な層・review 以外への層・段の無い手を断る', () => {
