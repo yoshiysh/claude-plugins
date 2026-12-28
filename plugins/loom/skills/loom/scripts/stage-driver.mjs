@@ -99,7 +99,12 @@ export function expandTodo({
 
 // ---------------- runlog からの subject 採番・版照合 ----------------
 
-const handPrefix = ({ entry, hand }) => `e${entry}:hand${hand}:`
+export const handPrefix = ({ entry, hand }) => `e${entry}:hand${hand}:`
+// 手の subject を入りと手の番号に解く。段の手でなければ null。
+export function parseHandSubject(subject) {
+  const m = /^e(\d+):hand(\d+):/.exec(subject || '')
+  return m ? { entry: Number(m[1]), hand: Number(m[2]) } : null
+}
 const subjectBase = ({ entry, hand, subkind }) => `${handPrefix({ entry, hand })}${subkind}#`
 
 // 手 2・4 の subkind から検査の名前。機械の検査は machine:<check>、他は llm。
@@ -217,7 +222,7 @@ export const PROBE_CUT = Object.freeze({ roundLimit: 'round_limit', sameState: '
 // 段の中の打ち切りと並べ直しの打ち切り（reorder）は、同じ入りと周でも別の subject になる。
 export const probeSubject = ({ entry, stage, round, reorder = false }) => `e${entry}:${stage}:probe:${reorder ? 'reorder:' : ''}round-${round}`
 export const isProbeSubject = (subject) => /^e\d+:[^:]+:probe:(?:reorder:)?round-\d+$/.test(subject)
-const refVal = (refs, p) => { const x = arr(refs).find((r) => typeof r === 'string' && r.startsWith(p)); return x === undefined ? null : x.slice(p.length) }
+export const refVal = (refs, p) => { const x = arr(refs).find((r) => typeof r === 'string' && r.startsWith(p)); return x === undefined ? null : x.slice(p.length) }
 const refVals = (refs, p) => arr(refs).filter((r) => typeof r === 'string' && r.startsWith(p)).map((r) => r.slice(p.length))
 
 // 反例の鍵（R3）。指摘の id や文面でなく、照らす先の層・場所・引用（引用が無い機械の指摘は観測した主張）で比べる。

@@ -3,11 +3,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findingsFile, readSelfRun, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { findingsFile, openHandsOf, readSelfRun, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { classify } from '../plugins/loom/skills/loom/scripts/single-hand.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { caseOf, putTestDesign } from './helpers/test-design.mjs'
@@ -63,6 +63,7 @@ function setup(t) {
 const rowsOf = (state) => readSelfRun(state, 'loom').run.rows
 const begin = (s, actor, ...extra) => cli('single-hand', 'begin', '--state', s.state, '--actor', actor, ...extra)
 const record = (s, session, actor, ...extra) => cli('single-hand', 'record', '--state', s.state, '--session', session, '--actor', actor, ...extra)
+const advance = (s) => cli('next', '--state', s.state, '--advance-only')
 const resume = (s, session) => cli('single-hand', 'resume', '--state', s.state, '--session', session)
 
 test('begin は next と同じ手を 1 つだけ開始し、周を進めず、同じ担い手の再送で開始の行を増やさない', (t) => {
@@ -171,7 +172,108 @@ test('検査の手は作り手と同じ担い手を拒み、別の担い手を�
   const re = begin(s3, 'maker-a')
   assert.equal(re.code, 2, JSON.stringify(re))
   assert.equal(re.output.reason, 'round_end_pending')
+  assert.match(re.output.error, /next --advance-only/)
   assert.deepEqual(readTodo(s3.state), todoBefore)
+
+  // 周の終わりだけを進めると、次の周の作る手と検査の手を続けて begin できる。
+  const starts = () => rowsOf(s3.state).filter((r) => r.kind === 'start').length
+  const startsAtEnd = starts()
+  const advanced = advance(s3)
+  assert.equal(advanced.code, 0, JSON.stringify(advanced))
+  assert.deepEqual([advanced.output.action, advanced.output.stage, advanced.output.round, advanced.output.hand], ['advanced', 'test', 2, 1])
+  assert.equal(starts(), startsAtEnd, '次の手を開始しない')
+  assert.deepEqual(advance(s3).output, advanced.output, '流し直しても周を余分に進めない')
+  const m4 = begin(s3, 'maker-a')
+  assert.deepEqual([m4.code, m4.output.action, m4.output.round, m4.output.hand], [0, 'hand', 2, 1], JSON.stringify(m4))
+  assert.equal(record(s3, m4.output.session, 'maker-a').code, 0)
+  assert.equal(begin(s3, 'maker-a').output.reason, 'self_audit')
+  const c4 = begin(s3, 'checker-b')
+  assert.deepEqual([c4.code, c4.output.round, c4.output.hand], [0, 2, 2], JSON.stringify(c4))
+})
+
+test('--advance-only は合格した段の次の段を開始せずに返し、開示する指摘を台帳に残す', (t) => {
+  const s = setup(t)
+  const low = { id: 'F1', layer: 'test', severity: 'low', claim: '軽い指摘', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }
+  let last
+  // 検査ごとに軽い指摘を 1 件出し続け、上限の周で開示して合格させる。
+  for (let i = 0; i < 60; i++) {
+    const b = begin(s, `a${i}`)
+    if (b.output.reason === 'round_end_pending') {
+      last = advance(s)
+      assert.equal(last.output.action, 'advanced', JSON.stringify(last))
+      if (last.output.stage !== 'test') break
+      continue
+    }
+    assert.equal(b.code, 0, JSON.stringify(b))
+    const h = b.output
+    if (h.method === 'llm') {
+      const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [low] }
+      writeChild(s.state, 'audit/stages/test', findingsFile(doc), doc)
+    }
+    assert.equal(record(s, h.session, `a${i}`).code, 0)
+  }
+  assert.deepEqual([last.output.stage, last.output.round, last.output.hand], ['impl', 1, 1])
+  assert.deepEqual(readTodo(s.state).items.filter((i) => ['test', 'impl'].includes(i.stage)).map((i) => i.state), ['passed', 'pending'])
+  const { disclosed_findings: disclosed } = JSON.parse(readFileSync(path.join(s.state, 'loom', 'ledger.json'), 'utf8'))
+  assert.ok(disclosed.length > 0, '開始せずに返すときも、合格で開示する指摘を保存する')
+  assert.equal(begin(s, 'maker-z').output.stage, 'impl')
+})
+
+test('--advance-only は開いている手を開始し直さず、goal の確定前は拒む', (t) => {
+  const s = setup(t)
+  const b = begin(s, 'maker-a').output
+  const before = rowsOf(s.state)
+  assert.deepEqual([advance(s).output.action, advance(s).output.hand], ['advanced', 1])
+  assert.deepEqual(rowsOf(s.state), before)
+  assert.equal(record(s, b.session, 'maker-a').code, 0)
+
+  const g = setup(t)
+  rmSync(path.join(g.state, 'out', 'goal', 'goal.json'))
+  const rows = rowsOf(g.state)
+  assert.equal(advance(g).code, 2)
+  assert.deepEqual(rowsOf(g.state), rows)
+})
+
+test('--advance-only も停止を通常の next と同じ形で返し、停止を解いた後は同じ会話を続けられる', (t) => {
+  const s = setup(t)
+  const b = begin(s, 'maker-a').output
+  cli('config', '--state', s.state, '--max-agents-total', '1')
+  const stopped = advance(s).output
+  assert.equal(stopped.stop, 'limit')
+  assert.deepEqual(cli('next', '--state', s.state).output, stopped)
+  cli('config', '--state', s.state, '--max-agents-total', '400')
+  assert.equal(begin(s, 'maker-a').output.session, b.session)
+  assert.equal(record(s, b.session, 'maker-a').code, 0)
+})
+
+test('通常の next が開始し直した試行は、begin をし直せと案内しない', (t) => {
+  const s = setup(t)
+  const b = begin(s, 'maker-a').output
+  // 停止を挟むと、next は同じ手の開始の行を足す（停止が無ければ再送として足さない）。
+  cli('config', '--state', s.state, '--max-agents-total', '1')
+  assert.equal(cli('next', '--state', s.state).output.stop, 'limit')
+  cli('config', '--state', s.state, '--max-agents-total', '400')
+  assert.equal(cli('next', '--state', s.state).output.action, 'hand')
+  for (const r of [begin(s, 'maker-a'), record(s, b.session, 'maker-a')]) {
+    assert.equal(r.output.reason, 'superseded')
+    assert.doesNotMatch(r.output.error, /begin し直/)
+    assert.match(r.output.error, /通常の口で進めるか、record-hand --cancel/)
+  }
+})
+
+test('begin の途中の中断（開始の行だけが残った状態）からの再送は、今の試行と todo を書き直す', (t) => {
+  const s = setup(t)
+  const parentFile = path.join(s.state, 'out', 'run', 'parent.json')
+  const parentBefore = readFileSync(parentFile, 'utf8')
+  const todoBefore = readTodo(s.state)
+  const b = begin(s, 'maker-a').output
+  writeFileSync(parentFile, parentBefore)
+  writeChild(s.state, 'loom', `todo-${todoBefore.run}.json`, todoBefore)
+  assert.notEqual(JSON.parse(parentBefore).attempt_id, b.attempt)
+  assert.equal(begin(s, 'maker-a').output.replay, true)
+  assert.equal(JSON.parse(readFileSync(parentFile, 'utf8')).attempt_id, b.attempt)
+  assert.equal(readTodo(s.state).items.find((i) => i.stage === 'test').state, 'in_progress')
+  assert.equal(openHandsOf(rowsOf(s.state)).length, 1)
 })
 
 test('開始の後に照らす先が変わった手は stale として拒み、lock が取れなければ infra_error、取消は stop に分ける', (t) => {

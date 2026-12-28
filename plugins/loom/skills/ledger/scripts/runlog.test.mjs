@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import os from 'node:os'
 import path from 'node:path'
 import { KIND, LedgerError, openLedger, readContract } from './api.mjs'
-import { appendRun, listRuns, openHandsOf, openRun, readParentRef, readRun, readSelfRun, removeRunContract, runsParent, unsettledOf, writeRunContract } from './runlog.mjs'
+import { appendRun, childRowsOf, listRuns, openHandsOf, openRun, readParentRef, readRun, readSelfRun, removeRunContract, runsParent, unsettledOf, writeRunContract } from './runlog.mjs'
 import { bytesOf, makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
 // env を渡し忘れた口が既定（process.env）を読んでも本物のホームに書かないよう、この process の既定も一時ディレクトリに向ける。
@@ -589,6 +589,15 @@ test('openHandsOf は attempt と subject の組で手を分ける（同じ subj
     { run: 'R', seq: 4, kind: 'settle', attempt: 'B', ...hand, at: 't4' },
   ]
   assert.deepEqual(openHandsOf(rows).map((h) => [h.attempt, h.seq, h.from]), [['A', 2, 2]])
+})
+
+test('childRowsOf は手の試行の下で、最初の開始より後ろに書かれた子の行だけを返し、受付の行を除く', () => {
+  const row = (seq, kind, attempt, subject = 'design') => ({ run: 'R', seq, kind, attempt, subject })
+  const rows = [
+    row(2, 'child', 'A/design'), row(3, 'start', 'A'), row(4, 'child', 'A/design', 'design:accept'), row(5, 'child', 'A/design'),
+    row(6, 'child', 'AB/design'), row(7, 'child', '-/design'), row(8, 'child', null), row(9, 'settle', 'A/design'), row(10, 'child', 'A/audit'),
+  ]
+  assert.deepEqual(childRowsOf(rows, { attempt: 'A', from: 3 }).map((r) => r.seq), [5, 10])
 })
 
 // ---------------- readRun ----------------

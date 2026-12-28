@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, childRowsOf, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
@@ -15,12 +15,12 @@ import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookInd
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
-  CHECK_VERSION_KEYS, MEANS, PROBE_CUT, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, parseSkip, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  CHECK_VERSION_KEYS, MEANS, PROBE_CUT, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, parseHandSubject, parseSkip, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
 import { goalItemStates, goalItemsOf, itemIn, judgeCompletion } from './completion.mjs'
-import { REFUSALS, actorOf, classify, payloadDigest, payloadOf, selfAuditProblem, sessionId, sessionRefs, sessionRows, sessionView, staleKeys } from './single-hand.mjs'
+import { REFUSALS, actorOf, classify, payloadDigest, payloadOf, selfAuditProblem, sessionId, sessionOf, sessionRefs, sessionRows, sessionView, staleKeys } from './single-hand.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -29,7 +29,7 @@ const PROBE_CLI = path.resolve(path.dirname(CLI_PATH), '../../probe/scripts/prob
 const DOC_LENSES = path.resolve(path.dirname(CLI_PATH), '../../audit/references/doc-lenses.json')
 
 const MULTI = ['input', 'target', 'check', 'skip', 'artifact', 'skip-means']
-const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel']
+const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel', 'advance-only']
 const KNOWN = {
   init: [
     'state', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
@@ -42,7 +42,7 @@ const KNOWN = {
     'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel', 'instruction',
     'probe-result', 'skip-means',
   ],
-  next: ['state'],
+  next: ['state', 'advance-only'],
   correct: ['state', 'id', 'text'],
   approve: ['state', 'id', 'hold'],
   config: ['state', 'max-agents-total'],
@@ -2001,14 +2001,15 @@ function cmdNext(o) {
       const V = snap.todo && L.run_todos && L.run_todos[b.run_id] === snap.todo.run ? reviewView(L, snap) : L
       const changed = changedReviewFiles(V)
       if (changed.length) return changedReviewStop(H, L, snap, b, changed)
-      H.settleOwn({ peerOf, childOf: childOf(L, snap, V.stage_specs) })
+      // --advance-only は手を確定しない。ここで確定すると、single-hand で開始した手に会話と担い手が残らない。
+      if (!o['advance-only']) H.settleOwn({ peerOf, childOf: childOf(L, snap, V.stage_specs) })
     }
-    return nextHand(H, L, snap, stateDir, b)
+    return nextHand(H, L, snap, stateDir, b, { advanceOnly: o['advance-only'] === true })
   }))
 }
 
 // 今の黒板で次に決まるもの（手・周の終わり・停止）。書き込まない。
-function decideNow(H, L, snap, stateDir, todo) {
+function decideNow(H, L, snap, stateDir, todo, maxAgentsTotal = L.config.max_agents_total) {
   const findings = readFindings(stateDir)
   const run = H.runOf('loom')
   const runRows = run ? run.rows : []
@@ -2023,14 +2024,15 @@ function decideNow(H, L, snap, stateDir, todo) {
     currentVersions: (ctx) => computeVersions(V, now, ctx),
     stageSpecs: V.stage_specs,
     agentsTotal: totalAgents(snap),
-    maxAgentsTotal: L.config.max_agents_total,
+    maxAgentsTotal,
     recordProblem: (at) => fullRecordProblem(L, now, at),
   })
   const d = codeWithoutTest(L, now, decided) || haltedHand(decided, { openHands, runRows, snap, stageSpecs: V.stage_specs }) || decided
   return { findings, runRows, now, V, d }
 }
 
-function nextHand(H, L, snap, stateDir, b) {
+// advanceOnly は周の終わりだけを処理し、次の手は開始せずに位置を返す（続きを single-hand の begin が開始する）。
+function nextHand(H, L, snap, stateDir, b, { advanceOnly = false } = {}) {
   if (b.ended) {
     return {
       ended: true,
@@ -2046,6 +2048,7 @@ function nextHand(H, L, snap, stateDir, b) {
 
   // goal が進めてよい状態でなければ goal を先に呼ぶ。
   if (!goalReady(snap.goal, snap.goalStatus)) {
+    if (advanceOnly) throw new LedgerError('goal が確定していないので進める周が無い（--advance-only を付けずに next を流す）')
     const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
     const r = H.record({ kind: 'start', stage: 'goal', round: L.cycle, subject: goalSubject(H), state: 'started', versions, refs: ['skill:goal'] })
     H.setAttempt(r.attempt)
@@ -2181,6 +2184,11 @@ function nextHand(H, L, snap, stateDir, b) {
     }
 
     // d.action === 'hand'
+    if (advanceOnly) {
+      L.stopped = null
+      persist(H, L, { ...snap, todo })
+      return { ok: true, action: 'advanced', run_id: b.run_id, todo_run: todo.run, stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, subkind: d.subkind }
+    }
     return issueHand(H, L, snap, stateDir, b, { todo, d, runRows, V, now })
   }
 }
@@ -2201,17 +2209,18 @@ function issueHand(H, L, snap, stateDir, b, { todo, d, runRows, V, now }, extraR
   if (d.hand === 'probe') {
     probe = issueProbe(H, L, snap, stateDir, d, runRows, firstStartSeq(runRows, { stage: d.stage, subject: d.subject }, r.seq), b.run_id)
   }
-  const curItem = todo.items.find((i) => i.stage === d.stage)
-  if (curItem && curItem.state === 'pending') {
-    todo = {
-      ...todo,
-      items: todo.items.map((i) => (i.stage === d.stage ? { stage: i.stage, state: 'in_progress' } : i)),
-    }
-    H.writeContract(`todo-${todo.run}.json`, todo)
-  }
+  const started = markStarted(H, L, snap, todo, d)
+  return describeHand(H, L, snap, b, { todo: started, d, V, now, probe }, extraRefs.length ? r.attempt : null)
+}
+
+// 開始した手の段を in_progress にし、停止の記録を消す。何度流しても同じ状態になる。
+function markStarted(H, L, snap, todo, d) {
+  const pending = todo.items.some((i) => i.stage === d.stage && i.state === 'pending')
+  const started = pending ? { ...todo, items: todo.items.map((i) => (i.stage === d.stage ? { stage: i.stage, state: 'in_progress' } : i)) } : todo
+  if (pending) H.writeContract(`todo-${todo.run}.json`, started)
   L.stopped = null
-  persist(H, L, { ...snap, todo })
-  return describeHand(H, L, snap, b, { todo, d, V, now, probe }, extraRefs.length ? r.attempt : null)
+  persist(H, L, { ...snap, todo: started })
+  return started
 }
 
 function describeHand(H, L, snap, b, { todo, d, V, now, probe }, attempt) {
@@ -2460,10 +2469,10 @@ function singleBegin(H, L, snap, stateDir, b, o) {
   const { todo } = board
   const { runRows, now, V, d } = decideNow(H, L, snap, stateDir, todo)
   if (d.stop === 'complete') refuse(REFUSALS.notReady, '完了の照合には next を使う')
-  if (d.action === 'round_end') refuse(REFUSALS.roundEnd, `段 ${d.stage} の周の終わり（${d.outcome}）が先に要る。single-hand は周を進めない（next を流す）`)
+  if (d.action === 'round_end') refuse(REFUSALS.roundEnd, `段 ${d.stage} の周の終わり（${d.outcome}）が先に要る。single-hand は周を進めない（next --advance-only を流してから begin する）`)
   if (d.action === 'stop') {
     const start = runRows.findLast((r) => r.kind === 'start' && r.subject === d.subject && r.stage === d.stage && r.round === d.round)
-    const session = start?.refs.find((ref) => ref.startsWith('single:'))?.slice(7)
+    const session = sessionOf(start)
     return { ...d, ok: true, run_id: b.run_id, ...(session ? { session, attempt: start.attempt } : {}) }
   }
   if (d.hand === 'probe') refuse(REFUSALS.probe, `段 ${d.stage} の次は probe の手。single-hand は probe を流さない（next を使う）`)
@@ -2475,24 +2484,30 @@ function singleBegin(H, L, snap, stateDir, b, o) {
   if (self) refuse(REFUSALS.selfAudit, self)
   const id = sessionId({ run_id: b.run_id, stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, subkind: d.subkind, subject: d.subject })
   const seen = sessionRows(runRows, id)
-  if (!seen.start && openHandsOf(runRows).some((row) => row.subject.startsWith('e') && row.subject.includes(':hand'))) {
+  if (!seen.start && openHandsOf(runRows).some((row) => parseHandSubject(row.subject))) {
     refuse(REFUSALS.conflict, '未確定の手があるため別の手を開始できない')
   }
   if (seen.settle) refuse(REFUSALS.recorded, `この手（${d.subject}）は single-hand で確定済み。完了した生成を流し直さない`, { session: id })
   if (seen.start) {
     if (staleKeys(seen.start.versions, d.versions, d.hand).length) refuse(REFUSALS.stale, '開始した版と異なる。入力を戻すか run を取り消してやり直す')
-    if (superseded(runRows, seen.start)) refuse(REFUSALS.superseded, '開始した試行は既に移った')
+    if (superseded(runRows, seen.start)) refuse(REFUSALS.superseded, SUPERSEDED_ADVICE)
     if (actorOf(seen.start) !== actor) refuse(REFUSALS.conflict, `この手（${d.subject}）は担い手 ${actorOf(seen.start)} が開始済み`, { session: id })
-    const state = progressOf(seen.start, runRows, snap, V)
-    return { ...describeHand(H, L, snap, b, { todo, d, V, now }, seen.start.attempt), action: 'resume', state, replay: true, session: id, actor }
+    // 開始の行だけが残った中断からの再送でも、子の行がこの試行に結び付き、todo が開始済みになるよう書き直す。
+    H.setAttempt(seen.start.attempt)
+    const started = markStarted(H, L, snap, todo, d)
+    const state = progressOf(L, seen.start, runRows, now, V)
+    return { ...describeHand(H, L, snap, b, { todo: started, d, V, now }, seen.start.attempt), action: 'resume', state, replay: true, session: id, actor }
   }
   const out = issueHand(H, L, snap, stateDir, b, { todo, d, runRows, V, now }, sessionRefs({ id, actor }))
   return { ...out, session: id, actor }
 }
 
-// 子の complete だけが残った場合、呼び手には再生成でなく結果の記録を求める。
-function progressOf(start, rows, snap, V) {
-  return settlingRows({ start, rows, snap, stageSpecs: V.stage_specs }).length ? 'awaiting_record' : 'begun'
+const SUPERSEDED_ADVICE = '開始した試行は通常の next か record-hand で移ったか確定した。この会話では続けられないので、通常の口で進めるか、record-hand --cancel で run を取り消してやり直す'
+
+// 子の complete だけが残った場合、呼び手には再生成でなく結果の記録を求める。確定できるかは next の自動確定と同じ childOf で決める。
+function progressOf(L, start, rows, snap, V) {
+  const hand = openHandsOf(rows).find((h) => h.seq === start.seq)
+  return childOf(L, snap, V.stage_specs)({ hand, start, rows: childRowsOf(rows, hand) }).length ? 'awaiting_record' : 'begun'
 }
 
 function superseded(rows, start) {
@@ -2525,12 +2540,13 @@ function pendingHand(H, L, snap, stateDir, b, rows, view, id, start) {
   const current = computeVersions(reviewView(L, now), now, { ...view, check: singleCheckOf(view) })
   const drift = staleKeys(view.versions, current, view.hand)
   if (drift.length) return { ...identity, state: 'stale', stale: drift }
-  const { d, V } = decideNow(H, L, snap, stateDir, todo)
+  // 開始済みの手の確認と記録は何も起動しないので、起動数の上限で止めない。
+  const { d, V } = decideNow(H, L, snap, stateDir, todo, Infinity)
   if (d.action === 'stop' && d.stop !== 'complete') return { ...identity, ...d, ok: true }
   if (d.action !== 'hand' || d.stage !== view.stage || d.subject !== view.subject || d.round !== view.round) {
     return { ...identity, state: 'superseded' }
   }
-  return { ...identity, state: progressOf(start, rows, snap, V) }
+  return { ...identity, state: progressOf(L, start, rows, now, V) }
 }
 
 function singleRecord(H, L, snap, stateDir, b, o) {
@@ -2550,7 +2566,7 @@ function singleRecord(H, L, snap, stateDir, b, o) {
     return { ...recordedView(id, view, settle), replay: true }
   }
   if (actor !== view.actor) refuse(REFUSALS.conflict, `会話 ${id} の担い手は ${view.actor}（${actor} は記録できない）`)
-  if (superseded(rows, start)) refuse(REFUSALS.superseded, `会話 ${id} の後に別の手が開始された（試行が移った）。begin し直す`)
+  if (superseded(rows, start)) refuse(REFUSALS.superseded, `会話 ${id}: ${SUPERSEDED_ADVICE}`)
   const self = selfAuditProblem(rows, { ...view, actor })
   if (self) refuse(REFUSALS.selfAudit, self)
   const pending = pendingHand(H, L, snap, stateDir, b, rows, view, id, start)

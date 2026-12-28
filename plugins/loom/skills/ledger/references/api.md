@@ -195,7 +195,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`beforeFile`・`afterFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録、`beforeFile` は `VERIFY_BEFORE`、`afterFile` は `VERIFY_AFTER` の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
-| `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
+| `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`childRowsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・手の子の行・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は出来事に持たない。
 
@@ -724,6 +724,8 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 `unsettledOf(rows)` は、`start` の行のうち、その行より後ろに同じ `attempt`・`subject`・出来事の回（`occurrence`）の `settle` の行が無いものを `seq` の順に `{ attempt, subject, stage, round, at, seq }` で返す。担当の粒度は `attempt`（呼び出し）と `subject`（`<worker>:<task>`）の組。`reject` は確定に数えない。成否の欄を付けない。
 
 `openHandsOf(rows)` は、同じ `attempt`・`subject` の最後の `start` の行が未確定の手を、その `seq` の順に `{ attempt, subject, stage, round, at, seq, from }` で返す（`seq`・`at` は最後の `start`、`from` は最初の `start` の `seq`）。再開の後に始め直した手では前の区間の `start` が `unsettledOf` に残り続けるので、手が閉じたかはこちらで見る。
+
+`childRowsOf(rows, hand)` は、`openHandsOf` が返した手 `hand` の試行の下で `from` より後ろに書かれた子の行（`child`。受付の行を除く）を返す。`settleOwn` が `childOf` に渡す行と同じ。
 
 `end` の行は `last_settled`（最後の `settle` の行の `seq` か null）を持つ。`readRun(dir) → { run_id, run_kind, started_at, rows, unsettled, stopped, ended, end, last_settled, tracked }`（`tracked` は下の「未解決事項の行」）。読めないときの cause は下の「持ち主ごとの記録の規則」の決め方による。改行の無い末尾の行は読み飛ばす。
 

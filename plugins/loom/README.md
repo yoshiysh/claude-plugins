@@ -200,8 +200,8 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 - `--stage`、`--hand`、`--subkind`、`--entry`、`--round` を指定すると、現在の手と違う場合に拒否します。
 - `session` は run、手、試行を識別します。開始時の版と担い手は台帳に残ります。呼び出し元は作成者と検証者に別々の実行環境と一貫した `--actor` を割り当ててください。CLI は識別子を比較しますが、本人確認は行いません。
 - 同じ `record` を再送しても確定行は一つです。結果の分類と指摘を確定時のまま返します。検査ごとの証拠は通常の `record-hand` と同じ形式です。検査の途中で `--target-files` や `--layer-files` を差し替えることはできません。
-- 中断後は `resume` で確認してください。`recorded` は確定済み、`awaiting_record` は子の完了を確認済みで記録待ちです。`begun` は開始済みで、外部の実行状況を確認する必要があります。開始を再送した場合も `action: resume` は新規の起動指示ではありません。
-- `stale` は入力の版が変わった状態です。元の版を復元するか、run を取り消して準備し直します。`superseded` は試行が移った状態です。通常の `next` や `record-hand` と同じ手を並行して進めないでください。
+- 中断後は `resume` で確認してください。`recorded` は確定済み、`awaiting_record` は子の完了を確認済みで記録待ちです（検査の指摘の書き出しが済んでいなければ、`record` は `mismatch` で拒否します）。`begun` は開始済みで、外部の実行状況を確認する必要があります。開始を再送した場合も `action: resume` は新規の起動指示ではありません。
+- `stale` は入力の版が変わった状態です。元の版を復元するか、run を取り消して準備し直します。`superseded` は、今進める手がこの会話の手ではない状態です。前の手の成果物を変えたことが原因なら、元に戻せば続けられます。通常の `next` か `record-hand` で試行が移ったか確定したことが原因なら、通常の口で進めるか、run を取り消します。通常の `next` や `record-hand` と同じ手を並行して進めないでください。
 
 | class | 意味 |
 |---|---|
@@ -210,9 +210,14 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 | `question` | 子が質問で停止中。回答後に同じ試行を確認する |
 | `stop` | 明示的な取消などによる停止 |
 | `infra_error` | ロック競合、台帳の不整合など |
-| `refused` | 版の不一致、自己監査、競合など。理由は reason または state に示す |
+| `refused` | 版の不一致、自己監査、競合など。理由は、エラー終了なら `error`（種類を持つ拒否は `reason` にも）、`resume` が返す版の不一致と試行の交代なら `state` に示す |
 
-一度に扱えるのは一手です。周の終わりや probe、最終判定は単体の `next` に委ねます。
+一度に扱えるのは一手です。`begin` が `round_end_pending` を返したら、`next --advance-only` を流してから `begin` し直してください。
+`--advance-only` は周の終わりだけを処理し、次の手を開始も確定もせずに `action: advanced` とその位置を返します。`--advance-only` を付けない `next` は次の手まで開始するので、その手を `begin` できなくなります。
+最後の段が合格したときは、単体の `next` と同じく最終判定まで行い、停止や完了を返します（完了なら run を終えます）。次が probe の手なら、単体の `next` で開始します。
+
+起動数が上限に達すると `begin` は停止（`stop: limit`）を返しますが、開始済みの手の `resume` と `record` は続けられます。
+
 明示的な取消は `record-hand --cancel` で行います。作成者が記録されていない手の自己監査は判別できないため、対になる検査は拒否します。
 
 ## 構成

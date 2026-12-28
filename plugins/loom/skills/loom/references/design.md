@@ -40,7 +40,7 @@
   - 完全な ID は、直前に英数字・`_`・`.`・`/`・`-` が無く、直後にも英数字・`_`・`/`・`-` が無いもの。直後の `.` の連なりは、その後に英数字・`_`・`/`・`-` が続くときだけ ID の続きとみなす。
   - 対象外の節は理由とともに報告に出す。その意味は loom が判じないので、独立のレビューで確かめる。
 - 進行・設定・照会:
-  - `next --state <stateDir>`: 次の手か停止を返す。終わった run（`complete`・`failed`・`cancelled`）の後は `ended: true` と同じ停止を返し、何も記録しない。続けるのは `expand-todo`。
+  - `next --state <stateDir>`: 次の手か停止を返す。終わった run（`complete`・`failed`・`cancelled`）の後は `ended: true` と同じ停止を返し、何も記録しない。続けるのは `expand-todo`。`--advance-only` を付けると、開いている手を確定せず、周の終わりだけを処理し、次の手を開始せずに `action: "advanced"` と手の位置を返す（続きを `single-hand begin` で開始するときに使う。停止の返し方は同じ。goal が確定する前は拒む）。
   - `config --state <stateDir> --max-agents-total <N>`: 上限を変える。終わった run の停止の記録は変えない。
   - `status --state <stateDir>`: 全体の状態を返す。台帳を読めなければ拒む。
   - run の記録か台帳を読み書きできないと、`status` を除く命令は `blocked`（`run_record_failed`・`run_ref_missing`・`run_ref_broken`・`ledger_load`）を返す。`ledger_load` は、台帳が無い・JSON として読めない・全スキル共通の枠に合わない・mode で始めた台帳のとき。loom だけの欄の形が合わない台帳は、終了状態 2 で拒む。

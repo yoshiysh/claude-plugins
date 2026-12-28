@@ -3,7 +3,7 @@
 import { canon } from '../../ledger/scripts/api.mjs'
 import { sha16 } from './loom-core.mjs'
 import { HEAVY_SEVERITIES } from './playbooks.mjs'
-import { CHECK_VERSION_KEYS, MAKER_VERSION_KEYS } from './stage-driver.mjs'
+import { CHECK_VERSION_KEYS, MAKER_VERSION_KEYS, handPrefix, parseHandSubject, refVal } from './stage-driver.mjs'
 
 export const REFUSALS = Object.freeze({
   conflict: 'conflict',
@@ -19,10 +19,10 @@ export const REFUSALS = Object.freeze({
 })
 
 const arr = (x) => (Array.isArray(x) ? x : [])
-const refVal = (refs, p) => { const x = arr(refs).find((r) => typeof r === 'string' && r.startsWith(p)); return x === undefined ? null : x.slice(p.length) }
 
 export const sessionId = ({ run_id, stage, entry, round, hand, subkind, subject }) => sha16(canon({ run_id, stage, entry, round, hand, subkind, subject }))
 export const sessionRefs = ({ id, actor }) => [`single:${id}`, `actor:${actor}`]
+export const sessionOf = (row) => refVal(row && row.refs, 'single:')
 export const actorOf = (row) => refVal(row && row.refs, 'actor:')
 export const payloadOf = (row) => refVal(row && row.refs, 'payload:')
 
@@ -36,17 +36,17 @@ export function payloadDigest(fields, readText) {
 
 // その会話の開始の行と確定の行。
 export function sessionRows(rows, id) {
-  const mine = arr(rows).filter((r) => arr(r.refs).includes(`single:${id}`))
+  const mine = arr(rows).filter((r) => sessionOf(r) === id)
   return { start: mine.find((r) => r.kind === 'start') || null, settle: mine.find((r) => r.kind === 'settle') || null }
 }
 
 export function sessionView(start) {
-  const m = /^e(\d+):hand(\d+):/.exec(start.subject || '')
+  const at = parseHandSubject(start.subject)
   return {
     stage: start.stage,
-    entry: m ? Number(m[1]) : null,
+    entry: at ? at.entry : null,
     round: start.round,
-    hand: m ? Number(m[2]) : null,
+    hand: at ? at.hand : null,
     subkind: refVal(start.refs, 'subkind:'),
     subject: start.subject,
     attempt: start.attempt,
@@ -66,7 +66,7 @@ export function staleKeys(begun, current, hand) {
 export function selfAuditProblem(rows, { stage, entry, round, hand, actor }) {
   if (hand !== 2 && hand !== 4) return null
   const maker = hand - 1
-  const made = arr(rows).filter((r) => r.kind === 'settle' && r.stage === stage && r.round === round && typeof r.subject === 'string' && r.subject.startsWith(`e${entry}:hand${maker}:`))
+  const made = arr(rows).filter((r) => r.kind === 'settle' && r.stage === stage && r.round === round && typeof r.subject === 'string' && r.subject.startsWith(handPrefix({ entry, hand: maker })))
   if (!made.length) return null
   const actors = made.map(actorOf)
   if (actors.some((a) => a === null)) return `手 ${maker} の担い手が記録に無いので、手 ${hand} が自分の成果物を検査していないと確かめられない`
