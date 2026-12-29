@@ -7,15 +7,15 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, childRowsOf, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, beforeFile, canon, caseCoverageProblems, checkRunRow, childRowsOf, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
-import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
+import { CHECK_NEEDS, HAND1_DESIGN_PATHS, HEAVY_SEVERITIES, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
-  CHECK_VERSION_KEYS, MEANS, PROBE_CUT, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, parseHandSubject, parseSkip, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  CHECK_VERSION_KEYS, MEANS, PROBE_CUT, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, parseHandSubject, parseSkip, probeBundleId, probeSubject, refVal, reorderSubject, resolveTestFailureFinding, reworkSubject,
   coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
@@ -797,6 +797,77 @@ function fullRecordProblem(L, snap, { stage, entry, round, check }) {
   const now = hashFiles(rec.files.map((f) => absIn(L, f)))
   const changed = rec.files.filter((f) => now[absIn(L, f)] !== f.hash).map((f) => f.path)
   return changed.length ? `verify が照らした後にファイルが変わった: ${changed.join('・')}` : null
+}
+
+// ---------------- single-hand の test の手 4 の before の証拠（#529） ----------------
+
+// verify の before が照らすケース（verify-core の casesRun と同じ集合: test の契約の tests_hash から、どれかの単位の test_uses を除いたファイルを持つ単位のケース）。
+function beforeCasesOf(design, testStatus) {
+  const units = listOf(design && design.units)
+  const uses = new Set(units.flatMap((u) => listOf(u.test_uses)))
+  return listOf(testStatus && testStatus.units).flatMap((s) => {
+    const files = listOf(s.tests_hash).filter((x) => !uses.has(x.path))
+    const u = units.find((x) => x.id === s.id)
+    return files.length && u ? listOf(u.cases).map((c) => ({ unit: u.id, id: c.id, before: c.before, files })) : []
+  })
+}
+
+// 確定してよくない理由（無ければ空）。record は VERIFY_BEFORE、findings は手の指摘（null なら確定後の照らし直しで、行と今の設計の対応だけを見る）。
+// VERIFY_BEFORE は落ちた行だけを持つので、指摘 0 件の確定では、ケースとファイルの実行を記録から全て数える。反例の指摘があれば、行の対応だけで反例を残す。
+export function beforeEvidenceProblems({ at, record, design, testStatus, verifyStatus, findings = null }) {
+  const name = `out/verify/stages/test/${beforeFile(at)}`
+  if (!record) return [`verify の before の記録（${name}）が無い`]
+  if (record.run !== at.run || record.entry !== at.entry || record.round !== at.round) return [`${name} の run・入り・周が手と違う`]
+  if (!design || !testStatus) return [`テストの設計か test の契約が無いので、${name} のケースを照らせない`]
+  const cases = beforeCasesOf(design, testStatus)
+  const problems = []
+  for (const r of record.rows) {
+    const c = cases.find((x) => x.unit === r.unit && x.id === r.id)
+    if (!c || !c.files.some((f) => f.path === r.path)) problems.push(`${name} の行（単位 ${r.unit}・ケース ${r.id}・${r.path}）が今のテストの設計に無い`)
+  }
+  if (findings === null || problems.length || findings.some((f) => HEAVY_SEVERITIES.includes(String(f && f.severity).toLowerCase()))) return problems
+  const rowsOf = (c) => record.rows.filter((r) => r.unit === c.unit && r.id === c.id)
+  for (const c of cases) {
+    const rows = rowsOf(c)
+    if (rows.some((r) => r.state === 'error')) problems.push(`ケース ${c.id} がテスト自体のエラーで落ちたのに指摘が無い`)
+    if (c.before === 'pass' && rows.some((r) => r.state === 'fail')) problems.push(`before: pass のケース ${c.id} が落ちたのに指摘が無い`)
+    if (c.before === 'fail' && !rows.some((r) => r.state === 'fail')) problems.push(`before: fail のケース ${c.id} の落ちた行が ${name} に無く、指摘も無い（未実行・未収集・skip を指摘 0 件で通さない）`)
+  }
+  const run = verifyStatus && verifyStatus.before
+  const files = [...new Map(cases.flatMap((c) => c.files.map((f) => [`${c.unit}\0${f.path}`, { unit: c.unit, ...f }]))).values()]
+  if (!run || !run.readable) problems.push('verify の status に読める before の結果が無い')
+  else {
+    for (const f of files) {
+      const r = run.results.find((x) => x.unit === f.unit && x.path === f.path && x.hash === f.hash)
+      if (!r || r.ok !== true) problems.push(`${f.path} の実装の前の結果が ${r ? (r.ok === null ? '無い' : '期待と違うのに指摘が無い') : '今のテストの版で無い'}`)
+    }
+  }
+  return problems
+}
+
+// 手 at（test の手 4 の before）の証拠を黒板から読んで照らす。契約の形が壊れていれば読めないことを理由にする。
+function beforeEvidenceAt(stateDir, at, findings = null) {
+  const read = (kind, opts) => { try { return { data: readContract(stateDir, kind, opts) } } catch (e) { if (e instanceof LedgerError) return { problem: e.message }; throw e } }
+  const parts = { record: read(KIND.VERIFY_BEFORE, { stage: 'test', file: beforeFile(at) }), design: read(KIND.TEST_DESIGN), testStatus: read(KIND.TEST_STATUS), verifyStatus: findings === null ? { data: null } : read(KIND.VERIFY_STATUS) }
+  const broken = Object.values(parts).filter((p) => p.problem).map((p) => p.problem)
+  if (broken.length) return broken
+  return beforeEvidenceProblems({ at, findings, ...Object.fromEntries(Object.entries(parts).map(([k, p]) => [k, p.data])) })
+}
+const isBeforeHand = (v) => v.stage === 'test' && Number(v.hand) === 4 && v.subkind === 'machine:before'
+
+// 今の run で single-hand が最後に確定した test の手 4 の before（無ければ null）。
+function settledBeforeOf(rows) {
+  const row = rows.findLast((r) => r.kind === 'settle' && sessionOf(r) && r.stage === 'test' && parseHandSubject(r.subject)?.hand === 4 && refVal(r.refs, 'subkind:') === 'machine:before')
+  return row ? { entry: parseHandSubject(row.subject).entry, round: row.round } : null
+}
+
+// 軽い指摘を開示して周が終わっても、外部からの実装開始にはテストの実行証拠が要る。
+function implementationPrerequisites(stateDir, todo, rows, hand) {
+  if (hand.stage !== 'impl' || hand.hand !== 3 || !todo.items.some((i) => i.stage === 'test' && i.state === 'passed')) return []
+  const at = settledBeforeOf(rows)
+  if (!at) return ['実装の生成の前に test の手 4 の before を確定する必要がある']
+  const problems = beforeEvidenceAt(stateDir, { run: todo.run, ...at })
+  return problems.map((p) => `実装の生成の前に、確定した test の手 4 の before（入り ${at.entry}・周 ${at.round}）の証拠が今の黒板と合わない: ${p}`)
 }
 
 // 照らす先のテストを外した run（文書だけの依頼）で、設計にコードの単位があるときの停止。無ければ null。
@@ -1736,6 +1807,8 @@ function recordHandIn(H, o, stateDir, single = null) {
       const rec = reviewHand ? findCheckRecord(readFindings(stateDir), { run: todo.run, stage, entry, round, hand, check: checkName }) : null
       if (reviewHand && (!rec || rec.data.method !== method)) refuse(REFUSALS.mismatch, 'この検査の指摘記録が無い')
       const findings = rec?.data.findings ?? []
+      const before = isBeforeHand({ stage, hand, subkind }) ? beforeEvidenceAt(stateDir, { run: todo.run, entry, round }, findings) : []
+      if (before.length) refuse(REFUSALS.stale, `段 test の手 4 の before を確定できない: ${before.join(' / ')}（verify の stage-before と write-findings --check before から流し直す）`, { problems: before })
       // 確定後に指摘ファイルが更新されても、再送はその試行の判定を返す。
       const result = { class: classify({ ok: true }, findings), findings }
       refs.push(...sessionRefs(single), `payload:${single.digest}`, `single-result:${JSON.stringify(result)}`)
@@ -2496,6 +2569,8 @@ function singleBegin(H, L, snap, stateDir, b, o) {
     return { ...d, ok: true, run_id: b.run_id, ...(session ? { session, attempt: start.attempt } : {}) }
   }
   if (d.hand === 'probe') refuse(REFUSALS.probe, `段 ${d.stage} の次は probe の手。single-hand は probe を流さない（next を使う）`)
+  const before = implementationPrerequisites(stateDir, todo, runRows, d)
+  if (before.length) refuse(REFUSALS.stale, before.join(' / '), { problems: before })
   for (const k of SINGLE_KEYS) {
     const v = d[k]
     if (o[k] !== undefined && String(o[k]) !== String(v)) refuse(REFUSALS.mismatch, `--${k} ${o[k]} は今決まる手（${k} ${v}）と違う`)
@@ -2560,6 +2635,12 @@ function pendingHand(H, L, snap, stateDir, b, rows, view, id, start) {
   const current = computeVersions(reviewView(L, now), now, { ...view, check: singleCheckOf(view) })
   const drift = staleKeys(view.versions, current, view.hand)
   if (drift.length) return { ...identity, state: 'stale', stale: drift }
+  const prerequisites = implementationPrerequisites(stateDir, todo, rows, view)
+  if (prerequisites.length) return { ...identity, state: 'stale', stale: [], problems: prerequisites }
+  // verify が before の指摘を書いた後は、行の記録と照らす（書く前の begun は照らさない）。
+  const rec = isBeforeHand(view) ? findCheckRecord(readFindings(stateDir), { run: todo.run, stage: 'test', entry: view.entry, round: view.round, hand: 4, check: 'before' }) : null
+  const before = rec ? beforeEvidenceAt(stateDir, { run: todo.run, entry: view.entry, round: view.round }, listOf(rec.data.findings)) : []
+  if (before.length) return { ...identity, state: 'stale', stale: [], problems: before }
   // 開始済みの手の確認と記録は何も起動しないので、起動数の上限で止めない。
   const { d, V } = decideNow(H, L, snap, stateDir, todo, Infinity)
   if (d.action === 'stop' && d.stop !== 'complete') return { ...identity, ...d, ok: true }
@@ -2603,7 +2684,7 @@ function singleRecord(H, L, snap, stateDir, b, o) {
   if (self) refuse(REFUSALS.selfAudit, self)
   const pending = pendingHand(H, L, snap, stateDir, b, rows, view, id, start)
   if (pending.stop) return pending
-  if (!['begun', 'awaiting_record'].includes(pending.state)) refuse(pending.state, '手の版または試行が開始時と違う', { problems: pending.stale })
+  if (!['begun', 'awaiting_record'].includes(pending.state)) refuse(pending.state, pending.problems ? `段 test の手 4 の before の証拠が合わない: ${pending.problems.join(' / ')}` : '手の版または試行が開始時と違う', { problems: pending.problems ?? pending.stale })
   const out = recordHandIn(H, fields, stateDir, { id, actor, digest, view })
   if (out.stop) return out
   const saved = sessionRows(H.runOf('loom').rows, id).settle
@@ -2613,7 +2694,12 @@ function singleRecord(H, L, snap, stateDir, b, o) {
 
 function singleResume(H, L, snap, stateDir, b, o) {
   const { id, rows, start, settle, view } = singleSession(H, o)
-  if (settle) return { ...recordedView(id, view, settle), state: 'recorded' }
+  if (settle) {
+    const todo = readTodo(stateDir)
+    const before = isBeforeHand(view) && todo ? beforeEvidenceAt(stateDir, { run: todo.run, entry: view.entry, round: view.round }) : []
+    if (before.length) return { ...recordedView(id, view, settle), state: REFUSALS.stale, class: 'refused', problems: before }
+    return { ...recordedView(id, view, settle), state: 'recorded' }
+  }
   if (superseded(rows, start)) return { ok: true, session: id, state: REFUSALS.superseded, ...view }
   return { ok: true, ...pendingHand(H, L, snap, stateDir, b, rows, view, id, start) }
 }

@@ -144,6 +144,14 @@ JSON
 
 段の並び、照らす先、検査、担うスキル、流し直す版（`rerunOn`）、`probe` の打ち切りの理由の値（`when`）などは、段の定義（`playbooks.mjs`）と `next` の決め方（`stage-driver.mjs`）から導きます。役割の名前、手の並び、成果の層と証拠をどの手が書くかの割り当て、`probe` の手、最後の段から `reorder_limit` を除く規則、独立性の要求などは、目録が直接書いています。
 
+test と impl の検査の手の `requires` は、その検査が確かめるのに要る証拠です（他の段の手と設計・生成の手は `null`）。テストを流す検査（`before`・`full`・`repro`）と `test_ownership` は検査が読むものから導きます。impl の手 4 の残りの検査は、照らす先（basis）に test を持つ段の生成の後の手なので `test_design` とします。
+
+| 値 | 要る証拠 | 手 |
+|---|---|---|
+| `spec` | 仕様と手の対象だけ | test・impl の手 2 |
+| `test_design` | テストの設計の契約かテストのファイル | `test_ownership`、impl の手 4 の `impl_ownership`・LLM・`goal_coverage` |
+| `test_run` | テストを流した結果 | `before`・`full`・`repro`、test の手 4 の LLM（before の記録を参照に読む） |
+
 `independence.separateContext` は、設計・生成の担当と別の context で検査することを LLM の検査の手に求める印です。実行者がそうしたかは確かめていません。`method` が `machine` の検査（`machine:repro` を含む）には要求を定めていないので `null` です。独立でなくてよいという判断ではありません。
 
 ```sh
@@ -219,6 +227,19 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 起動数が上限に達すると `begin` は停止（`stop: limit`）を返しますが、開始済みの手の `resume` と `record` は続けられます。
 
 明示的な取消は `record-hand --cancel` で行います。作成者が記録されていない手の自己監査は判別できないため、対になる検査は拒否します。
+
+#### test と impl の段
+
+impl の設計（`out/design/design.json`）を test の段より先に作っておいても（設計草稿先行）、impl の手 1 で記録した後に手 2 の `design_spec`・`design_trace`・LLM が改めて確かめます。手 4 には test 先行と同じ証拠が要ります。どの手にどの証拠が要るかは目録の `requires` で確かめられます。
+
+- 草稿を作った担い手は、その草稿を確かめる手を担えません（`self_audit`）。
+- テストの設計が変わると、それに依存する test の手 4 は `superseded` になり、`next` は手 2 から照らし直します。仕様だけで確かめる impl の手 2 は、テストの設計の変化では失効しません。
+- 外部実行では `before` の確定時に、該当する周の実行記録とテストの版・ケースを照合します。テストの段を通った場合、`before` が未確定なら実装の手 3 は開始できません。実行記録の欠落は再開時にも検出します。
+
+限界:
+
+- impl の照らす先（basis）はテストのファイルを含みます。そのため、テストのファイルが変わると、仕様だけで確かめる impl の手 2 も `stale` になります。
+- 草稿を実際に誰が書いたかは判別しません。担い手は `--actor` の識別子だけで比べます。
 
 #### PRD と仕様の段
 
