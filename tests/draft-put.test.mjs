@@ -332,3 +332,41 @@ test('init --stage は DRAFT_STATUS に段を書き、段の無い run は stage
   // begin が status を読み直して書くので、欄の無い旧い形も schema を通る。
   assert.equal(run('begin', '--state', ctx2.state).code, 0)
 })
+
+const statusOf = (ctx) => readContract(ctx.state, KIND.DRAFT_STATUS)
+const okRun = (...args) => {
+  const r = run(...args)
+  assert.equal(r.code, 0, r.err)
+  return r.json
+}
+
+test('段の run は put の結果と report を DRAFT_STATUS に残し、put のし直しは report を、rework は両方を null に戻す', (t) => {
+  const ctx = drafted(t, { initExtra: ['--stage', 'prd'] })
+  const at = ['--state', ctx.state]
+  const { audited_digest: digest } = okRun('mark-audited', ...at)
+  // 保存の前の report は、監査済みでも status を変えない。
+  const before = statusOf(ctx)
+  okRun('report', ...at)
+  assert.deepEqual(statusOf(ctx), before)
+  const put = okRun('put', ...at)
+  assert.deepEqual(statusOf(ctx).saved, { digest, repo: ctx.repo, written: put.written, removed: put.removed, formal_models: [] })
+  assert.equal(statusOf(ctx).report, null)
+  const rep = okRun('report', ...at)
+  assert.deepEqual([statusOf(ctx).report.digest, statusOf(ctx).report.sha256, statusOf(ctx).report.markdown], [digest, rep.sha256, readFileSync(rep.path, 'utf8')])
+  okRun('put', ...at)
+  assert.deepEqual([statusOf(ctx).saved.digest, statusOf(ctx).report], [digest, null])
+  okRun('report', ...at)
+  assert.equal(statusOf(ctx).report.digest, digest)
+  okRun('rework', ...at, '--unit', 'U-1')
+  assert.deepEqual([statusOf(ctx).saved, statusOf(ctx).report], [null, null])
+})
+
+test('段の無い run の put・report・rework は DRAFT_STATUS に saved・report の欄を作らない', (t) => {
+  const ctx = drafted(t)
+  const at = ['--state', ctx.state]
+  okRun('mark-audited', ...at)
+  for (const step of [['put'], ['report'], ['rework', '--unit', 'U-1']]) {
+    okRun(step[0], ...at, ...step.slice(1))
+    assert.deepEqual(Object.keys(statusOf(ctx)).filter((k) => ['saved', 'report'].includes(k)), [], step[0])
+  }
+})

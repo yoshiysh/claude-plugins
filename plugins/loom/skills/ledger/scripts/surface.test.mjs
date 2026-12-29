@@ -43,7 +43,7 @@ const EXPECTED = {
     // 実装の設計とテストの設計に共通の、効く先の id と、単位とファイルの割り当ての規則。
     'coverIds', 'unitFileProblems',
     // 仕様の ID の形と宣言行（design と test の設計の照合が共有する）、印の付いた宣言行（loom と draft が共有する）と、PRD の段の plan の判定（settle と draft と loom が共有する）、決定の版（flow と settle と loom が共有する）。
-    'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest',
+    'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'repoDocOf', 'NO_FLOW', 'decisionsDigest',
     // 設計の依存と分離の照合（#261。design・implement と、生成するテストが共有する）。
     'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf',
     // repo のテストを子プロセスで流す口（implement と verify が共有する）。
@@ -59,7 +59,7 @@ const EXPECTED = {
     // 子スキルの問いの推奨の 4 欄（ledger の references/api.md「問いの推奨（#379）」）。
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     // 段・層・todo・指摘の語彙と導出（ledger の references/api.md「段・層・todo・指摘（P1）」）。
-    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
+    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'STAGE_DOC_KIND', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
     'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'afterFile', 'findingKey', 'boardProblems',
     // run の記録の語彙と判定（ledger の references/api.md「run の記録」）。
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'childRowsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',

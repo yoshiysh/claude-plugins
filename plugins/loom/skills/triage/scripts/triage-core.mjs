@@ -1,7 +1,7 @@
 // triage の静的な検査（旧 prd-spec の doc_check plan（wsPlan）・unitsFault・stage1 の単位の検査・prd-spec.js の unitWaves の移し先）。
 // 台帳にも node:fs にも触れない純関数だけを持つ。入力は intake の結果（plan・decisions・open）と、観点のキーと既存文書の一覧。
 import { createHash } from 'node:crypto'
-import { UNIT_ID, quoteFound } from '../../ledger/scripts/api.mjs'
+import { STAGE_DOC_KIND, UNIT_ID, quoteFound } from '../../ledger/scripts/api.mjs'
 
 // 前段の波の、波の外の検査落ちの上限（旧 prd-spec.js の MAX_CHECK_REWORK）。超えたら needs_input（check_rework）。
 export const MAX_CHECK_REWORK = 3
@@ -61,7 +61,7 @@ export function docsProblems(units, existing) {
 // 段（loom の create の prd・spec）ごとに書く文書の種類。writer の単位はその段の種類の文書だけを持つ。plan.docs も同じで、
 // spec の段だけは照らす先の固定の要求文書を持てる。settle と draft は plan.docs だけで段を判定する（ledger の isPrdPlan。要求文書だけなら
 // flow を求めない）ので、どちらの段も自分の種類の文書を 1 つ以上持つ。
-export const STAGES = Object.freeze({ prd: 'requirements/', spec: 'specifications/' })
+export const STAGES = Object.freeze(Object.fromEntries(Object.entries(STAGE_DOC_KIND).map(([stage, kind]) => [stage, `${kind}/`])))
 export function stageProblems(plan, stage) {
   const prefix = STAGES[stage]
   if (!prefix) return [`知らない段: ${stage}`]

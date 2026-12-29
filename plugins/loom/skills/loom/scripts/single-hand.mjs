@@ -1,7 +1,7 @@
-// 外から 1 手ずつ流す single-hand（begin・record・resume）の判断。台帳への書き込みは loom-cli が持ち、ここは行と入力から決める。
+// 外から 1 手ずつ流す single-hand（begin・record・resume・finalize）の判断。台帳への書き込みは loom-cli が持ち、ここは行と入力から決める。
 // 記録の正本は runlog の行の refs（single:<id>・actor:<名>・payload:<指紋>）。再起動しても行から同じ判断に戻る。
 import path from 'node:path'
-import { canon } from '../../ledger/scripts/api.mjs'
+import { STAGE_DOC_KIND, canon, repoDocOf } from '../../ledger/scripts/api.mjs'
 import { sha16 } from './loom-core.mjs'
 import { HEAVY_SEVERITIES } from './playbooks.mjs'
 import { CHECK_VERSION_KEYS, MAKER_VERSION_KEYS, handPrefix, parseHandSubject, refVal } from './stage-driver.mjs'
@@ -91,16 +91,15 @@ export function classify(out, findings = []) {
 // ---------------- 文書の段（prd・spec）の草稿を監査した版だけで確定する ----------------
 // 封印（mark-audited）は段の合格の前に loom が流し、L.sealed に段ごとに残す。保存（put）と事後報告（report）は single-hand finalize が流し、L.finalized に残す。
 
-const DOC_DIRS = Object.freeze({ prd: 'requirements', spec: 'specifications' })
-const docsOf = (st, stage) => arr(st && st.docs).filter((d) => d && !d.fixed && typeof d.key === 'string' && d.key.startsWith(`${DOC_DIRS[stage]}/`))
-  .map((d) => path.join(st.work, 'docs', `${d.key}.md`))
+const docsOf = (st, stage) => arr(st && st.docs).filter((d) => d && !d.fixed && typeof d.key === 'string' && d.key.startsWith(`${STAGE_DOC_KIND[stage]}/`))
+  .map((d) => path.join(st.work, repoDocOf(d.key)))
 
-// 封印して合格した段のうち、同じ封印の保存と報告がまだ無い段。次の手を begin すると、次の段の init が前の段の裁定と報告を消す。
+// 手 3 を single-hand で記録し、封印して合格した段のうち、同じ封印の保存と報告がまだ無い段。手 3 を通常の口で記録した段は、保存も呼び手が通常の口で行う。次の手を begin すると、次の段の init が前の段の裁定と報告を消す。
 export function pendingFinalize(sealed, finalized, todo) {
   return Object.entries(sealed || {}).filter(([stage, s]) => {
     const item = arr(todo && todo.items).find((i) => i.stage === stage)
     const f = finalized && finalized[stage]
-    return item && item.state === 'passed' && !(f && f.entry === s.entry && f.round === s.round && f.digest === s.digest)
+    return s.single && item && item.state === 'passed' && !(f && f.entry === s.entry && f.round === s.round && f.digest === s.digest)
   }).map(([stage]) => stage)
 }
 
@@ -113,11 +112,15 @@ export function wholeDocProblem(st, stage, targets) {
   return missing.length ? `--target-files に draft がこの段で書いた文書 ${missing.join('、')} が無い（手 4 は段の文書の全体を検査する）` : null
 }
 
+// 手 3 で結んだ版がこの入り・周のものか、draft の版がそのままか。封印と single-hand の両方がこの条件で照らす。
+export const boundAt = (bound, { entry, round }) => Boolean(bound) && bound.entry === entry && bound.round === round
+export const boundVersion = (bound, st) => st.tree_digest === bound.tree_digest && st.work === bound.work
+
 // 検査の手を記録する時の draft の版が、手 3 でこの入り・周に結んだ版と違う理由（同じなら null）。監査した版と封印する版を同じにする。
 export function auditBindingProblem(bound, st, { stage, entry, round }) {
-  if (!bound || bound.entry !== entry || bound.round !== round) return `手 3 で入り ${entry}・周 ${round} の draft の版を結んでいない`
+  if (!boundAt(bound, { entry, round })) return `手 3 で入り ${entry}・周 ${round} の draft の版を結んでいない`
   if (!st || st.stage !== stage) return `draft の status が段 ${stage} のものでない（${st ? st.stage ?? '段の印が無い' : 'status が無い'}）`
-  if (st.phase !== 'audit' || st.tree_digest !== bound.tree_digest || st.work !== bound.work) return `draft の版が手 3 で結んだ版（${bound.tree_digest}）から変わった（${st.phase}・${st.tree_digest}）`
+  if (st.phase !== 'audit' || !boundVersion(bound, st)) return `draft の版が手 3 で結んだ版（${bound.tree_digest}）から変わった（${st.phase}・${st.tree_digest}）`
   return null
 }
 

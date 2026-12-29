@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, findingsFile, readContract, readSelfRun, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
@@ -201,7 +201,10 @@ test('初稿: prd・spec の各手を 1 つずつ流し、手ごとに子は自�
   const fin = ok(finalize(s, 'spec'))
   assert.equal(fin.action, 'finalized')
   assert.ok(existsSync(path.join(s.repo, 'docs', 'specifications', 'INDEX.md')))
-  assert.ok(fin.formal_models.length >= 1, JSON.stringify(fin))
+  // 印の無い仕様なので、警告は invariant_unmarked の 1 件。理由の文まで外の呼び手が読める。
+  assert.deepEqual(fin.formal_models.map((m) => m.doc), [DOC_KEYS.spec])
+  assert.equal(fin.formal_models[0].warnings.length, 1, JSON.stringify(fin.formal_models))
+  assert.match(fin.formal_models[0].warnings[0], /^invariant_unmarked: .*仕様項目が無い/)
   assert.match(readFileSync(fin.report.path, 'utf8'), /^# 事後報告/)
   assert.equal(createHash('sha256').update(readFileSync(fin.report.path)).digest('hex'), fin.report.sha256)
   const again = ok(finalize(s, 'spec'))
@@ -292,6 +295,76 @@ test('別の段の draft の状態では手 4 を記録できない', (t) => {
 
 // ---------------- 保存の前の次の段・封印の後の改変 ----------------
 
+// prd の全ての手を single-hand で記録し、周の終わりは進めない（次の next が段を合格させる）。
+function recordPrd(s) {
+  for (let i = 0; i < 20; i++) {
+    const r = begin(s, MAKER)
+    if (r.output.reason === 'round_end_pending') return
+    // 作った担い手は対の検査を始められない。
+    const b = ok(r.output.reason === 'self_audit' ? begin(s, CHECKER) : r)
+    ok(record(s, b, b.actor, ...work(s, b)))
+  }
+  assert.fail('prd の周が終わらない')
+}
+// prd を合格させ、保存の前で止める。
+function toUnsaved(t) {
+  const s = docRun(t)
+  recordPrd(s)
+  assert.equal(ok(advance(s)).stage, 'spec')
+  return s
+}
+
+test('段の合格を todo に書いた直後に止まっても、封印は残り、保存の前の begin を断って finalize できる', (t) => {
+  const s = docRun(t)
+  recordPrd(s)
+  // todo の置き換えの直後に落ちる next（書いた todo は残り、その後の台帳の保存へは進まない）。
+  const crash = path.join(s.dir, 'crash.mjs')
+  writeFileSync(crash, [
+    "import fs from 'node:fs'", "import { syncBuiltinESMExports } from 'node:module'", 'const rename = fs.renameSync',
+    "fs.renameSync = (from, to) => { rename(from, to); if (/todo-\\d+\\.json$/.test(String(to))) throw new Error('todo の直後の中断') }", 'syncBuiltinESMExports()',
+  ].join('\n'))
+  const r = spawnSync(process.execPath, ['--import', crash, CLI, 'next', '--state', s.state, '--advance-only'], { encoding: 'utf8' })
+  assert.equal(r.status, 1, r.stdout)
+  assert.match(r.stdout, /todo の直後の中断/)
+  assert.equal(readTodo(s.state).items.find((i) => i.stage === 'prd').state, 'passed')
+  assert.equal(ok(advance(s)).stage, 'spec')
+  refused(begin(s, MAKER), 'needs_finalize')
+  ok(finalize(s, 'prd'))
+  assert.equal(ok(begin(s, MAKER)).stage, 'spec')
+})
+
+test('put の書き込みの失敗と draft の lock の待ち切れは infra_error で返り、原因を除けば finalize を流し直せる', (t) => {
+  const s = toUnsaved(t)
+  const index = path.join(s.repo, 'docs', 'requirements', 'INDEX.md')
+  const lock = path.join(s.state, 'draft', 'ledger.lock')
+  const cases = [
+    { name: '書き込みの失敗', code: 1, block: () => mkdirSync(index), clear: () => rmSync(index, { recursive: true }) },
+    { name: 'lock の待ち切れ', code: 3, block: () => writeFileSync(lock, 'other'), clear: () => rmSync(lock) },
+  ]
+  for (const c of cases) {
+    c.block()
+    const r = finalize(s, 'prd')
+    c.clear()
+    assert.deepEqual([r.code, r.output.class, r.output.reason], [c.code, 'infra_error', undefined], `${c.name}: ${JSON.stringify(r.output)}`)
+    refused(begin(s, MAKER), 'needs_finalize')
+  }
+  assert.equal(ok(finalize(s, 'prd')).replay, undefined)
+  assert.ok(existsSync(index))
+})
+
+test('次の run は前の run の封印と確定を引き継がず、同じ入り・周・版でも確定し直す', (t) => {
+  const s = docRun(t, { skipSpec: true })
+  assert.equal(drive(s).end.stop, 'complete')
+  const first = ok(finalize(s, 'prd'))
+  assert.equal(ok(finalize(s, 'prd')).replay, true)
+  ok(run(['expand-todo', '--state', s.state, '--skip', 'test:既存を使う', '--skip', 'impl:既存を使う', '--skip', 'spec:既存を使う']))
+  refused(finalize(s, 'prd'), 'needs_next')
+  assert.equal(drive(s).end.stop, 'complete')
+  const second = ok(finalize(s, 'prd'))
+  assert.equal(second.replay, undefined)
+  assert.deepEqual([second.entry, second.round, second.digest], [first.entry, first.round, first.digest])
+})
+
 test('保存の前に spec の triage・settle を init すると、prd の finalize は断り何も保存しない。封印の後に文書を変えても保存しない', (t) => {
   for (const tamper of ['settle', 'doc']) {
     const s = docRun(t)
@@ -330,6 +403,24 @@ test('通常の next は保存の関門を持たず、prd の合格の後に spe
   assert.deepEqual([n.action, n.stage, n.hand], ['hand', 'spec', 1])
 })
 
+test('通常の口で prd を記録して保存した run は、spec から single-hand に切り替えて最後まで進められる', (t) => {
+  const s = docRun(t)
+  for (let i = 0; i < 20; i++) {
+    const pos = ok(advance(s))
+    if (pos.stage === 'spec') break
+    const n = ok(cli('next', '--state', s.state))
+    ok(cli('record-hand', '--state', s.state, '--stage', n.stage, '--entry', String(n.entry), '--round', String(n.round), '--hand', String(n.hand), '--subkind', n.subkind,
+      ...(n.check ? ['--check', n.check] : []), ...(n.method ? ['--method', n.method] : []), ...work(s, n)))
+  }
+  ok(draft(['put', '--state', s.state]))
+  ok(draft(['report', '--state', s.state]))
+  const { end, log } = drive(s)
+  assert.equal(end.stop, 'complete', JSON.stringify(end))
+  assert.deepEqual(log.filter((x) => x.refused), [])
+  assert.deepEqual([...new Set(log.map((x) => x.stage))], ['spec'])
+  assert.equal(ok(finalize(s, 'spec')).stage, 'spec')
+})
+
 // ---------------- 再開 ----------------
 
 test('再開: 手 3 の中断の後は同じ会話で記録でき、手 4 は再開しても case_coverage を飛ばして LLM の検査へ進めない', (t) => {
@@ -354,13 +445,14 @@ test('再開: 手 3 の中断の後は同じ会話で記録でき、手 4 は再
 
 // ---------------- 判断の純関数 ----------------
 
-test('pendingFinalize: 合格して封印した段のうち、同じ封印の確定が無い段だけを返す', () => {
-  const seal = { entry: 1, round: 1, digest: 'd1' }
+test('pendingFinalize: single-hand で記録し、合格して封印した段のうち、同じ封印の確定が無い段だけを返す', () => {
+  const seal = { entry: 1, round: 1, digest: 'd1', single: true }
   const todo = (state) => ({ items: [{ stage: 'prd', state }, { stage: 'spec', state: 'pending' }] })
   assert.deepEqual(pendingFinalize({ prd: seal }, {}, todo('passed')), ['prd'])
   assert.deepEqual(pendingFinalize({ prd: seal }, { prd: { ...seal } }, todo('passed')), [])
   assert.deepEqual(pendingFinalize({ prd: { ...seal, entry: 2 } }, { prd: seal }, todo('passed')), ['prd'], '並べ直しでまた合格したら確定し直す')
   assert.deepEqual(pendingFinalize({ prd: seal }, {}, todo('pending')), [], '並べ直しで開き直した段は待たない')
+  assert.deepEqual(pendingFinalize({ prd: { ...seal, single: false } }, {}, todo('passed')), [], '通常の口で記録した段は待たない')
   assert.deepEqual(pendingFinalize(undefined, undefined, todo('passed')), [])
 })
 

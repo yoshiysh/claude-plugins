@@ -224,12 +224,14 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 
 `prd`・`spec` の手 1 と手 3 は、[create.md](skills/loom/references/create.md) の「手 1」「手 3」の手順で triage・flow・settle・draft を個別に流します。一手の間に別の手の手順を流さないでください。
 
+- 手 3 の `record` には `--target-files` と `--layer-files` の両方を渡します（値は [create.md](skills/loom/references/create.md) の「通し」の 4）。`--layer-files` は省いても拒否されませんが、後の段がこの段の文書と照らさずに検査します。
 - 手 3 の `record` は、draft がこの段で書いた文書（固定の文書を除く）を全て `--target-files` に含めないと `mismatch` で拒否します。部分修正の周も、手 4 は段の文書の全体を検査します。
 - 手 4 の `record` は、draft の版と段が手 3 で結んだものから変わっていれば `stale` で拒否します。監査中に draft を流し直さないでください。
 - 段が合格すると、`next --advance-only` が監査した版を `mark-audited` で控えます。続けて `single-hand finalize --state "$state" --stage <prd|spec>` を流してください。控えた版のまま `draft put` と `draft report` を流し、報告の写しを loom の台帳に残します。次の手は開始しません。
-- `finalize` の前の `begin` は `needs_finalize` で拒否します。次の段の triage・settle・draft の `init` は前の段の裁定と報告を消すので、`begin` の後に流してください。
-- 控えた版、段の印、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も `finalize` できます。同じ版の再送は記録した結果を返します。
-- 通常の `next` にはこの関門がありません。単体の流し方は create.md の「通し」の 6 に従います。
+- 手 3 を `single-hand record` で記録した段は、`finalize` の前の `begin` を `needs_finalize` で拒否します。次の段の triage・settle・draft の `init` は前の段の裁定と報告を消すので、`begin` の後に流してください。
+- 控えた版、段の印、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も、次の `expand-todo` の前まで `finalize` できます。同じ版の再送は記録した結果を返します。
+- ロック競合や書き込みの失敗で `draft put`・`draft report` を実行できなければ、`finalize` は `infra_error` を返します。原因を除いて `finalize` を流し直してください。
+- 通常の `next` にはこの関門がありません。手 3 を通常の `record-hand` で記録した段も対象外なので、`single-hand` に切り替える前に create.md の「通し」の 6 に従って保存と報告を済ませてください。
 
 ## 構成
 

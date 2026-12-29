@@ -11,14 +11,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, NO_FLOW, isPrdPlan, openLedger, readContract, resolveCrateBin } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, NO_FLOW, STAGE_DOC_KIND, isPrdPlan, openLedger, readContract, repoDocOf, resolveCrateBin } from '../../ledger/scripts/api.mjs'
 import {
   DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
   fixedMismatch, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
 import { carryPathOf, deriveDocs, snapshotOf } from './doc-checks.mjs'
 import { formalModelOf } from './formal-model.mjs'
-import { DIR_DOC, REPO_DIRS, carriesOf, formalDirOf, indexTextsOf, noProgressOf, progressCount, repoCarryOf, repoDocOf, repoIndexOf } from './put-core.mjs'
+import { DIR_DOC, REPO_DIRS, carriesOf, formalDirOf, indexTextsOf, noProgressOf, progressCount, repoCarryOf, repoIndexOf } from './put-core.mjs'
 import { createHash } from 'node:crypto'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -33,8 +33,6 @@ const OWN = {
 // meta と引き継いだ TBD を置く自分の台帳の下の名前（writer は begin が返す path に meta を書く）。
 const ownMetaOf = (key) => `meta/${metaFileOf(key)}`
 const ownCarryOf = (key) => `meta/${carryFileOf(key)}`
-// 段（loom の prd・spec）。段の run は、その種類の文書を持つ単位だけを書き、他の種類の文書は読むだけの入力にする。
-const STAGES = { prd: 'requirements', spec: 'specifications' }
 // writer が読む根拠の写し（begin が波ごとに書き直す）。writer は stateDir の契約を直接開かず、この写しをパスで読む。
 const CTX = { plan: 'ctx/plan.json', decisions: 'ctx/decisions.json', flow: 'ctx/flow.json', resolutions: 'ctx/resolutions.json' }
 // 原則の文書（doc-principles/）は同じ plugin の references/ から読む（triage と同じ）。
@@ -146,7 +144,7 @@ const runOf = (H) => {
 // stageUnitsOf: 段の run で書く単位。単位の文書をその段の種類に絞り（他の種類は inputs に移す）、文書が残らない単位と、外した単位への依存を落とす。
 function stageUnitsOf(up, run) {
   const all = unitsOf(up)
-  const kind = run.stage ? STAGES[run.stage] : null
+  const kind = run.stage ? STAGE_DOC_KIND[run.stage] : null
   if (!kind) return all
   const mine = (k) => String(k).startsWith(`${kind}/`)
   const kept = all.map((u) => ({ ...u, docs: arr(u.docs).filter(mine), inputs: arr(u.docs).filter((k) => !mine(k)) })).filter((u) => u.docs.length)
@@ -193,7 +191,7 @@ function cmdInit(o) {
   const stateArg = need(o, 'state')
   const repo = path.resolve(need(o, 'repo'))
   const stage = o.stage ?? null
-  if (stage !== null && !Object.hasOwn(STAGES, stage)) throw fail(`--stage は ${Object.keys(STAGES).join(' か ')}: ${stage}`)
+  if (stage !== null && !Object.hasOwn(STAGE_DOC_KIND, stage)) throw fail(`--stage は ${Object.keys(STAGE_DOC_KIND).join(' か ')}: ${stage}`)
   const request = need(o, 'request')
   rejectInside(stateArg, [repo, request])
   if (!existsSync(request)) throw fail(`--request のファイルが無い: ${request}`)
@@ -589,7 +587,7 @@ function cmdPut(o) {
     H.writeOwn(OWN.saved, JSON.stringify({ audited_digest: now, repo, written, removed }))
     // 段の run だけ、保存した結果を DRAFT_STATUS に残す（loom が readContract で読む）。前の報告は保存した版のものと限らないので消す。
     if (st.stage) {
-      const saved = { digest: now, repo, written, removed, formal_models: models.map(({ doc, warnings }) => ({ doc, warnings: arr(warnings).map(String) })) }
+      const saved = { digest: now, repo, written, removed, formal_models: models.map(({ doc, warnings }) => ({ doc, warnings: warnings.map((w) => `${w.code}: ${w.text}`) })) }
       H.writeContract(FILES.status, { ...st, saved, report: null })
     }
     return { ok: true, saved_digest: now, repo, written, removed, formal_models: models }

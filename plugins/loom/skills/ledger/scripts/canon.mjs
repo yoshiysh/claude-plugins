@@ -75,9 +75,11 @@ const STAGE_LAYERS = Object.freeze(Object.fromEntries(STAGE_IDS.map((s) => [s, O
 const STAGE_RANK = Object.freeze(Object.fromEntries(STAGE_IDS.filter((s) => STAGE_LAYERS[s].length)
   .sort((a, b) => LAYER_IDS.indexOf(STAGE_LAYERS[a][0]) - LAYER_IDS.indexOf(STAGE_LAYERS[b][0]))
   .map((s, i) => [s, i])))
+// 文書を書く段と、その段が書く文書の種類（docs/<種類>/ と文書のキーの先頭）。
+const STAGE_DOC_KIND = Object.freeze({ prd: 'requirements', spec: 'specifications' })
 const FINDING_SEVERITIES = Object.freeze(['block', 'high', 'medium', 'low'])
 
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, STAGE_DOC_KIND, FINDING_SEVERITIES }
 export { PREVENT_LEVELS, isStr, arr, isRel, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, quoteFound, goalQuotes }
 
 // 波のループの正本。呼ばない関数の本体に置き、構文だけを import で確かめる（実行しない）。rowsOk は引数で受ける（各 source が自分の段の名前で宣言する）。

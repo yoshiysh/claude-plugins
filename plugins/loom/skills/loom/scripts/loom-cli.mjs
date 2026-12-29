@@ -20,7 +20,7 @@ import {
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
 import { goalItemStates, goalItemsOf, itemIn, judgeCompletion } from './completion.mjs'
-import { REFUSALS, actorOf, auditBindingProblem, classify, finalizeProblem, payloadDigest, payloadOf, pendingFinalize, selfAuditProblem, sessionId, sessionOf, sessionRefs, sessionRows, sessionView, staleKeys, wholeDocProblem } from './single-hand.mjs'
+import { REFUSALS, actorOf, auditBindingProblem, boundAt, boundVersion, classify, finalizeProblem, payloadDigest, payloadOf, pendingFinalize, selfAuditProblem, sessionId, sessionOf, sessionRefs, sessionRows, sessionView, staleKeys, wholeDocProblem } from './single-hand.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -1500,6 +1500,10 @@ function cmdExpandTodo(o) {
     L.omitted_basis = res.omitted_basis
     L.stopped = null
     L.disclosed_findings = []
+    // 入りと周は run ごとに 1 から数えるので、前の run の版・封印・確定を残すと今の run のものと見分けられない。
+    L.generated = null
+    L.sealed = null
+    L.finalized = null
     for (const note of request.judged.map(judgedNote)) if (!L.notes.includes(note)) L.notes.push(note)
 
     // 対象の契約の無い review の todo を残さないよう、契約を先に書く。
@@ -1643,7 +1647,7 @@ function recordHandIn(H, o, stateDir, single = null) {
       const st = readContract(stateDir, KIND.DRAFT_STATUS)
       const problem = generatedProblem(L, stateDir, stage, st)
       if (problem) throw new LedgerError(`段 ${stage} の手 3 を確定できない: ${problem}`)
-      L.generated = { ...(L.generated || {}), [stage]: { entry, round, tree_digest: st.tree_digest, work: st.work } }
+      L.generated = { ...(L.generated || {}), [stage]: { entry, round, tree_digest: st.tree_digest, work: st.work, single: Boolean(single) } }
     }
     V = reviewView(L, snap)
     const now = { ...snap, run_rows: runRows }
@@ -2305,15 +2309,15 @@ function generatedProblem(L, stateDir, stage, st) {
   return null
 }
 
-// 生成の担当の CLI のコマンドを子のプロセスで流す（loom は兄弟を import しない）。失敗すれば problem に理由を返す。
+// 生成の担当の CLI のコマンドを子のプロセスで流す（loom は兄弟を import しない）。失敗すれば problem に理由、status に終了状態（起動の失敗と timeout は null）を返す。
 function runGenerator(skill, command, stateDir) {
   const cli = path.join(path.dirname(CLI_PATH), '..', '..', skill, 'scripts', `${skill}-cli.mjs`)
   const r = spawnSync(process.execPath, [cli, command, '--state', stateDir], { encoding: 'utf8', timeout: 60_000 })
   let out = null
   try { out = JSON.parse(String(r.stdout || '').trim().split('\n').pop()) } catch { out = null }
-  if (r.error) return { problem: `${command} を起動できない: ${r.error.message}` }
-  if (r.status !== 0) return { problem: (out && out.error) || String(r.stderr || '').trim() || `${command} が終了状態 ${r.status} で終わった` }
-  if (!out || out.ok !== true) return { problem: `${command} の出力を読めない` }
+  if (r.error) return { status: null, problem: `${command} を起動できない: ${r.error.message}` }
+  if (r.status !== 0) return { status: r.status, problem: (out && out.error) || String(r.stderr || '').trim() || `${command} が終了状態 ${r.status} で終わった` }
+  if (!out || out.ok !== true) return { status: r.status, problem: `${command} の出力を読めない` }
   return { out }
 }
 
@@ -2327,8 +2331,8 @@ function sealStage(H, L, snap, stateDir, todo, d) {
   const bound = L.generated && L.generated[d.stage]
   const st = readContract(stateDir, KIND.DRAFT_STATUS)
   let problem = generatedProblem(L, stateDir, d.stage, st)
-  if (!problem && (!bound || bound.entry !== d.entry || bound.round !== d.round)) problem = `手 3 でこの入り ${d.entry}・周 ${d.round} の書き終わりの版を結んでいない`
-  if (!problem && (st.tree_digest !== bound.tree_digest || st.work !== bound.work)) {
+  if (!problem && !boundAt(bound, d)) problem = `手 3 でこの入り ${d.entry}・周 ${d.round} の書き終わりの版を結んでいない`
+  if (!problem && !boundVersion(bound, st)) {
     problem = `${gen.skill} の status が手 3 で結んだ版（${bound.tree_digest}・${bound.work}）から変わった（${st.tree_digest}・${st.work}）。監査した版でない`
   }
   let digest = null
@@ -2339,7 +2343,9 @@ function sealStage(H, L, snap, stateDir, todo, d) {
     else digest = out.audited_digest
   }
   if (!problem) {
-    L.sealed = { ...(L.sealed || {}), [d.stage]: { entry: d.entry, round: d.round, digest } }
+    L.sealed = { ...(L.sealed || {}), [d.stage]: { entry: d.entry, round: d.round, digest, single: bound.single } }
+    // todo の合格より先に残す。逆だと、間で止まった時に封印の無い合格が残り、保存の関門が働かない。
+    H.save(L)
     return null
   }
   const reasons = [
@@ -2437,7 +2443,7 @@ function cmdStatus(o) {
   return { ok: true, ...buildStatus(L, readSnapshot(stateDir)), config: L.config }
 }
 
-// ---------------- single-hand（外から 1 手ずつ流す: begin・record・resume） ----------------
+// ---------------- single-hand（外から 1 手ずつ流す: begin・record・resume・finalize） ----------------
 // begin は next と同じ判断（decidePlaybook）で決まった手を 1 つだけ開始する。周の終わりは進めず、次の手を続けて出さない。
 // record は record-hand と同じ検査を同じ lock の中で流す。記録の正本は runlog の行の refs（single-hand.mjs の sessionRefs と payload）。
 const refuse = (reason, message, extra = {}) => { throw new LedgerError(message, { reason, ...extra }) }
@@ -2608,6 +2614,16 @@ function singleResume(H, L, snap, stateDir, b, o) {
   return { ok: true, ...pendingHand(H, L, snap, stateDir, b, rows, view, id, start) }
 }
 
+// draft の終了状態で分ける: 拒否（2）は版の不一致、lock の待ち切れ（3）と実行の失敗は流し直せる infra_error。
+function finalizeStep(gen, command, stage, stateDir) {
+  const { status, problem } = runGenerator(gen.skill, command, stateDir)
+  if (!problem) return
+  if (status === 2) refuse(REFUSALS.stale, `段 ${stage} の ${command} が拒んだ: ${problem}`)
+  const message = `段 ${stage} の ${command} を実行できなかった（finalize を流し直せる）: ${problem}`
+  if (status === 3) throw new LedgerError(message, { busy: true })
+  throw new Error(message)
+}
+
 // 封印して合格した文書の段を、draft の put と report で確定する。次の手を開始も確定もせず、周も進めない。
 // 同じ封印の再送は記録した結果を返す。並べ直しで同じ段がまた合格したら、新しい封印で確定し直す。
 function singleFinalize(H, L, snap, stateDir, o) {
@@ -2625,10 +2641,8 @@ function singleFinalize(H, L, snap, stateDir, o) {
   const bound = auditBindingProblem(L.generated && L.generated[stage], st, { stage, entry: seal.entry, round: seal.round })
   if (bound) refuse(REFUSALS.stale, `段 ${stage} を確定できない: ${bound}`)
   // put と report は流すだけにし、結果は stdout でなく、流した後の DRAFT_STATUS の saved・report の欄から読む（INV-4）。
-  const put = runGenerator(gen.skill, 'put', stateDir)
-  if (put.problem) refuse(REFUSALS.stale, `段 ${stage} の put が拒んだ: ${put.problem}`)
-  const report = runGenerator(gen.skill, 'report', stateDir)
-  if (report.problem) refuse(REFUSALS.stale, `段 ${stage} の report が拒んだ: ${report.problem}`)
+  finalizeStep(gen, 'put', stage, stateDir)
+  finalizeStep(gen, 'report', stage, stateDir)
   const after = readContract(stateDir, KIND.DRAFT_STATUS)
   const rebound = auditBindingProblem(L.generated && L.generated[stage], after, { stage, entry: seal.entry, round: seal.round })
   if (rebound) refuse(REFUSALS.stale, `段 ${stage} を確定できない: put・report の後に ${rebound}`)
