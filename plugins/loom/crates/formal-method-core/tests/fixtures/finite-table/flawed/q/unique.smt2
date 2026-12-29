@@ -1,0 +1,8 @@
+(declare-const n Int)
+(declare-const g_T4 Bool)
+(declare-const g_T5 Bool)
+(assert (! (and (<= 0 n) (<= n 2)) :named asm1))
+(assert (! (= g_T4 (>= n 1)) :named guard_T4))
+(assert (! (= g_T5 (>= n 0)) :named guard_T5))
+(assert (! (or (and g_T4 g_T5) false) :named goal))
+(check-sat)
