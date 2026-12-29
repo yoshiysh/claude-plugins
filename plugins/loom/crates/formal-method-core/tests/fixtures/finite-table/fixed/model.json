@@ -1,0 +1,296 @@
+{
+  "model_id": "table-fixed",
+  "formalism": "smt-lib",
+  "states": [],
+  "events": [],
+  "transitions": [],
+  "queries": [
+    "q/fixed/reach.smt2",
+    "q/fixed/unique.smt2",
+    "q/fixed/forbid.smt2"
+  ],
+  "state_machine": {
+    "states": [
+      "Idle",
+      "Running",
+      "Paused",
+      "Held",
+      "Done"
+    ],
+    "events": [
+      "start",
+      "pause",
+      "resume",
+      "finish",
+      "hold",
+      "release"
+    ],
+    "initial": "Idle",
+    "variables": [],
+    "inputs": [
+      {
+        "id": "n",
+        "sort": "Int"
+      }
+    ],
+    "transitions": [
+      {
+        "id": "T1",
+        "from": "Idle",
+        "to": "Running",
+        "event": "start",
+        "guard": "true",
+        "updates": [],
+        "source_ids": [
+          "REQ-1"
+        ]
+      },
+      {
+        "id": "T2",
+        "from": "Running",
+        "to": "Paused",
+        "event": "pause",
+        "guard": "true",
+        "updates": [],
+        "source_ids": [
+          "REQ-2"
+        ]
+      },
+      {
+        "id": "T3",
+        "from": "Paused",
+        "to": "Running",
+        "event": "resume",
+        "guard": "true",
+        "updates": [],
+        "source_ids": [
+          "REQ-2"
+        ]
+      },
+      {
+        "id": "T4",
+        "from": "Running",
+        "to": "Done",
+        "event": "finish",
+        "guard": "(>= n 1)",
+        "updates": [],
+        "source_ids": [
+          "REQ-3"
+        ]
+      },
+      {
+        "id": "T5",
+        "from": "Running",
+        "to": "Paused",
+        "event": "finish",
+        "guard": "(= n 0)",
+        "updates": [],
+        "source_ids": [
+          "REQ-4"
+        ]
+      },
+      {
+        "id": "T6",
+        "from": "Held",
+        "to": "Running",
+        "event": "release",
+        "guard": "true",
+        "updates": [],
+        "source_ids": [
+          "REQ-5"
+        ]
+      },
+      {
+        "id": "T8",
+        "from": "Paused",
+        "to": "Held",
+        "event": "hold",
+        "guard": "true",
+        "updates": [],
+        "source_ids": [
+          "REQ-5"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "from": "Done",
+        "event": "start",
+        "source_ids": [
+          "REQ-6"
+        ]
+      }
+    ],
+    "uncovered": []
+  },
+  "properties": [
+    {
+      "id": "reach",
+      "inventory_property_ids": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-3",
+        "REQ-4",
+        "REQ-5"
+      ],
+      "query_ref": "q/fixed/reach.smt2",
+      "clauses": [
+        {
+          "name": "enabled_T1",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T2",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T3",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T4",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T5",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T6",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T8",
+          "role": "rule"
+        },
+        {
+          "name": "initial",
+          "role": "rule"
+        },
+        {
+          "name": "step1",
+          "role": "rule"
+        },
+        {
+          "name": "step2",
+          "role": "rule"
+        },
+        {
+          "name": "step3",
+          "role": "rule"
+        },
+        {
+          "name": "step4",
+          "role": "rule"
+        },
+        {
+          "name": "goal",
+          "role": "goal"
+        }
+      ],
+      "assurance": "範囲を限った検査",
+      "scope_variables": [
+        "n"
+      ]
+    },
+    {
+      "id": "unique",
+      "inventory_property_ids": [
+        "REQ-3",
+        "REQ-4"
+      ],
+      "query_ref": "q/fixed/unique.smt2",
+      "clauses": [
+        {
+          "name": "asm1",
+          "role": "premise"
+        },
+        {
+          "name": "guard_T4",
+          "role": "rule"
+        },
+        {
+          "name": "guard_T5",
+          "role": "rule"
+        },
+        {
+          "name": "goal",
+          "role": "goal"
+        }
+      ],
+      "assurance": "範囲を限った検査",
+      "scope_variables": [
+        "n"
+      ]
+    },
+    {
+      "id": "forbid",
+      "inventory_property_ids": [
+        "REQ-6"
+      ],
+      "query_ref": "q/fixed/forbid.smt2",
+      "clauses": [
+        {
+          "name": "enabled_T1",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T2",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T3",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T4",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T5",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T6",
+          "role": "rule"
+        },
+        {
+          "name": "enabled_T8",
+          "role": "rule"
+        },
+        {
+          "name": "initial",
+          "role": "rule"
+        },
+        {
+          "name": "step1",
+          "role": "rule"
+        },
+        {
+          "name": "step2",
+          "role": "rule"
+        },
+        {
+          "name": "step3",
+          "role": "rule"
+        },
+        {
+          "name": "step4",
+          "role": "rule"
+        },
+        {
+          "name": "table_Done_start",
+          "role": "rule"
+        },
+        {
+          "name": "goal",
+          "role": "goal"
+        }
+      ],
+      "assurance": "範囲を限った検査",
+      "scope_variables": [
+        "n"
+      ]
+    }
+  ]
+}
