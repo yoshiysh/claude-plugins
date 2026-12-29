@@ -144,13 +144,13 @@ JSON
 
 段の並び、照らす先、検査、担うスキル、流し直す版（`rerunOn`）、`probe` の打ち切りの理由の値（`when`）などは、段の定義（`playbooks.mjs`）と `next` の決め方（`stage-driver.mjs`）から導きます。役割の名前、手の並び、成果の層と証拠をどの手が書くかの割り当て、`probe` の手、最後の段から `reorder_limit` を除く規則、独立性の要求などは、目録が直接書いています。
 
-test と impl の検査の手の `requires` は、その検査が確かめるのに要る証拠です（他の段の手と設計・生成の手は `null`）。テストを流す検査（`before`・`full`・`repro`）と `test_ownership` は検査が読むものから導きます。impl の手 4 の残りの検査は、照らす先（basis）に test を持つ段の生成の後の手なので `test_design` とします。
+test と impl の検査の手の `requires` は、その検査が確かめるのに要る証拠です（他の段の手と設計・生成の手は `null`）。検査が読むものと、段が照らす先から導きます。手ごとの値は、外す段（`--skip`）と黒板に在る層（`--have`）で変わるので、`lookup` で確かめてください。
 
-| 値 | 要る証拠 | 手 |
-|---|---|---|
-| `spec` | 仕様と手の対象だけ | test・impl の手 2 |
-| `test_design` | テストの設計の契約かテストのファイル | `test_ownership`、impl の手 4 の `impl_ownership`・LLM・`goal_coverage` |
-| `test_run` | テストを流した結果 | `before`・`full`・`repro`、test の手 4 の LLM（before の記録を参照に読む） |
+| 値 | 要る証拠 |
+|---|---|
+| `spec` | 仕様と手の対象だけ |
+| `test_design` | テストの設計の契約かテストのファイル |
+| `test_run` | テストを流した結果 |
 
 `independence.separateContext` は、設計・生成の担当と別の context で検査することを LLM の検査の手に求める印です。実行者がそうしたかは確かめていません。`method` が `machine` の検査（`machine:repro` を含む）には要求を定めていないので `null` です。独立でなくてよいという判断ではありません。
 
@@ -209,7 +209,7 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 - `session` は run、手、試行を識別します。開始時の版と担い手は台帳に残ります。呼び出し元は作成者と検証者に別々の実行環境と一貫した `--actor` を割り当ててください。CLI は識別子を比較しますが、本人確認は行いません。
 - 同じ `record` を再送しても確定行は一つです。結果の分類と指摘を確定時のまま返します。検査ごとの証拠は通常の `record-hand` と同じ形式です。検査の途中で `--target-files` や `--layer-files` を差し替えることはできません。
 - 中断後は `resume` で確認してください。`recorded` は確定済み、`awaiting_record` は子の完了を確認済みで記録待ちです（検査の指摘の書き出しが済んでいなければ、`record` は `mismatch` で拒否します）。`begun` は開始済みで、外部の実行状況を確認する必要があります。開始を再送した場合も `action: resume` は新規の起動指示ではありません。
-- `stale` は入力の版が変わった状態です。元の版を復元するか、run を取り消して準備し直します。`superseded` は、今進める手がこの会話の手ではない状態です。前の手の成果物を変えたことが原因なら、元に戻せば続けられます。通常の `next` か `record-hand` で試行が移ったか確定したことが原因なら、通常の口で進めるか、run を取り消します。通常の `next` や `record-hand` と同じ手を並行して進めないでください。
+- `stale` は、入力の版が変わったか、`before` の実行証拠が欠けているか合わない状態です。`resume` の応答に `problems` が無ければ版の変化なので、元の版を復元するか、run を取り消して準備し直します。`problems` があれば実行証拠の問題で、続け方は「[test と impl の段](#test-と-impl-の段)」に示します。`superseded` は、今進める手がこの会話の手ではない状態です。前の手の成果物を変えたことが原因なら、元に戻せば続けられます。通常の `next` か `record-hand` で試行が移ったか確定したことが原因なら、通常の口で進めるか、run を取り消します。通常の `next` や `record-hand` と同じ手を並行して進めないでください。
 
 | class | 意味 |
 |---|---|
@@ -218,7 +218,7 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 | `question` | 子が質問で停止中。回答後に同じ試行を確認する |
 | `stop` | 明示的な取消などによる停止 |
 | `infra_error` | ロック競合、台帳の不整合など |
-| `refused` | 版の不一致、自己監査、競合など。理由は、エラー終了なら `error`（種類を持つ拒否は `reason` にも）、`resume` が返す版の不一致と試行の交代なら `state` に示す |
+| `refused` | 版の不一致、自己監査、競合など。理由は、エラー終了なら `error`（種類を持つ拒否は `reason` にも）、`resume` が返す版の不一致・試行の交代・`before` の実行証拠の問題なら `state` に示す（実行証拠の問題の内容は `problems`） |
 
 一度に扱えるのは一手です。`begin` が `round_end_pending` を返したら、`next --advance-only` を流してから `begin` し直してください。
 `--advance-only` は周の終わりだけを処理し、次の手を開始も確定もせずに `action: advanced` とその位置を返します。`--advance-only` を付けない `next` は次の手まで開始するので、その手を `begin` できなくなります。
@@ -232,9 +232,14 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 
 impl の設計（`out/design/design.json`）を test の段より先に作っておいても（設計草稿先行）、impl の手 1 で記録した後に手 2 の `design_spec`・`design_trace`・LLM が改めて確かめます。手 4 には test 先行と同じ証拠が要ります。どの手にどの証拠が要るかは目録の `requires` で確かめられます。
 
+草稿のテストの割り当て（`tests`・`pins`・`repros`・`test_uses`）は、後で test の段が作るテストの設計と合っている必要があります。impl の手 1 と手 2 はこの一致を確かめず、合わないまま進むと手 3 の implement の `init` で拒否されます。impl の手 1 を記録する前に、design の `next` を `complete` を返すまで流してください。`complete` を返す前に今のテストの設計と照らし、合わなければ方式設計からやり直します。
+
 - 草稿を作った担い手は、その草稿を確かめる手を担えません（`self_audit`）。
 - テストの設計が変わると、それに依存する test の手 4 は `superseded` になり、`next` は手 2 から照らし直します。仕様だけで確かめる impl の手 2 は、テストの設計の変化では失効しません。
-- 外部実行では `before` の確定時に、該当する周の実行記録とテストの版・ケースを照合します。テストの段を通った場合、`before` が未確定なら実装の手 3 は開始できません。実行記録の欠落は再開時にも検出します。
+- `single-hand record` は `before` の確定時に、該当する周の実行記録とテストの版・ケースを照合します。
+- test の段を通した run では、合格した入りと周の `before` を `single-hand record` で確定していなければ、`single-hand` で実装の手 3 を開始も記録もできません（`stale`）。前の周の `before` は数えません。同じ周で確定し直したときは最後の `before` だけを見て、それが通常の `next`・`record-hand` での確定なら数えません。上限の周が手 2 の軽い指摘だけで合格し、手 4 を流していない場合も同じです。合格した段の `before` は `single-hand` では確定し直せないので、通常の `next` と `record-hand` で続けるか、`record-hand --cancel` で run を取り消して準備し直してください。
+- 確定した `before` の実行記録は、`resume` と、実装の手 3 の開始時・記録時にも今のテストの設計と照らします（前の周で確定した `before` の `resume` は照らしません）。欠落や不一致があれば `stale` と `problems` を返します。
+- 実行記録が欠けたり変わったりした場合は、記録を元に戻せば続けられます。`before` を確定する前なら、verify の `stage-before` と `write-findings --check before` を流し直しても続けられます。戻せなければ、run を取り消して準備し直してください。
 
 限界:
 

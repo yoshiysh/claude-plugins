@@ -3,61 +3,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { findingsFile } from '../plugins/loom/skills/ledger/scripts/api.mjs'
-import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
-import { initDesign, runDesign } from './helpers/loom-test-stage.mjs'
+import { CLI, begin, cli, record, resume, setup, writeChild } from './helpers/loom-single-hand.mjs'
+import { designCli, initDesign, runDesign } from './helpers/loom-test-stage.mjs'
 import { putTestDesign } from './helpers/test-design.mjs'
 
-const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../plugins/loom/skills/loom/scripts/loom-cli.mjs')
-function cli(...argv) {
-  const r = spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8' })
-  let output
-  try { output = JSON.parse(r.stdout) } catch { output = { raw: r.stdout, stderr: r.stderr } }
-  return { code: r.status, output }
-}
-function writeChild(state, owner, file, data) {
-  const d = path.join(state, 'out', owner)
-  mkdirSync(d, { recursive: true })
-  writeFileSync(path.join(d, file), JSON.stringify(data, null, 1))
-}
-function setup(t) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-dep-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const state = path.join(dir, 'state'); const repo = path.join(dir, 'repo'); const docs = path.join(dir, 'docs')
-  for (const d of [state, repo, docs]) mkdirSync(d, { recursive: true })
-  const f = (p, text) => { writeFileSync(p, text); return p }
-  const request = f(path.join(docs, 'request.md'), '足し算と名前を作る。\n')
-  const goal = f(path.join(docs, 'goal.md'), 'G1: 足し算と名前が動く。\n')
-  const spec = f(path.join(docs, 'spec.md'), '# Spec\nSPEC-1: add(1, 2) === 3\n')
-  const testFile = f(path.join(repo, 'app.test.mjs'), 'assert.equal(add(1, 2), 3)\n')
-  const implFile = f(path.join(repo, 'app.mjs'), 'export const add = (a, b) => a + b\n')
-  const r = cli('init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', request, '--goal', goal, ...partsArgs(request),
-    '--spec', spec, '--layer-files', JSON.stringify({ spec: [spec], test: [testFile], impl: [implFile] }))
-  assert.equal(r.code, 0, JSON.stringify(r))
-  writeChild(state, 'goal', 'goal.json', {
-    schema: 1, text: '足し算と名前を作る', version: 'gv1',
-    goal: [{ id: 'G1', text: '足し算と名前がどちらも動く', cites: [{ source: 'request', quote: '足し算と名前を作る' }] }],
-    criteria: [], constraints: [], decisions: [], unmet: [], sources: { request: '/req.md', decisions: null, spec: null },
-  })
-  writeChild(state, 'goal', 'status.json', {
-    schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
-    ...verifiedGoal('gv1', { request, goal }),
-  })
-  putGoalRequest(state, request)
-  putTestDesign(state)
-  assert.equal(cli('next', '--state', state).output.action, 'expand_todo')
-  assert.equal(cli('expand-todo', '--state', state, '--skip', 'prd:x', '--skip', 'spec:x').code, 0)
-  return { dir, state, repo, spec, testFile }
-}
-const CATALOG = path.resolve(path.dirname(CLI), 'playbook-catalog.mjs')
+const CATALOG = path.join(path.dirname(CLI), 'playbook-catalog.mjs')
 const catalog = (...argv) => JSON.parse(spawnSync(process.execPath, [CATALOG, ...argv], { encoding: 'utf8' }).stdout)
 const empty = (s) => { const f = path.join(s.dir, 'empty.json'); writeFileSync(f, '[]'); return f }
-const begin = (s, actor, ...extra) => cli('single-hand', 'begin', '--state', s.state, '--actor', actor, ...extra)
-const record = (s, session, actor, ...extra) => cli('single-hand', 'record', '--state', s.state, '--session', session, '--actor', actor, ...extra)
 
 const low = (s) => ({ id: 'F1', layer: 'test', severity: 'low', claim: '軽い指摘', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' })
 function toImpl(s) {
@@ -74,7 +29,6 @@ function toImpl(s) {
   }
   assert.fail('impl に届かない')
 }
-const resume = (s, session) => cli('single-hand', 'resume', '--state', s.state, '--session', session)
 // loom が計算する検査と、verify が記録を書く検査には指摘を渡さない。
 const NO_FINDINGS_FILE = ['case_coverage', 'test_design', 'design_trace', 'goal_coverage', 'before', 'full', 'repro']
 const llmRecord = (s, h, findings = []) => {
@@ -87,7 +41,7 @@ function settle(s, h, actor) {
   const extra = h.method === 'machine' && !NO_FINDINGS_FILE.includes(h.check) ? ['--findings-file', empty(s)] : []
   return record(s, h.session, actor, ...extra)
 }
-const createHands = (stage) => catalog('lookup', '--schema', '1', '--playbook', 'create', '--stage', stage).stages[0].hands
+const createHands = (stage, ...extra) => catalog('lookup', '--schema', '1', '--playbook', 'create', '--stage', stage, ...extra).stages[0].hands
   .map((h) => [h.hand, h.subkind, h.requires])
 
 test('catalog: test と impl の検査の手は、仕様だけ・テストの設計・テストの実行のどれが要るかを示し、他の段は null', () => {
@@ -107,6 +61,18 @@ test('catalog: test と impl の検査の手は、仕様だけ・テストの設
   for (const stage of ['prd', 'spec']) assert.ok(createHands(stage).every(([, , r]) => r === null), stage)
 })
 
+test('catalog: 段を外した照会の requires は、黒板に無い層を求めず、goal_coverage は同じ手 4 の LLM に合わせる', () => {
+  const hand4 = (...argv) => Object.fromEntries(createHands(...argv).filter(([hand]) => hand === 4).map(([, subkind, r]) => [subkind, r]))
+  // test を外し、テストが黒板にも無い run には、照らすテストの設計もファイルも無い。
+  const noTest = hand4('impl', '--skip', 'test:x')
+  assert.deepEqual(noTest, { 'machine:impl_ownership': 'spec', 'machine:full': 'test_run', 'llm:audit': 'spec', 'machine:repro': 'test_run', 'machine:goal_coverage': 'spec' })
+  // 段を外しても、既存のテストが黒板に在れば照らす。
+  const given = hand4('impl', '--skip', 'test:x', '--have', 'test')
+  assert.deepEqual([given['machine:impl_ownership'], given['llm:audit'], given['machine:goal_coverage']], ['test_design', 'test_design', 'test_design'])
+  const lastTest = hand4('test', '--skip', 'impl:x')
+  assert.deepEqual([lastTest['llm:audit'], lastTest['machine:goal_coverage']], ['test_run', 'test_run'])
+})
+
 // impl の設計（手 1 の書く先 out/design/design.json）を design で作る。設計草稿先行は test の段より先に、test 先行は impl の手 1 で作る。
 async function makeDesign(s) {
   initDesign(s)
@@ -114,6 +80,21 @@ async function makeDesign(s) {
   const d = await runDesign(s, [{ U1: { covers: ['G1'], tests: ['src/u1.test.mjs'] }, U2: { covers: ['G1'] } }])
   assert.equal(d.stop.stop, 'complete', JSON.stringify(JSON.parse(readFileSync(path.join(s.state, 'out/design/status.json'), 'utf8')).events.filter((e) => e.kind === 'rejected_output').slice(0, 2)))
 }
+test('テストの設計より先に作った草稿は、後のテストの設計と割り当てが合わなければ、design の next が complete を返さず方式設計へ戻す', async (t) => {
+  const s = setup(t)
+  const contract = path.join(s.state, 'out/test/design.json')
+  rmSync(contract)
+  initDesign(s)
+  const units = { U1: { covers: ['G1'], tests: ['src/u1.test.mjs'] }, U2: { covers: ['G1'], tests: ['src/u2.test.mjs'] } }
+  const d = await runDesign(s, [units])
+  assert.equal(d.stop.stop, 'complete', JSON.stringify(d.submits.map((x) => x.problems ?? x)))
+  putTestDesign(s.state, { units: [{}, {}] })
+  assert.equal(designCli('next', '--state', s.state).stop, 'complete', '割り当てが合えば草稿のまま続けられる')
+  putTestDesign(s.state, { version: 'td-v2', units: [{}, { tests: ['src/other.test.mjs'] }] })
+  const again = designCli('next', '--state', s.state)
+  assert.deepEqual([again.stop, again.step], [undefined, 'arch'], JSON.stringify(again))
+})
+
 async function implHand2(draft, t) {
   const s = setup(t)
   if (draft) await makeDesign(s)
@@ -145,6 +126,7 @@ test('test 先行と設計草稿先行で、同じ手 2 を経て、before が�
   assert.deepEqual(testFirst.filter(([hand]) => hand === 2).map((x) => x[2]), ['ok', 'ok', 'ok'])
   assert.deepEqual(testFirst.at(-1).slice(0, 2), ['end', 'stale'])
   assert.match(testFirst.at(-1)[2], /before を確定する必要/)
+  assert.match(testFirst.at(-1)[2], /通常の next と record-hand で続けるか、record-hand --cancel/, '続け方を示す')
 })
 
 test('テストの設計が変わると、それに依存する test の手 4 は使えなくなり手 2 から照らし直す。仕様だけに依存する impl の手 2 は残る', (t) => {

@@ -9,10 +9,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEvidenceProblems } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import {
-  BODY, CASE_ID, TEST_FILE, beforeRecordPath, beforeRowsPath, initDesign, inRepo, numbers, passBefore, passRepro, putAudit, readJson, recordHand, runDesign,
-  start, submitTestDesign, testCli, testDesignPath, writeTests,
+  BODY, CASE, CASE_ID, TEST_FILE, beforeRecordPath, beforeRowsPath, initDesign, inRepo, numbers, passBefore, passRepro, putAudit, readJson, recordHand, runDesign,
+  start, submitTestDesign, targets, testCli, testDesignPath, testUnit, writeTests,
 } from './helpers/loom-test-stage.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { caseOf } from './helpers/test-design.mjs'
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../plugins/loom/skills/loom/scripts/loom-cli.mjs')
 function loom(...argv) {
@@ -24,15 +25,13 @@ function loom(...argv) {
 const begin = (s, actor) => loom('single-hand', 'begin', '--state', s.state, '--actor', actor)
 const recordSingle = (s, h, actor, extra = []) => loom('single-hand', 'record', '--state', s.state, '--session', h.session, '--actor', actor, ...extra)
 const resume = (s, h) => loom('single-hand', 'resume', '--state', s.state, '--session', h.session)
-const targets = (xs) => ['--target-files', JSON.stringify(xs)]
 
-// 1 つの手の作業を済ませ、single-hand で記録する引数を返す（before は呼び手が流す）。body は test の手 3 が書くテストの本文。
-async function work(s, h, body = BODY.both) {
+// 1 つの手の作業を済ませ、single-hand で記録する引数を返す（before は呼び手が流す）。body は test の手 3 が書くテストの本文、
+// units はその周のテストの設計の単位、findings は LLM の手の指摘。
+async function work(s, h, { body = BODY.both, units = () => [testUnit()], findings = () => [] } = {}) {
   if (h.stage === 'test' && h.hand === 1) {
-    const unit = { id: 'U9', title: '足し算のテスト', responsibility: 'SPEC-1 を確かめる', tests: [TEST_FILE], test_uses: [], pins: [], repros: [], covers: ['AC1'], partitions: [],
-      cases: [{ id: 'TC-1', spec_ids: ['AC1'], covers: [], condition: 'add(1, 2)', expect: '3 を返す', before: 'fail', property: null }], doc: '# U9\n\nケース 1: add(1, 2) は 3 を返す\n' }
-    assert.equal(submitTestDesign(s, [unit]).code, 0)
-    assert.equal(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test').code, 0)
+    assert.equal(submitTestDesign(s, units(h)).code, 0)
+    if (!existsSync(path.join(s.state, 'out/test/status.json'))) assert.equal(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test').code, 0)
     return targets([testDesignPath(s)])
   }
   if (h.stage === 'test' && h.hand === 3) {
@@ -40,29 +39,32 @@ async function work(s, h, body = BODY.both) {
     return [...targets([inRepo(s, TEST_FILE)]), '--layer-files', JSON.stringify({ test: [inRepo(s, TEST_FILE)] })]
   }
   if (h.stage === 'impl' && h.hand === 1) {
-    initDesign(s)
+    if (!existsSync(path.join(s.state, 'design/ledger.json'))) initDesign(s)
     const d = await runDesign(s, [{}])
     assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d.stop))
     return targets([path.join(s.state, 'out/design/design.json')])
   }
-  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) })
+  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, [], findings(h))
   if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, [])
   return ['test_ownership', 'design_spec', 'impl_ownership'].includes(h.check) ? ['--findings-file', s.none] : []
 }
 
-// single-hand で手を進め、stop(h) が真になった手を開始したまま返す。担い手は手ごとに別にする（自己監査を避ける）。周の終わりは next --advance-only で進める。
-async function walkTo(s, stop, body) {
-  for (let i = 0; i < 40; i++) {
-    const actor = `a${i}`
-    const b = begin(s, actor)
+// single-hand で手を進め、visit(b) が値を返したらそれを返す。担い手は手ごとに別にする（自己監査を避ける）。周の終わりは next --advance-only で進める。
+async function drive(s, visit, o) {
+  for (let i = 0; i < 60; i++) {
+    const actor = `a${s.actors = (s.actors ?? 0) + 1}`
+    const b = { ...begin(s, actor), actor }
     if (b.reason === 'round_end_pending') { assert.equal(loom('next', '--state', s.state, '--advance-only').code, 0); continue }
+    const out = await visit(b)
+    if (out) return out
     assert.equal(b.code, 0, JSON.stringify(b))
-    if (stop(b)) return { ...b, actor }
-    const r = recordSingle(s, b, actor, await work(s, b, body))
+    const r = recordSingle(s, b, actor, await work(s, b, o))
     assert.equal(r.code, 0, JSON.stringify(r))
   }
   assert.fail('目的の手に届かない')
 }
+// stop(h) が真になった手を、開始したまま返す。
+const walkTo = (s, stop, o) => drive(s, (b) => (stop(b) ? b : null), o)
 
 const atBefore = (h) => h.stage === 'test' && h.hand === 4 && h.check === 'before'
 const refusedBefore = (r, pattern) => {
@@ -95,12 +97,16 @@ test('本物の verify の before の記録で確定し、記録の欠落・空�
     tamper()
     const r = recordSingle(s, h, h.actor)
     refusedBefore(r, pattern)
+    assert.match(r.error, /（verify の stage-before と write-findings --check before を流し直すか、記録を元に戻せば続けられる。.*record-hand --cancel で/, `${name}: 続け方を示す`)
     assert.ok(Array.isArray(r.problems) && r.problems.length, `${name}: 理由を返す`)
     assert.equal(resume(s, h).state, 'stale', `${name}: resume も同じ記録を照らして止める`)
     for (const f of [beforeRowsPath(s, { ...numbers(h), round: 2 })]) if (existsSync(f)) rmSync(f)
     writeRows(s, h, real)
   }
   assert.equal(resume(s, h).state, 'awaiting_record', '記録を戻せば記録待ちに戻る')
+  rmSync(beforeRowsPath(s, numbers(h)))
+  await passBefore(s, numbers(h))
+  assert.equal(resume(s, h).state, 'awaiting_record', '確定の前なら verify を流し直しても記録待ちに戻る')
   const ok = recordSingle(s, h, h.actor)
   assert.equal(ok.code, 0, JSON.stringify(ok))
   assert.equal(ok.class, 'ok')
@@ -114,7 +120,12 @@ test('本物の verify の before の記録で確定し、記録の欠落・空�
   // impl の生成の開始は、確定した before の記録が揃っていれば通る。開始した後に消えると、同じ手の再送も照らし直して止める。
   const gen = await walkTo(s, (b) => b.stage === 'impl' && b.hand === 3)
   rmSync(beforeRowsPath(s, numbers(h)))
-  refusedBefore(begin(s, gen.actor), /実装の生成の前に、確定した test の手 4 の before（入り 1・周 1）の証拠が今の黒板と合わない/)
+  for (const r of [begin(s, gen.actor), recordSingle(s, gen, gen.actor)]) {
+    refusedBefore(r, /^実装の生成の前に、確定した test の手 4 の before（入り 1・周 1）の証拠が今の黒板と合わない: verify の before の記録（[^（）]*）が無い（記録を元に戻せば続けられる。戻せなければ、record-hand --cancel で/)
+    assert.doesNotMatch(r.error, /stage-before/, '確定した手は流し直せない')
+  }
+  const stale = resume(s, gen)
+  assert.deepEqual([stale.state, stale.problems.length, stale.message], ['stale', 1, undefined], JSON.stringify(stale))
   writeRows(s, h, real)
   const again = begin(s, gen.actor)
   assert.deepEqual([again.code, again.session], [0, gen.session], JSON.stringify(again))
@@ -123,12 +134,97 @@ test('本物の verify の before の記録で確定し、記録の欠落・空�
 test('反例（実装の前に通ったテスト）の指摘は、落ちた行が無くても反例として確定する', async (t) => {
   const s = start(t)
   // 何も確かめないテストは実装の前に 0 で終わる。本物の verify がファイルとケースの指摘を書く。
-  const h = await walkTo(s, atBefore, BODY.vacuous)
+  const h = await walkTo(s, atBefore, { body: BODY.vacuous })
   const findings = await passBefore(s, numbers(h))
   assert.ok(findings.findings.length > 0 && findings.findings.every((f) => f.severity === 'block'), JSON.stringify(findings))
   assert.deepEqual(readRows(s, h).rows, [])
   const r = recordSingle(s, h, h.actor)
   assert.deepEqual([r.code, r.class], [0, 'counterexample'], JSON.stringify(r))
+})
+
+const reached = (r, h) => assert.deepEqual([r.stage, r.entry, r.round, r.hand], h, JSON.stringify(r))
+// 実装の手 3 の begin が拒まれるまで進め、その拒否を返す。途中の before は本物の verify を流して記録する。
+const refusedAtGenerate = (s, o) => drive(s, async (b) => {
+  if (b.reason === 'stale') return b
+  assert.ok(!(b.stage === 'impl' && b.hand === 3), `合格した周の before の証拠が無いのに実装の手 3 を開始した: ${JSON.stringify(b)}`)
+  if (atBefore(b)) await passBefore(s, numbers(b))
+  return null
+}, o)
+const finding = (s, o) => ({ id: 'F1', layer: 'test', severity: 'low', claim: '軽い指摘', path: inRepo(s, TEST_FILE), quote: 'x', ...o })
+
+test('前の周の反例の before は、軽い指摘だけで手 4 を流さずに合格した周の証拠にしない', async (t) => {
+  const s = start(t)
+  const h = await walkTo(s, atBefore, { body: BODY.vacuous })
+  await passBefore(s, numbers(h))
+  assert.equal(recordSingle(s, h, h.actor).class, 'counterexample')
+  assert.deepEqual(readRows(s, h).rows, [], '落ちた行の無い反例は、今の設計と照らしても食い違わない')
+  const findings = (b) => (b.stage === 'test' && b.round === 2 && b.hand === 2 ? [finding(s)] : [])
+  refusedBefore(await refusedAtGenerate(s, { findings }), /合格した入り 1・周 2 に確定した before が無い.*通常の next と record-hand で続けるか、record-hand --cancel/)
+})
+
+test('前の周で確定した before の resume は、後の周がケースを変えても確定時の結果を返す', async (t) => {
+  const s = start(t)
+  // 2 つ目のケースはテストに無いので、落ちた行を持つ反例になる。
+  const units = (b) => [testUnit({ cases: b.round === 1 ? [CASE, caseOf(2)] : [{ ...CASE, condition: 'add(2, 1)' }] })]
+  const h = await walkTo(s, atBefore, { units })
+  await passBefore(s, numbers(h))
+  const settled = recordSingle(s, h, h.actor)
+  assert.deepEqual([settled.class, readRows(s, h).rows.length, resume(s, h).state], ['counterexample', 1, 'recorded'], JSON.stringify(settled))
+  await walkTo(s, (b) => b.stage === 'test' && b.round === 2 && b.hand === 2, { units })
+  const again = resume(s, h)
+  assert.deepEqual([again.code, again.state, again.class, again.findings], [0, 'recorded', 'counterexample', settled.findings], JSON.stringify(again))
+})
+
+test('並べ直しの前の入りの before は、今の入りの証拠にしない', async (t) => {
+  const s = start(t)
+  const h = await walkTo(s, atBefore)
+  await passBefore(s, numbers(h))
+  assert.equal(recordSingle(s, h, h.actor).class, 'ok')
+  // impl の手 2 がテストの層の欠陥を見つけて test の段へ戻し、入り 2 は軽い指摘だけで手 4 を流さずに合格する。
+  const findings = (b) => {
+    if (b.stage === 'impl' && b.entry === 1 && b.hand === 2) return [finding(s, { severity: 'block', claim: 'テストが仕様と違う' })]
+    return b.stage === 'test' && b.entry === 2 && b.hand === 2 ? [finding(s)] : []
+  }
+  refusedBefore(await refusedAtGenerate(s, { findings }), /合格した入り 2・周 \d に確定した before が無い/)
+})
+
+test('同じ周の before を通常の口で確定し直したら、前に single-hand で確定した before は証拠にしない', async (t) => {
+  const s = start(t)
+  const h = await walkTo(s, atBefore)
+  await passBefore(s, numbers(h))
+  assert.equal(recordSingle(s, h, h.actor).class, 'ok')
+  // テストのファイルを書き直すと、同じ周の手 4 を流し直す。その before を通常の口で確定する。
+  assert.equal(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '書き直す').code, 0)
+  await writeTests(s, { [TEST_FILE]: `// 書き直し\n${BODY.both}` })
+  let again
+  for (let i = 0; i < 6 && !again; i++) {
+    const n = loom('next', '--state', s.state)
+    reached(n, ['test', 1, 1, 4])
+    if (atBefore(n)) { await passBefore(s, numbers(n)); again = n }
+    assert.equal(recordHand(s, n, await work(s, n)).code, 0)
+  }
+  assert.notEqual(again.subject, h.subject)
+  refusedBefore(await refusedAtGenerate(s), /合格した入り 1・周 1 で最後に確定した before が single-hand の確定でない/)
+})
+
+test('通常の口で test の段を通した run は、single-hand では実装の手 3 を開始できず、通常の口なら続けられる', async (t) => {
+  const s = start(t)
+  for (let i = 0; i < 40; i++) {
+    const h = loom('next', '--state', s.state)
+    if (h.action === 'round_end') continue
+    assert.equal(h.action, 'hand', JSON.stringify(h))
+    if (h.stage === 'impl') { assert.equal(recordHand(s, h, await work(s, h)).code, 0); break }
+    if (atBefore(h)) await passBefore(s, numbers(h))
+    assert.equal(recordHand(s, h, await work(s, h)).code, 0)
+  }
+  // impl の手 1 は通常の口が担い手なしで記録したので、手 2 も通常の口で流す。
+  for (let i = 0; i < 3; i++) {
+    const h = loom('next', '--state', s.state)
+    reached(h, ['impl', 1, 1, 2])
+    assert.equal(recordHand(s, h, await work(s, h)).code, 0)
+  }
+  refusedBefore(begin(s, 'maker'), /最後に確定した before が single-hand の確定でない.*通常の next と record-hand で続けるか/)
+  reached(loom('next', '--state', s.state), ['impl', 1, 1, 3])
 })
 
 test('通常の口（record-hand）は before の行の記録を照らさない（standalone の振る舞いを変えない）', async (t) => {

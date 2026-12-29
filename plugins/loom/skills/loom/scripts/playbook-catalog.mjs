@@ -32,18 +32,21 @@ const ref = (h) => `${h.hand}:${h.subkind}`
 // spec は仕様と手の対象だけ、test_design はテストの設計の契約かテストのファイル、test_run はテストを流した結果が要る。
 const EVIDENCE_STAGES = Object.freeze(['test', 'impl'])
 const RUN_CHECKS = Object.freeze([...PRE_GENERATION_CHECKS, ...Object.keys(REVIEW_CHECKS), 'repro'])
-function requiresOf(spec, c) {
+// omitted は expandTodo が照らす先から外した層（omitted_basis）。外した層は黒板に無いので、要る証拠に数えない。
+function requiresOf(spec, c, omitted) {
   if (!EVIDENCE_STAGES.includes(spec.id)) return null
+  // goal_coverage は同じ手 4 の LLM の判定の記録を読むので、その LLM と同じ証拠が要る。
+  if (c.check === 'goal_coverage') return requiresOf(spec, checkHandsOf(spec).find((x) => x.hand === c.hand && x.method === 'llm'), omitted)
   // 観点を持つ手 4 の LLM は、段の before の記録を参照に読む（loom-cli.mjs の contextFilesOf）。
   const lenses = spec.checks[`hand${c.hand}`]?.lenses ?? []
   if (c.method === 'llm' ? c.hand === 4 && lenses.length > 0 : RUN_CHECKS.includes(c.check)) return 'test_run'
   // 照らす先に test を持つ段の手 4 は、生成の後のテストのファイルに照らす。
-  if ((CHECK_NEEDS[c.check] ?? []).includes('test_design') || (c.hand === 4 && spec.basis.includes('test'))) return 'test_design'
+  if ((CHECK_NEEDS[c.check] ?? []).includes('test_design') || (c.hand === 4 && spec.basis.includes('test') && !omitted.includes('test'))) return 'test_design'
   return 'spec'
 }
 
 // 段の手を decidePlaybook が返す順に並べる。設計の層（design）は手 1 が、残りの成果の層は手 3 が書く。検査の手は指摘の記録だけを書く。
-function stageHands(spec) {
+function stageHands(spec, omitted) {
   const artifact = STAGE_LAYERS[spec.id] ?? []
   const makers = [...makerSkills(spec.designer), ...makerSkills(spec.generator)]
   const maker = (hand, m, subkind) => ({
@@ -57,7 +60,7 @@ function stageHands(spec) {
     const skills = checkSkills(c)
     const needs = spec.verifyOnly && c.check ? { needs: [...(CHECK_NEEDS[c.check] ?? [])] } : {}
     return { ...needs,
-      hand: c.hand, role: ROLES[c.hand], subkind: c.subkind, method: c.method, check: c.check, skills, requires: requiresOf(spec, c),
+      hand: c.hand, role: ROLES[c.hand], subkind: c.subkind, method: c.method, check: c.check, skills, requires: requiresOf(spec, c, omitted),
       closesRound: c.closesRound, rerunOn: [...CHECK_VERSION_KEYS], rerunOnRecordProblem: true,
       independence: { separateContext: c.method === 'llm' ? true : null, sharesSkillWithMaker: skills.some((s) => makers.includes(s)) },
       writes: { target: [], designContracts: [], evidence: 'findings' },
@@ -71,7 +74,7 @@ function stageHands(spec) {
   return ordered.map((h, i) => ({ ...h, after: i ? ref(ordered[i - 1]) : null }))
 }
 
-function stageEntry(spec, probeCuts, extra) {
+function stageEntry(spec, probeCuts, omitted, extra) {
   const seal = spec.generator && spec.generator.seal
   return {
     stage: spec.id,
@@ -80,7 +83,7 @@ function stageEntry(spec, probeCuts, extra) {
     basis: [...spec.basis],
     optionalBasis: [...(spec.optionalBasis ?? [])],
     requiredForCriteria: [...(spec.requiredForCriteria ?? [])],
-    hands: stageHands(spec),
+    hands: stageHands(spec, omitted),
     // 周の終わりに手段を打ち切るときだけ next が返す手。確かめるだけの段は 1 周で終えるので返さない。
     conditionalHands: spec.verifyOnly ? [] : [{
       hand: 'probe', subkind: 'probe', method: 'maker', skills: ['probe'], when: probeCuts,
@@ -99,7 +102,7 @@ function checkByLayer(stageSpecs) {
   })
 }
 
-function playbookEntry(pb, specs, todo = null) {
+function playbookEntry(pb, specs, { todo = null, omitted_basis: omitted = [] } = {}) {
   return {
     id: pb.id,
     stages: pb.stages.map((stage) => {
@@ -108,7 +111,7 @@ function playbookEntry(pb, specs, todo = null) {
         ...(item ? { state: item.state, ...(item.reason ? { reason: item.reason } : {}) } : {}),
         ...(specs[stage].verifyOnly ? { hand4DerivedByLayer: checkByLayer(specs) } : {}),
       }
-      return stageEntry(specs[stage], probeCutsOf(pb, stage), extra)
+      return stageEntry(specs[stage], probeCutsOf(pb, stage), omitted, extra)
     }),
   }
 }
@@ -150,7 +153,7 @@ export function lookup({ schema, playbook, stage = null, hand = null, have = [],
   if (!ex.ok) return fail('missing_prerequisite', ex.problems)
   let specs = stageSpecsFor(ex.todo)
   if (layers) specs = { ...specs, check: deriveCheckSpec({ layers, stageSpecs: STAGE_SPECS, lacking: () => null }).spec }
-  const entry = playbookEntry(pb, specs, ex.todo)
+  const entry = playbookEntry(pb, specs, ex)
   let stages = stage === null ? entry.stages : entry.stages.filter((s) => s.stage === stage)
   if (hand !== null) {
     const s = stages[0]

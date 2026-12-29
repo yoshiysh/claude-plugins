@@ -36,7 +36,7 @@ const EXPECTED = {
     // 受け入れ基準の種類の閉集合（goal の references/design.md「ledger の変更」）。
     'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS',
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
-    'pinSets', 'invariantIds', 'unitInvariants',
+    'pinSets', 'switchedTestFiles', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
     'reproIds', 'reproSets', 'unitRepros',
     'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests',
@@ -248,6 +248,17 @@ test('#327 ledger pinSets: units が null か undefined なら空。無い配列
   assert.deepEqual(fromNull, { pins: [], pin_only: [] })
   assert.deepEqual(fromBare, { pins: [], pin_only: [] })
   assert.deepEqual(callPureUndefined('pinSets'), { pins: [], pin_only: [] })
+})
+
+test('#529 ledger switchedTestFiles: test の契約のファイルから、どれかの単位の test_uses にあるものを除き、単位と指紋を付けて path の順に返す', () => {
+  const units = [unit('U1', { tests: ['src/z.test.mjs', 'src/helper.mjs'] }), unit('U2', { tests: ['src/a.test.mjs'], test_uses: ['src/helper.mjs'] })]
+  const status = { units: [
+    { id: 'U1', tests_hash: [{ path: 'src/z.test.mjs', hash: 'hz' }, { path: 'src/helper.mjs', hash: 'hh' }] },
+    { id: 'U2', tests_hash: [{ path: 'src/a.test.mjs', hash: 'ha' }] },
+  ] }
+  const [files, noStatus, noUnits] = callPure('switchedTestFiles', [[units, status], [units, null], [null, { units: [{ id: 'U3' }] }]])
+  assert.deepEqual(files, [{ unit: 'U2', path: 'src/a.test.mjs', hash: 'ha' }, { unit: 'U1', path: 'src/z.test.mjs', hash: 'hz' }])
+  assert.deepEqual([noStatus, noUnits], [[], []])
 })
 
 test('#327 ledger invariantIds: goal が null なら空の配列', () => {
