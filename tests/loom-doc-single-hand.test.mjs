@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, findingsFile, readContract, readSelfRun, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
@@ -314,21 +314,27 @@ function toUnsaved(t) {
   return s
 }
 
-test('段の合格を todo に書いた直後に止まっても、封印は残り、保存の前の begin を断って finalize できる', (t) => {
+// 通常の next が返した手 n の仕事をして、通常の record-hand で確定する。
+const recordNormal = (s, n) => ok(cli('record-hand', '--state', s.state, '--stage', n.stage, '--entry', String(n.entry), '--round', String(n.round), '--hand', String(n.hand), '--subkind', n.subkind,
+  ...(n.check ? ['--check', n.check] : []), ...(n.method ? ['--method', n.method] : []), ...work(s, n)))
+
+// 段の合格を todo に書く前後で落ちる next。前なら封印だけが、後なら封印と合格が残る。
+for (const at of ['前', '後']) test(`段の合格を todo に書く直${at}に止まっても封印は残り、次の next の後は保存の前の begin を断って finalize できる`, (t) => {
   const s = docRun(t)
   recordPrd(s)
-  // todo の置き換えの直後に落ちる next（書いた todo は残り、その後の台帳の保存へは進まない）。
   const crash = path.join(s.dir, 'crash.mjs')
   writeFileSync(crash, [
     "import fs from 'node:fs'", "import { syncBuiltinESMExports } from 'node:module'", 'const rename = fs.renameSync',
-    "fs.renameSync = (from, to) => { rename(from, to); if (/todo-\\d+\\.json$/.test(String(to))) throw new Error('todo の直後の中断') }", 'syncBuiltinESMExports()',
+    `fs.renameSync = (from, to) => { const todo = /todo-\\d+\\.json$/.test(String(to)); if (!todo || ${at === '後'}) rename(from, to); if (todo) throw new Error('todo の中断') }`, 'syncBuiltinESMExports()',
   ].join('\n'))
   const r = spawnSync(process.execPath, ['--import', crash, CLI, 'next', '--state', s.state, '--advance-only'], { encoding: 'utf8' })
   assert.equal(r.status, 1, r.stdout)
-  assert.match(r.stdout, /todo の直後の中断/)
-  assert.equal(readTodo(s.state).items.find((i) => i.stage === 'prd').state, 'passed')
+  assert.match(r.stdout, /todo の中断/)
+  assert.equal(readTodo(s.state).items.find((i) => i.stage === 'prd').state === 'passed', at === '後')
+  // 合格の前なら、版の不一致でなく next が要ると返す。
+  if (at === '前') refused(finalize(s, 'prd'), 'needs_next')
   assert.equal(ok(advance(s)).stage, 'spec')
-  refused(begin(s, MAKER), 'needs_finalize')
+  assert.match(refused(begin(s, MAKER), 'needs_finalize').error, /single-hand finalize --stage prd を先に流す/)
   ok(finalize(s, 'prd'))
   assert.equal(ok(begin(s, MAKER)).stage, 'spec')
 })
@@ -337,9 +343,10 @@ test('put の書き込みの失敗と draft の lock の待ち切れは infra_er
   const s = toUnsaved(t)
   const index = path.join(s.repo, 'docs', 'requirements', 'INDEX.md')
   const lock = path.join(s.state, 'draft', 'ledger.lock')
+  const old = new Date(Date.now() - 120_000)
   const cases = [
     { name: '書き込みの失敗', code: 1, block: () => mkdirSync(index), clear: () => rmSync(index, { recursive: true }) },
-    { name: 'lock の待ち切れ', code: 3, block: () => writeFileSync(lock, 'other'), clear: () => rmSync(lock) },
+    { name: '落ちた process の古い lock', code: 3, block: () => { writeFileSync(lock, 'other'); utimesSync(lock, old, old) }, clear: () => rmSync(lock) },
   ]
   for (const c of cases) {
     c.block()
@@ -385,8 +392,8 @@ test('保存の前に spec の triage・settle を init すると、prd の fina
     const out = refused(finalize(s, 'prd'), 'stale')
     assert.match(out.error, tamper === 'settle' ? /settle/ : /put が拒んだ/, out.error)
     assert.ok(!existsSync(path.join(s.repo, 'docs', 'requirements', 'INDEX.md')), tamper)
-    // 断った後も spec は begin できない（保存を飛ばして次の段の init へ進めない）。
-    refused(begin(s, MAKER), 'needs_finalize')
+    // 断った後も spec は begin できない（保存を飛ばして次の段の init へ進めない）。裁定が消えた後は、通らない finalize を案内しない。
+    assert.match(refused(begin(s, MAKER), 'needs_finalize').error, tamper === 'settle' ? /もう finalize できない.*record-hand --cancel/ : /finalize --stage prd を先に流す/)
   }
 })
 
@@ -409,8 +416,7 @@ test('通常の口で prd を記録して保存した run は、spec から sing
     const pos = ok(advance(s))
     if (pos.stage === 'spec') break
     const n = ok(cli('next', '--state', s.state))
-    ok(cli('record-hand', '--state', s.state, '--stage', n.stage, '--entry', String(n.entry), '--round', String(n.round), '--hand', String(n.hand), '--subkind', n.subkind,
-      ...(n.check ? ['--check', n.check] : []), ...(n.method ? ['--method', n.method] : []), ...work(s, n)))
+    recordNormal(s, n)
   }
   ok(draft(['put', '--state', s.state]))
   ok(draft(['report', '--state', s.state]))
@@ -419,6 +425,23 @@ test('通常の口で prd を記録して保存した run は、spec から sing
   assert.deepEqual(log.filter((x) => x.refused), [])
   assert.deepEqual([...new Set(log.map((x) => x.stage))], ['spec'])
   assert.equal(ok(finalize(s, 'spec')).stage, 'spec')
+})
+
+test('single-hand の段を保存せずに通常の next で次の段の draft まで流すと、begin は finalize でなく回復手段を案内し、通常の next では続けられる', (t) => {
+  const s = toUnsaved(t)
+  for (let i = 0, hand = 0; hand !== 3; i++) {
+    assert.ok(i < 10, 'spec の手 3 に着かない')
+    const n = ok(cli('next', '--state', s.state))
+    assert.equal(n.stage, 'spec', JSON.stringify(n))
+    recordNormal(s, n)
+    hand = n.hand
+  }
+  const out = refused(begin(s, CHECKER), 'needs_finalize')
+  assert.match(out.error, /段 prd .*もう finalize できない: .*段 prd のものでない.*通常の next で続けるか、record-hand --cancel/)
+  assert.doesNotMatch(out.error, /先に流す/)
+  refused(finalize(s, 'prd'), 'stale')
+  const n = ok(cli('next', '--state', s.state))
+  assert.deepEqual([n.action, n.stage, n.hand], ['hand', 'spec', 4])
 })
 
 // ---------------- 再開 ----------------

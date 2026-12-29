@@ -2482,6 +2482,10 @@ function singleBegin(H, L, snap, stateDir, b, o) {
   if (board.stop) return board.stop
   const { todo } = board
   const unsaved = pendingFinalize(L.sealed, L.finalized, todo)
+  for (const stage of unsaved) {
+    const { problem } = finalizeState(L, stateDir, todo, stage)
+    if (problem) refuse(REFUSALS.finalize, `段 ${stage} は合格したが保存しておらず、もう finalize できない: ${problem}。通常の next で続けるか、record-hand --cancel で run を取り消して準備し直す`)
+  }
   if (unsaved.length) refuse(REFUSALS.finalize, `段 ${unsaved.join('・')} は合格したが保存と事後報告がまだ（次の段の init が裁定と報告を消す）。single-hand finalize --stage ${unsaved[0]} を先に流す`)
   const { runRows, now, V, d } = decideNow(H, L, snap, stateDir, todo)
   if (d.stop === 'complete') refuse(REFUSALS.notReady, '完了の照合には next を使う')
@@ -2624,6 +2628,15 @@ function finalizeStep(gen, command, stage, stateDir) {
   throw new Error(message)
 }
 
+// 段を確定できない理由（できれば problem は null）と、照らした今の契約。
+function finalizeState(L, stateDir, todo, stage) {
+  const seal = L.sealed && L.sealed[stage]
+  const item = todo && todo.items.find((i) => i.stage === stage)
+  const st = readContract(stateDir, KIND.DRAFT_STATUS)
+  const sr = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)
+  return { item, st, problem: finalizeProblem({ stage, seal, item, st, resolutionsDigest: sr ? sr.resolutions_digest : null }) }
+}
+
 // 封印して合格した文書の段を、draft の put と report で確定する。次の手を開始も確定もせず、周も進めない。
 // 同じ封印の再送は記録した結果を返す。並べ直しで同じ段がまた合格したら、新しい封印で確定し直す。
 function singleFinalize(H, L, snap, stateDir, o) {
@@ -2633,11 +2646,8 @@ function singleFinalize(H, L, snap, stateDir, o) {
   const seal = L.sealed && L.sealed[stage]
   const done = L.finalized && L.finalized[stage]
   if (seal && done && done.entry === seal.entry && done.round === seal.round && done.digest === seal.digest) return { ok: true, action: 'finalized', stage, ...done, replay: true }
-  const todo = readTodo(stateDir)
-  const st = readContract(stateDir, KIND.DRAFT_STATUS)
-  const sr = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)
-  const problem = finalizeProblem({ stage, seal, item: todo && todo.items.find((i) => i.stage === stage), st, resolutionsDigest: sr ? sr.resolutions_digest : null })
-  if (problem) refuse(seal ? REFUSALS.stale : REFUSALS.notReady, `段 ${stage} を確定できない: ${problem}`)
+  const { item, st, problem } = finalizeState(L, stateDir, readTodo(stateDir), stage)
+  if (problem) refuse(seal && item && item.state === 'passed' ? REFUSALS.stale : REFUSALS.notReady, `段 ${stage} を確定できない: ${problem}`)
   const bound = auditBindingProblem(L.generated && L.generated[stage], st, { stage, entry: seal.entry, round: seal.round })
   if (bound) refuse(REFUSALS.stale, `段 ${stage} を確定できない: ${bound}`)
   // put と report は流すだけにし、結果は stdout でなく、流した後の DRAFT_STATUS の saved・report の欄から読む（INV-4）。

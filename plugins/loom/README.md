@@ -232,6 +232,7 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 - 控えた版、段の印、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も、次の `expand-todo` の前まで `finalize` できます。同じ版の再送は記録した結果を返します。
 - ロック競合や書き込みの失敗で `draft put`・`draft report` を実行できなければ、`finalize` は `infra_error` を返します。原因を除いて `finalize` を流し直してください。
 - 通常の `next` にはこの関門がありません。手 3 を通常の `record-hand` で記録した段も対象外なので、`single-hand` に切り替える前に create.md の「通し」の 6 に従って保存と報告を済ませてください。
+- 手 3 を `single-hand record` で記録した段を `finalize` せずに、通常の `next` で次の段の triage・settle・draft の `init` を流すと、その段はもう `finalize` できず、`single-hand` には戻れません。通常の `next` で続けるか、`record-hand --cancel` で run を取り消して準備し直してください。
 
 ## 構成
 

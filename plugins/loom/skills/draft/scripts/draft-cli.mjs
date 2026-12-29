@@ -99,7 +99,8 @@ const readJson = (f, what) => {
     throw fail(`${what} を JSON として読めない: ${f}（${e.message}）`)
   }
 }
-const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
+// lock を取れない拒否は、古い lock でも終了状態 3 にする（呼び手が版の拒否 2 と見分ける）。
+const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'), { staleIsBusy: true })
 const statusOf = (o) => readContract(need(o, 'state'), KIND.DRAFT_STATUS)
 const ownJson = (H, rel, dflt) => (H.ownExists(rel) ? JSON.parse(H.readOwn(rel)) : dflt)
 const statusBase = () => ({
