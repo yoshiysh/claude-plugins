@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, contentHash, numericAfterState, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, contentHash, numericAfterState, numericFailed, numericPasses, pinSets, reproSets, switchedTestFiles, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
@@ -335,11 +335,7 @@ export function beforeFindings(L) {
 // test の契約の全ての単位の tests_hash の和（path の順）。
 export const testsHashOf = (L) => (L.tests_now ? L.tests_now.units.flatMap((u) => u.tests_hash).sort(byPath) : [])
 // 切り替える集合 T（tests の和から、どれかの単位の test_uses にあるものを除く）を { unit, path, hash } で path の順に返す。
-export function switchedTests(L) {
-  const uses = new Set(arr(L.units).flatMap((u) => u.test_uses))
-  if (!L.tests_now) return []
-  return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: u.id, path: x.path, hash: x.hash }))).sort(byPath)
-}
+export const switchedTests = (L) => switchedTestFiles(L.units, L.tests_now)
 // 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。固定のファイルは除く（#327）。
 export function reasonsTodo(L) {
   const R = L.before_run

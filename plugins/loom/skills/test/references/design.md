@@ -187,19 +187,21 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 ### 共有の判定（ledger の pure）
 
-#327 の判定のうち、複数のスキルが同じ答えを要るものは、ledger の公開 API の pure の関数 3 つに置く。同じ照合を 2 つのスキルに書かないため。`goalVerified`・`CRITERION_KINDS` と同じ類で、実体は `ledger/scripts/api.mjs`、名前は `SURFACE.pure` に足し、意味は `ledger/references/api.md` の pure の表に書く。どれも引数だけを読み、ファイルも台帳も読まず、投げない。
+#327 の判定のうち、複数のスキルが同じ答えを要るものは、ledger の公開 API の pure の関数 4 つに置く。同じ照合を 2 つのスキルに書かないため。`goalVerified`・`CRITERION_KINDS` と同じ類で、実体は `ledger/scripts/api.mjs`、名前は `SURFACE.pure` に足し、意味は `ledger/references/api.md` の pure の表に書く。どれも引数だけを読み、ファイルも台帳も読まず、投げない。
 
 | 名前 | 引数 | 返り値 |
 |---|---|---|
 | `pinSets(units)` | 設計の契約の `units`。各単位の `id`・`tests`・`pins`・`test_uses` を読む。無い配列の欄は空、`units` が null か undefined なら空の配列と読む | `{ pins, pin_only }`。`pins` は全ての単位の `pins` の和（重複を除き、文字列の既定の順）。`pin_only` は、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順） |
+| `switchedTestFiles(units, testStatus)` | 設計の契約の `units`（`test_uses` を読む）と、test の契約（各単位の `id`・`tests_hash` を読む）。null か undefined なら、その分を空と読む | `[{ unit, path, hash }]`。`tests_hash` のファイルから、どれかの単位の `test_uses` にあるものを除いたもの（`path` の順） |
 | `invariantIds(goal)` | goal の契約か null | `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空の配列 |
 | `unitInvariants(goal, unit)` | goal の契約か null と、設計の契約の単位（`pins`・`covers` を読む） | `[{ id, text }]`。goal が null か `unit.pins` が空なら空の配列。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準を、`criteria` の順に `id` と `text` だけで |
 
-- **`T` の正本は設計の契約。** `pin_only` は設計の `units[].tests`・`test_uses` から作る。どのファイルが単位のテストかは方式設計が割り当て、test の契約の `tests_hash` は割り当てられたファイルの指紋を記録するだけで所属を決めないため。verify の `switchedTests`（test の契約の `tests_hash` から `{ unit, path, hash }` を作る）は、hash の要る `before`・`after`・変異の流し方に残し、所属の判定には使わない。
+- **`T` の正本は設計の契約。** `pin_only` は設計の `units[].tests`・`test_uses` から作る。どのファイルが単位のテストかは方式設計が割り当て、test の契約の `tests_hash` は割り当てられたファイルの指紋を記録するだけで所属を決めないため。`switchedTestFiles` は hash の要る所（verify の `switchedTests` を通した `before`・`after`・変異の流し方と、loom が `before` の証拠に求めるファイルとケース）に使い、`pin_only` の判定には使わない。
 - **外側の条件も関数に入れる。** 「`invariants` は `pins` を持つ単位だけで空でない」は test と verify が同じに要る規則なので、`goal && pins.length ? … : []` も `unitInvariants` が持つ。呼ぶ側は goal の契約を `readContract(stateDir, KIND.GOAL)` で読み（無ければ null）、そのまま渡す。
 - **verify の比べる元。** `runBefore` と `runAfter` の前半（`T` を全て除いた写しを流し、0 以外なら `why` を返す）は、verify-cli の中の 1 つの関数にまとめ、両方がそれを呼ぶ。verify の中だけのことで、ledger には置かない。
-- **テスト。** `ledger/scripts/surface.test.mjs` の `EXPECTED.pure` に 3 つの名前を足し、各関数の返り値を上の表のとおりに照らすケースを足す。
+- **テスト。** `ledger/scripts/surface.test.mjs` の `EXPECTED.pure` に 4 つの名前を足し、各関数の返り値を上の表のとおりに照らすケースを足す。
   - `pinSets`：`pins` の重複を除くことと順、`test_uses` にあるファイルを `T` から除くこと、`T` が空の単位と `T` の一部だけが `pins` の単位は `pin_only` に入らないこと、`units` が null。
+  - `switchedTestFiles`：`test_uses` にあるファイルを除くこと、`path` の順、単位と `hash` を付けること、`units` か test の契約が null。
   - `invariantIds`：goal が null、`invariant` 以外の種類を除くこと。
   - `unitInvariants`：goal が null、`pins` が空、`covers` に無い基準を除くこと、`id`・`text` 以外の欄を持たないこと。
 
