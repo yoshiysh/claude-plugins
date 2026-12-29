@@ -151,6 +151,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `markedSpecIdsOf(files, read?) → [{ id, kind, path, line, quote }]` | 印の付いた ID（同じ ID は印の付いた最初の行）。コードフェンスは解析せず、中の宣言行も数える。loom の design_trace と draft の `formal-model` が使う |
 | `specIdsOf(files, read?) → [{ id, path, line, quote }]` | 仕様のファイルから、ID の宣言行を順に読む（同じ ID は最初の 1 つ）。宣言は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（形は `SPEC_ID`）。本文の行頭の参照・表・コードフェンスの中は読まない。design と test の設計の照合が使う |
 | `isPrdPlan(plan) → boolean`・`NO_FLOW` | TRIAGE の plan が PRD の段のもの（`docs` が 1 つ以上あり、全て `requirements/`）か。真なら settle と draft は `FLOW`・`FLOW_STATUS` を読まず、要素の無い `NO_FLOW` を使う。仕様の段の plan がこの形にならないことは triage の `stageProblems` が縛る |
+| `repoDocOf(key) → string` | 文書のキー（`<種類>/<topic>`）の、repo の中の path（`docs/<種類>/<topic>.md`）。書く draft と、対象を照らす loom が使う |
 | `decisionsDigest(decisions) → string` | `TRIAGE_DECISIONS` の `decisions` の版。flow と settle が status の `decisions_digest` に書き、settle と loom が今の決定と照らす |
 | `boundaryRulesOf(design) → { files, unchecked }` | 設計の契約の `units`・`boundaries` から、JS/TS のファイルごとの規則 `files`（path → `{ allow, pure }`。`allow` は import してよい単位のファイル）と、照らせない言語の path `unchecked` を導く。`code` の単位だけを読む |
 | `boundaryProblems(files, readText, { only?, except? }) → string[]` | `files` の規則に反する import と、無いファイルを、違反した相手の path か module の名前とともに返す。`readText(path)` は本文か null。`only` は照らす path、`except`（`[{ from, to }]`）は違反に数えない辺 |
@@ -191,7 +192,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `REQUEST_ROLES` | 依頼原文のまとまりの役割の閉集合（`outcome`・`constraint`・`background`・`instruction`）。`request.json` の `role` もここから作る。意味の文は持たない（goal の `goal-core.mjs` の `PART_ROLES`） |
 | `GOAL_JUDGMENT_FIELDS` | goal の `answer --judgment` の欄の閉集合。欄の名前から形（`text` は空でない文字列、`list` は空でない文字列の配列）への object。`request.json` の `judgment` もここから作る |
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
-| `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
+| `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`STAGE_DOC_KIND`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`beforeFile`・`afterFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録、`beforeFile` は `VERIFY_BEFORE`、`afterFile` は `VERIFY_AFTER` の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
@@ -350,7 +351,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `LOOM_FINDINGS` | `out/loom/stages/<stage>/findings-…-<check>.json`（`check` は `LOOM_CHECKS`） | `FINDINGS_SCHEMA` |
 | `AUDIT_FOLLOWUPS` | `out/audit/stages/<stage>/followups-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FOLLOWUPS_SCHEMA`（下の「指摘の契約」の follow-up の記録。P2c で登録） |
 | `VERIFY_FOLLOWUPS` | `out/verify/stages/<stage>/followups-…-<check>.json`（`check` は `repro`） | `FOLLOWUPS_SCHEMA`（同） |
-| `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
+| `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity` と、段の run（`init --stage`）だけが持つ `stage`・`saved`（保存の結果）・`report`（事後報告）。S7 で登録。draft が書く） |
 | `VERIFY_BEFORE` | `out/verify/stages/<stage>/before-<run>-<entry>-<round>.json` | `VERIFY_BEFORE_SCHEMA`（段の実装の前の実行で落ちたケースの行 `{ unit, id, path, name, state: fail か error, message }`。落ちたケースが無くても `rows: []` で書く。verify の `write-findings --check before` が書き、loom が手 4 の audit の参照に渡す） |
 | `VERIFY_AFTER` | `out/verify/stages/<stage>/after-<run>-<entry>-<round>.json` | `VERIFY_AFTER_SCHEMA`（段の実装の後の実行が照らしたもの。`impl_key`、照らしたファイルの repo からの相対 path と指紋 `files`、流した定義 `checks`（利用者の `--check` だけ）・`test`・`measure`（`runs` は既定を補った値）、変異ごとの結果 `mutants`、判断不能の測定 `inconclusive`、確かめていないもの `unseen`。verify の `write-findings --check full` が書き、loom が手を確定する前と後に今の定義・ファイルと照らす） |
 | `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
@@ -428,6 +429,7 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 | `LAYER_IDS` | `goal`・`analysis`・`prd`・`spec`・`test`・`design`・`impl` | 層（生成物）の id |
 | `LAYER_STAGE` | `analysis→analyze`・`prd→prd`・`spec→spec`・`test→test`・`design→impl`・`impl→impl` | 層を作る段。`goal` はどの段も作らないので鍵に無い |
 | `STAGE_LAYERS` | `LAYER_STAGE` から導く（`check` は `[]`、`impl` は `['design', 'impl']`） | 段が持つ層 |
+| `STAGE_DOC_KIND` | `prd→requirements`・`spec→specifications` | 文書を書く段と、その段が書く文書の種類。`DRAFT_STATUS` の `stage` の値と、triage・draft・loom の段の判定が使う |
 | `FINDING_SEVERITIES` | `block`・`high`・`medium`・`low`（重い順） | 指摘の重さ。`block` は機械検査の失敗と照らす先に照らせない欠陥、`high` は照らす先の項目を満たさない、`medium` は満たすが抜けか誤読の恐れ、`low` は意味の変わらない表現の欠陥。どの重さで何をするかは段を回す P が決める |
 | `TODO_STATES`（`contracts.mjs`） | `pending`・`in_progress`・`passed`・`skipped` | todo の項目の状態 |
 | `UNIT_ID`（`contracts.mjs`） | `/^[A-Za-z0-9_-]+$/` | triage の単位の ID の型（上の「契約ファイル」の `TRIAGE`） |
@@ -953,7 +955,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。
 
-区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
+区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`STAGE_DOC_KIND`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
 
 **写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。loom の名前でない Workflow source は含めない）。
 

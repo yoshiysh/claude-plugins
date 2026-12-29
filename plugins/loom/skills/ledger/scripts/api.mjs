@@ -18,7 +18,7 @@ import {
   afterFile, attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
-import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, goalQuotes, isRel, norm, quoteFound, quoteProblem } from './canon.mjs'
+import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_DOC_KIND, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, goalQuotes, isRel, norm, quoteFound, quoteProblem } from './canon.mjs'
 import { reopenGroundOf } from './items.mjs'
 import { CORE_INSTALL, assertProcessOk, crateTargetDir, resolveCoreBin, resolveCrateBin } from './core-bin.mjs'
 import { BOUNDARY_MARK, boundaryProblems, boundaryRulesOf, boundaryTestOf, isBoundaryTest, mergeBoundaryRules } from './boundaries.mjs'
@@ -477,7 +477,7 @@ export { readContract, listContracts, readAttached, readLog, readFindings, readT
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, childRowsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, afterFile, findingKey, boardProblems }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, STAGE_DOC_KIND, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, afterFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
 // （ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）がこの 1 つを使う。layerFiles が無ければ照らさない。
 // readText は文字列か null（読めない）を返す。読めない引用元は通さない。それ以外の値と例外は呼び手の誤りなので、握らずに投げる。
@@ -639,8 +639,10 @@ export function markedSpecIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
 // この段は flow を通らないので、読む側は FLOW・FLOW_STATUS を読まず、要素の無い flow（NO_FLOW）として扱う。
 export const isPrdPlan = (plan) => {
   const docs = listOf(plan && plan.docs)
-  return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith('requirements/'))
+  return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith(`${STAGE_DOC_KIND.prd}/`))
 }
+// 文書のキー（<種類>/<topic>）の、repo の中の path。
+export const repoDocOf = (key) => `docs/${key}.md`
 export const NO_FLOW = Object.freeze({ elements: Object.freeze([]), open: Object.freeze([]) })
 // 決定の版（FLOW_STATUS・SETTLE_STATUS の decisions_digest）。
 export const decisionsDigest = (decisions) => createHash('sha256').update(canon(decisions)).digest('hex')
@@ -903,13 +905,13 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf', 'inputTexts']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'repoDocOf', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'quoteFound', 'goalQuotes', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'assertProcessOk', 'crateTargetDir', 'resolveCoreBin', 'resolveCrateBin',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
-    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
+    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'STAGE_DOC_KIND', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
     'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'afterFile', 'findingKey', 'boardProblems',
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'childRowsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),

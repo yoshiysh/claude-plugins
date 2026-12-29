@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
-import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS, STAGE_RANK } from './canon.mjs'
+import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_DOC_KIND, STAGE_IDS, STAGE_RANK } from './canon.mjs'
 import { LedgerError, OWNER_RE, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
@@ -54,6 +54,7 @@ const int0 = { type: 'int', min: 0 }
 const obj = (fields, optional) => ({ type: 'object', fields, ...(optional ? { optional } : {}) })
 const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
+const SHA256_HEX = { type: 'string', pattern: /^[0-9a-f]{64}$/ }
 export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit', 'failed', 'cancelled'])
 
 // 子スキルの問いの推奨の 4 欄（references/api.md「問いの推奨（#379）」）。
@@ -918,7 +919,7 @@ export const SETTLE_STATUS_SCHEMA = statusSchema({
 })
 
 // draft の契約（docs/design/prd-spec-split.md「スキルの一覧」の draft、「照合の連鎖」）。旧 prd-spec の checks/doc.json・checks/entry.json・
-// diff-audited・stray・tree-digest と、writer の申告の取り込み（absorbWriter）の移し先。保存・INDEX の欄は S9 で足す。
+// diff-audited・stray・tree-digest と、writer の申告の取り込み（absorbWriter）の移し先。
 export const DRAFT_STATUS_SCHEMA = statusSchema({
   work: text, // 文書を書く repo（文書は <work>/docs/<kind>/<topic>.md）
   phase: { type: 'string', enum: ['write', 'audit'] },
@@ -941,8 +942,18 @@ export const DRAFT_STATUS_SCHEMA = statusSchema({
   resolutions_digest: orNull(text),
   integrity: list(str),
   // 段の run（init --stage）の段。loom が別の段の status を拒むのに読む。段を持たない run は欄を持たない（null も受ける）。
-  stage: orNull({ type: 'string', enum: ['prd', 'spec'] }),
-}, ['stage'])
+  stage: orNull({ type: 'string', enum: Object.keys(STAGE_DOC_KIND) }),
+  // 段の run で監査した版を保存した結果（put）と、その版の事後報告（report）。loom は stdout でなくこの欄を readContract で読む。
+  // 段を持たない run と保存の前は欄を持たない。rework が null に戻す。digest は保存・報告した時の audited_digest。
+  saved: orNull(obj({
+    digest: text,
+    repo: text,
+    written: list(obj({ path: text, sha256: SHA256_HEX })),
+    removed: list(text),
+    formal_models: list(obj({ doc: text, warnings: list(str) })),
+  })),
+  report: orNull(obj({ digest: text, sha256: SHA256_HEX, resolutions_digest: orNull(text), markdown: str })),
+}, ['stage', 'saved', 'report'])
 
 // 黒板の run の契約（ledger の references/api.md「run の記録」）。dir の run は持ち主の名前でないので、スキルの writeContract では書けない。
 // 書くのは runlog.mjs の writeRunContract だけ（runlog: true）。どちらも 2 つの形の anyOf にし、欄の組（試行の有無・束縛の有無）を形ごとに閉じる。
