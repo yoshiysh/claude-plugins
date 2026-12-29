@@ -91,8 +91,9 @@ export function putAfter(state, h, repo, files) {
   }, null, 1))
 }
 
-// goal は LLM の記録の goal の行の差し替え（goalRows の引数）。
-export function completeHand(s, h, { findings = [], goal } = {}) {
+// 手 h の外の仕事（子の契約・検査の記録・指摘のファイル）を置き、確定に渡す引数（--findings-file・--target-files）を返す。
+// 通常の record-hand と single-hand の record が同じ仕事と引数で確定できるよう、確定そのものはしない。goal は LLM の記録の goal の行の差し替え（goalRows の引数）。
+export function handWork(s, h, { findings = [], goal } = {}) {
   const designed = beforeDocDesign(s.state, h)
   beforeDraftGenerate(s.state, h, s.dir)
   const viaLoom = LOOM_CHECKS.includes(h.check)
@@ -111,7 +112,11 @@ export function completeHand(s, h, { findings = [], goal } = {}) {
     return p
   })()] : []
   const tf = designed ? null : h.hand === 1 ? [s.designFile] : h.hand === 3 ? [{ prd: s.prd, spec: s.spec, test: s.testFile, impl: s.implFile }[h.stage]] : null
-  const rec = run([...handArgs(s, h), ...ff, ...(tf ? ['--target-files', JSON.stringify(tf)] : [])])
+  return [...ff, ...(tf ? ['--target-files', JSON.stringify(tf)] : [])]
+}
+
+export function completeHand(s, h, opts = {}) {
+  const rec = run([...handArgs(s, h), ...handWork(s, h, opts)])
   assert.equal(rec.code, 0, JSON.stringify(rec))
   return rec.output
 }

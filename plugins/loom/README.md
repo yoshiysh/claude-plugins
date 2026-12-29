@@ -260,6 +260,41 @@ impl の設計（`out/design/design.json`）を test の段より先に作って
 - 通常の `next` にはこの関門がありません。手 3 を通常の `record-hand` で記録した段も対象外なので、`single-hand` に切り替える前に create.md の「通し」の 6 に従って保存と報告を済ませてください。
 - 手 3 を `single-hand record` で記録した段を `finalize` せずに、通常の `next` で次の段の triage・settle・draft の `init` を流すと、その段はもう `finalize` できず、`single-hand` には戻れません。通常の `next` で続けるか、`record-hand --cancel` で run を取り消して準備し直してください。
 
+#### 対応版と移行
+
+`single-hand`（`begin`・`record`・`resume`・`finalize`）と `next --advance-only` は、配布版 0.1.7 の後に入りました。0.1.7 には無く、次に版を上げた配布版から入ります。手元の版に在るかは、`single-hand` を流して確かめられます。「未知のコマンド: single-hand」で拒否されれば、その版には無いので、通常の口を使ってください。
+
+`next` と `record-hand` だけを使ってきた呼び手は、そのまま続けられます。`single-hand` は別の口で、通常の口の判定と記録を変えません。
+
+`single-hand` へ移るのは、run の始めか、test の段を始める前にしてください。
+- prd・spec を通常の口で記録した後に移るなら、先に create.md の「通し」の 6 に従って保存と報告を済ませます。
+- test の段を通常の口で通した run は、`single-hand` では実装の手 3 を開始できません（`stale`）。その run は通常の口で終えてください。
+- 段の途中で移ると、担い手が記録されていない手の検査を `self_audit` で拒否します。
+
+| 場面 | 通常の口 | `single-hand` |
+|---|---|---|
+| 手を始める | `next` が手を返し、開始する | `next --advance-only` で位置を知り、`begin` で開始する |
+| 手を確定する | `record-hand` | `record`。作る手と検査の手で `--actor` を分ける |
+| 周の終わり | `next` が処理する | `begin` が `round_end_pending` を返したら `next --advance-only` |
+| 子の質問 | `next` が `stop: needs_input` と `halted_skill` を返す | `begin`・`resume`・`record` が `class: question` と同じ `halted_skill` を返す |
+| 回答の後 | `next` が同じ手を返す。子が complete なら確定して次の手を返す | `record` で同じ手を確定する |
+| 文書の段の保存 | spec の手 1 の前に `draft put`（create.md の「通し」の 6） | `begin` が `needs_finalize` を返したら `finalize` |
+| 手の間の版の変更 | `record-hand` は記録時の版で受ける。`next` は変わった版で手を選び直す（test の手 2 の間に仕様が変わると、手 1 を開き直す） | 開始時の版に結ぶ。`resume`・`record` は `stale`、`begin` は未確定の手があるので `conflict`。元に戻せば同じ手を確定できる |
+
+#### 通常の口との比較の範囲
+
+同じ run を両方の口で同じ固定の応答で流し、指摘・手・周・差し戻し先・証拠・起動数・停止が一致することを確かめています。対象は次のとおりです。
+- create: 通し、反例、境界値の欠落、implement の質問の再開、手の間の版の変更、prd・spec の差し戻し
+- fix: analyze の段
+- review: check の段
+
+確かめていない範囲:
+
+- 応答は固定です。実モデルの役の判断の質、問いの文の適否、起動数・費用・時間は測っていません。#365 の実モデルでの実測とは別です。
+- fix は analyze の段まで、review は `--no-exec` の LLM の手だけです。probe の手は `single-hand` が流さないので比べていません。
+- 質問は implement の試行上限の問いだけです。flow や triage の検査の直しの上限による `needs_input` は問いを持たないので、どちらの口も質問として返しません。この停止の扱いは比べていません。
+- 担い手の分離は `--actor` の識別子の比較だけです。
+
 ## 構成
 
 - `hooks/`: 圧縮の後に playbook の本文を戻す hook
