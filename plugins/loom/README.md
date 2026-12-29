@@ -229,7 +229,7 @@ node "$cli" single-hand resume --state "$state" --session "$session"
 - 手 4 の `record` は、draft の版と段が手 3 で結んだものから変わっていれば `stale` で拒否します。監査中に draft を流し直さないでください。
 - 段が合格すると、`next --advance-only` が監査した版を `mark-audited` で控えます。続けて `single-hand finalize --state "$state" --stage <prd|spec>` を流してください。控えた版のまま `draft put` と `draft report` を流し、報告の写しを loom の台帳に残します。次の手は開始しません。
 - 手 3 を `single-hand record` で記録した段は、`finalize` の前の `begin` を `needs_finalize` で拒否します。次の段の triage・settle・draft の `init` は前の段の裁定と報告を消すので、`begin` の後に流してください。
-- 控えた版、段の印、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も、次の `expand-todo` の前まで `finalize` できます。同じ版の再送は記録した結果を返します。
+- 控えた版、段の印、triage の plan、settle の裁定のどれかが変わっていれば、`finalize` は何も保存せずに `stale` で拒否します。最後の段は run が終わった後も、次の `expand-todo` の前まで `finalize` できます。同じ版の再送は記録した結果を返します。
 - ロック競合や書き込みの失敗で `draft put`・`draft report` を実行できなければ、`finalize` は `infra_error` を返します。原因を除いて `finalize` を流し直してください。
 - 通常の `next` にはこの関門がありません。手 3 を通常の `record-hand` で記録した段も対象外なので、`single-hand` に切り替える前に create.md の「通し」の 6 に従って保存と報告を済ませてください。
 - 手 3 を `single-hand record` で記録した段を `finalize` せずに、通常の `next` で次の段の triage・settle・draft の `init` を流すと、その段はもう `finalize` できず、`single-hand` には戻れません。通常の `next` で続けるか、`record-hand --cancel` で run を取り消して準備し直してください。
