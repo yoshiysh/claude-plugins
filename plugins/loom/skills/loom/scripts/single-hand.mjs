@@ -1,7 +1,7 @@
 // 外から 1 手ずつ流す single-hand（begin・record・resume・finalize）の判断。台帳への書き込みは loom-cli が持ち、ここは行と入力から決める。
 // 記録の正本は runlog の行の refs（single:<id>・actor:<名>・payload:<指紋>）。再起動しても行から同じ判断に戻る。
 import path from 'node:path'
-import { STAGE_DOC_KIND, canon, repoDocOf } from '../../ledger/scripts/api.mjs'
+import { STAGE_DOC_KIND, canon, isPrdPlan, repoDocOf } from '../../ledger/scripts/api.mjs'
 import { sha16 } from './loom-core.mjs'
 import { HEAVY_SEVERITIES } from './playbooks.mjs'
 import { CHECK_VERSION_KEYS, MAKER_VERSION_KEYS, handPrefix, parseHandSubject, refVal } from './stage-driver.mjs'
@@ -124,12 +124,14 @@ export function auditBindingProblem(bound, st, { stage, entry, round }) {
   return null
 }
 
-// 封印した段を保存してよくない理由（よければ null）。resolutions は今の settle の裁定の版（次の段の settle が始まっていれば変わる）。
-export function finalizeProblem({ stage, seal, item, st, resolutionsDigest }) {
+// 封印した段を保存してよくない理由（よければ null）。plan は今の triage の plan、resolutions は今の settle の裁定の版（次の段の triage・settle が始まっていれば変わる）。
+// put は固定の文書を plan から決めるので、次の段の plan のまま流すと、この段の TBD を保存せずに通る。
+export function finalizeProblem({ stage, seal, item, st, plan, resolutionsDigest }) {
   if (!seal) return `段 ${stage} は監査した版を控えていない（段の合格の前に next --advance-only が控える）`
   if (!item || item.state !== 'passed') return `段 ${stage} が合格していない（${item ? item.state : '段が無い'}）`
   if (!st || st.stage !== stage) return `draft の status が段 ${stage} のものでない（${st ? st.stage ?? '段の印が無い' : 'status が無い'}）。次の段の draft の init が先に流れた`
   if (st.audited_digest !== seal.digest || st.tree_digest !== seal.digest) return `draft の版（${st.tree_digest}・控え ${st.audited_digest}）が段の合格で控えた版（${seal.digest}）と違う`
+  if (!plan || isPrdPlan(plan) !== (stage === 'prd')) return `今の triage の plan が段 ${stage} のものでない（次の段の triage が先に始まった）`
   if (st.resolutions_digest !== resolutionsDigest) return '今の settle の裁定が draft の書いた時の裁定と違う（次の段の settle が先に始まった）'
   return null
 }

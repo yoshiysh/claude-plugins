@@ -2484,7 +2484,7 @@ function singleBegin(H, L, snap, stateDir, b, o) {
   const unsaved = pendingFinalize(L.sealed, L.finalized, todo)
   for (const stage of unsaved) {
     const { problem } = finalizeState(L, stateDir, todo, stage)
-    if (problem) refuse(REFUSALS.finalize, `段 ${stage} は合格したが保存しておらず、もう finalize できない: ${problem}。通常の next で続けるか、record-hand --cancel で run を取り消して準備し直す`)
+    if (problem) refuse(REFUSALS.finalize, `段 ${stage} は合格したが保存しておらず、今は finalize できない: ${problem}。変えたものを元の版に戻せるなら、戻して finalize する。戻せなければ、通常の next で続けるか、record-hand --cancel で run を取り消して準備し直す`)
   }
   if (unsaved.length) refuse(REFUSALS.finalize, `段 ${unsaved.join('・')} は合格したが保存と事後報告がまだ（次の段の init が裁定と報告を消す）。single-hand finalize --stage ${unsaved[0]} を先に流す`)
   const { runRows, now, V, d } = decideNow(H, L, snap, stateDir, todo)
@@ -2633,8 +2633,9 @@ function finalizeState(L, stateDir, todo, stage) {
   const seal = L.sealed && L.sealed[stage]
   const item = todo && todo.items.find((i) => i.stage === stage)
   const st = readContract(stateDir, KIND.DRAFT_STATUS)
+  const tri = readContract(stateDir, KIND.TRIAGE)
   const sr = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)
-  return { item, st, problem: finalizeProblem({ stage, seal, item, st, resolutionsDigest: sr ? sr.resolutions_digest : null }) }
+  return { item, st, problem: finalizeProblem({ stage, seal, item, st, plan: tri && tri.plan, resolutionsDigest: sr ? sr.resolutions_digest : null }) }
 }
 
 // 封印して合格した文書の段を、draft の put と report で確定する。次の手を開始も確定もせず、周も進めない。

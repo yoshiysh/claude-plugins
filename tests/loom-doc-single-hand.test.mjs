@@ -14,7 +14,7 @@ import { main as draft } from '../plugins/loom/skills/draft/scripts/draft-cli.mj
 import { main as settle } from '../plugins/loom/skills/settle/scripts/settle-cli.mjs'
 import { auditBindingProblem, finalizeProblem, pendingFinalize, wholeDocProblem } from '../plugins/loom/skills/loom/scripts/single-hand.mjs'
 import { DOC_KEYS } from './helpers/doc-design.mjs'
-import { intakeResult, requestQuote, runDesign, runDraft, runSettle, writeUnit } from './helpers/doc-stage-cli.mjs'
+import { intakeResult, requestQuote, runDesign, runDraft, runFlow, runSettle, runTriage, writeUnit } from './helpers/doc-stage-cli.mjs'
 import { main as triage } from '../plugins/loom/skills/triage/scripts/triage-cli.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { run, setup } from './helpers/loom-run.mjs'
@@ -84,7 +84,7 @@ function work(s, b, { findings = [] } = {}) {
     return []
   }
   if (b.hand === 3) {
-    const files = runDraft(s, b.stage, { md: DOCS[b.stage], meta: META[b.stage] })
+    const files = runDraft(s, b.stage, s.texts?.[b.stage] ?? { md: DOCS[b.stage], meta: META[b.stage] })
     return ['--target-files', JSON.stringify(files), '--layer-files', JSON.stringify({ [b.stage]: files })]
   }
   return checkEvidence(s, b, findings)
@@ -307,8 +307,8 @@ function recordPrd(s) {
   assert.fail('prd の周が終わらない')
 }
 // prd を合格させ、保存の前で止める。
-function toUnsaved(t) {
-  const s = docRun(t)
+function toUnsaved(t, texts) {
+  const s = Object.assign(docRun(t), { texts })
   recordPrd(s)
   assert.equal(ok(advance(s)).stage, 'spec')
   return s
@@ -393,7 +393,7 @@ test('保存の前に spec の triage・settle を init すると、prd の fina
     assert.match(out.error, tamper === 'settle' ? /settle/ : /put が拒んだ/, out.error)
     assert.ok(!existsSync(path.join(s.repo, 'docs', 'requirements', 'INDEX.md')), tamper)
     // 断った後も spec は begin できない（保存を飛ばして次の段の init へ進めない）。裁定が消えた後は、通らない finalize を案内しない。
-    assert.match(refused(begin(s, MAKER), 'needs_finalize').error, tamper === 'settle' ? /もう finalize できない.*record-hand --cancel/ : /finalize --stage prd を先に流す/)
+    assert.match(refused(begin(s, MAKER), 'needs_finalize').error, tamper === 'settle' ? /今は finalize できない.*record-hand --cancel/ : /finalize --stage prd を先に流す/)
   }
 })
 
@@ -437,11 +437,40 @@ test('single-hand の段を保存せずに通常の next で次の段の draft �
     hand = n.hand
   }
   const out = refused(begin(s, CHECKER), 'needs_finalize')
-  assert.match(out.error, /段 prd .*もう finalize できない: .*段 prd のものでない.*通常の next で続けるか、record-hand --cancel/)
+  assert.match(out.error, /段 prd .*今は finalize できない: .*段 prd のものでない.*元の版に戻せるなら.*通常の next で続けるか、record-hand --cancel/)
   assert.doesNotMatch(out.error, /先に流す/)
   refused(finalize(s, 'prd'), 'stale')
   const n = ok(cli('next', '--state', s.state))
   assert.deepEqual([n.action, n.stage, n.hand], ['hand', 'spec', 4])
+})
+
+test('spec の triage が始まった後は、settle の前でも prd を finalize できず、開いている TBD を落としたまま確定しない', (t) => {
+  const tbd = [{ id: 'TBD-AUTH-001', text: '上限の回数', blocking: true, candidates: [] }]
+  const texts = { prd: { md: `${DOCS.prd}\n上限は TBD-AUTH-001 で決める。\n`, meta: { ...META.prd, tbd } } }
+  const fixed = (s) => ({ [DOC_KEYS.prd]: docFile(s, 'prd') })
+  const cases = [
+    { name: 'spec を始めていない', start: () => {}, finalizes: true },
+    { name: 'triage の init の直後', start: (s) => ok(triage(['init', '--state', s.state, '--request', s.request, '--stage', 'spec', '--fixed', `${DOC_KEYS.prd}=${docFile(s, 'prd')}`])) },
+    { name: 'triage と flow の後', start: (s) => { runTriage(s, 'spec', { fixed: fixed(s) }); runFlow(s) } },
+  ]
+  for (const c of cases) {
+    const s = toUnsaved(t, texts)
+    const saved = () => [docFile(s, 'prd').replace(/\.md$/, '.tbd.json'), path.join(s.repo, 'docs', 'requirements', 'INDEX.md')].map((f) => existsSync(f))
+    assert.equal(ok(cli('next', '--state', s.state)).stage, 'spec')
+    c.start(s)
+    const guide = refused(begin(s, MAKER), 'needs_finalize').error
+    if (c.finalizes) {
+      assert.match(guide, /finalize --stage prd を先に流す/, c.name)
+      assert.deepEqual(ok(finalize(s, 'prd')).open_tbd, ['TBD-AUTH-001'])
+      assert.deepEqual(saved(), [true, true], c.name)
+      continue
+    }
+    assert.match(guide, /今は finalize できない: .*triage.*record-hand --cancel/, c.name)
+    refused(finalize(s, 'prd'), 'stale')
+    assert.deepEqual(saved(), [false, false], c.name)
+    // 確定の記録も残らない（残っていれば再送として返る）。
+    refused(finalize(s, 'prd'), 'stale')
+  }
 })
 
 // ---------------- 再開 ----------------
@@ -493,10 +522,16 @@ test('wholeDocProblem・auditBindingProblem・finalizeProblem: 段の印と版�
   assert.match(auditBindingProblem(bound, { ...st, phase: 'write' }, { stage: 'prd', entry: 1, round: 2 }), /変わった/)
   const seal = { entry: 1, round: 2, digest: 't' }
   const item = { stage: 'prd', state: 'passed' }
-  assert.equal(finalizeProblem({ stage: 'prd', seal, item, st, resolutionsDigest: 'r' }), null)
-  assert.match(finalizeProblem({ stage: 'prd', seal: undefined, item, st, resolutionsDigest: 'r' }), /控えていない/)
-  assert.match(finalizeProblem({ stage: 'prd', seal, item: { ...item, state: 'in_progress' }, st, resolutionsDigest: 'r' }), /合格していない/)
-  assert.match(finalizeProblem({ stage: 'prd', seal, item, st: { ...st, stage: 'spec' }, resolutionsDigest: 'r' }), /draft の init が先/)
-  assert.match(finalizeProblem({ stage: 'prd', seal, item, st: { ...st, tree_digest: 'u' }, resolutionsDigest: 'r' }), /控えた版/)
-  assert.match(finalizeProblem({ stage: 'prd', seal, item, st, resolutionsDigest: 'other' }), /settle/)
+  const plan = { docs: [{ key: 'requirements/a' }, { key: 'requirements/b' }] }
+  assert.equal(finalizeProblem({ stage: 'prd', seal, item, st, plan, resolutionsDigest: 'r' }), null)
+  assert.match(finalizeProblem({ stage: 'prd', seal: undefined, item, st, plan, resolutionsDigest: 'r' }), /控えていない/)
+  assert.match(finalizeProblem({ stage: 'prd', seal, item: { ...item, state: 'in_progress' }, st, plan, resolutionsDigest: 'r' }), /合格していない/)
+  assert.match(finalizeProblem({ stage: 'prd', seal, item, st: { ...st, stage: 'spec' }, plan, resolutionsDigest: 'r' }), /draft の init が先/)
+  assert.match(finalizeProblem({ stage: 'prd', seal, item, st: { ...st, tree_digest: 'u' }, plan, resolutionsDigest: 'r' }), /控えた版/)
+  assert.match(finalizeProblem({ stage: 'prd', seal, item, st, plan, resolutionsDigest: 'other' }), /settle/)
+  const specPlan = { docs: [{ key: 'specifications/a' }, { key: 'requirements/a', fixed: true }] }
+  for (const other of [null, specPlan]) assert.match(finalizeProblem({ stage: 'prd', seal, item, st, plan: other, resolutionsDigest: 'r' }), /triage の plan が段 prd のものでない/)
+  const specSt = { ...st, stage: 'spec' }
+  assert.equal(finalizeProblem({ stage: 'spec', seal, item, st: specSt, plan: specPlan, resolutionsDigest: 'r' }), null)
+  assert.match(finalizeProblem({ stage: 'spec', seal, item, st: specSt, plan, resolutionsDigest: 'r' }), /triage の plan が段 spec のものでない/)
 })
