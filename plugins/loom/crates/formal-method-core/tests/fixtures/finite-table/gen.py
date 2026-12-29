@@ -10,6 +10,7 @@ STATES = ["Idle", "Running", "Paused", "Held", "Done"]
 EVENTS = ["start", "pause", "resume", "finish", "hold", "release"]
 K = len(STATES) - 1
 LO, HI = 0, 2
+FORBIDDEN = ("Done", "start")
 
 def variant(name):
     t = [
@@ -90,18 +91,19 @@ def q_unique(trs):
     return body, used
 
 def q_forbid(trs, forbidden):
+    state, event = forbidden
     d1, en = en_defs(trs)
-    body = d1 + reach_defs() + "(declare-const fire_Done_start Bool)\n" + "".join(en) + "".join(reach_asserts(trs))
+    body = d1 + reach_defs() + f"(declare-const fire_{state}_{event} Bool)\n" + "".join(en) + "".join(reach_asserts(trs))
     hit = [f"e_{tid}" for tid, f, e, *_ in trs if (f, e) == forbidden]
-    body += f"(assert (! (= fire_Done_start (or {' '.join(hit)} false)) :named table_Done_start))\n"
-    body += f"(assert (! (and r{K}_Done fire_Done_start) :named goal))\n(check-sat)\n"
+    body += f"(assert (! (= fire_{state}_{event} (or {' '.join(hit)} false)) :named table_{state}_{event}))\n"
+    body += f"(assert (! (and r{K}_{state} fire_{state}_{event}) :named goal))\n(check-sat)\n"
     return body
 
 for name in ["flawed", "fixed"]:
     trs = variant(name)
     d = os.path.join(root, name)
     os.makedirs(os.path.join(d, "q"), exist_ok=True)
-    reach = q_reach(trs); uniq, used = q_unique(trs); forb = q_forbid(trs, ("Done", "start"))
+    reach = q_reach(trs); uniq, used = q_unique(trs); forb = q_forbid(trs, FORBIDDEN)
     for fn, txt in [("reach.smt2", reach), ("unique.smt2", uniq), ("forbid.smt2", forb)]:
         open(os.path.join(d, "q", fn), "w").write(txt)
     def names(txt):
@@ -118,7 +120,7 @@ for name in ["flawed", "fixed"]:
             "variables": [], "inputs": [{"id": "n", "sort": "Int"}],
             "transitions": [{"id": tid, "from": f, "to": to, "event": e, "guard": g, "updates": [], "source_ids": src}
                             for tid, f, e, to, g, src in trs],
-            "forbidden": [{"from": "Done", "event": "start", "source_ids": ["REQ-6"]}],
+            "forbidden": [{"from": FORBIDDEN[0], "event": FORBIDDEN[1], "source_ids": ["REQ-6"]}],
             "uncovered": [],
         },
         "properties": [

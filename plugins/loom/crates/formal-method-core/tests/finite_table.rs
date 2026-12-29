@@ -2,15 +2,15 @@
 //! （`check-model` → `select-method` → `plan-skeleton` → `run-checks` → `aggregate`）へ流す。
 //! 表の写し誤り（許されるが到達できない組・遷移先の競合・禁止と重なる遷移）が反例になり、
 //! 人が直した表では解消することを確かめる。どちらを正とするかは決めず、直した表は人が書いた別の例である。
-//! z3 は PATH にある手元の実行体を偽のコンテナ実行環境から起動し、無ければその検査を飛ばす。
-//! 記録の `container` 欄は偽の実行環境の値で、`containers/tools.json` が固定する版の image で流した証拠ではない。
+//! z3 は `make test-z3` で、`containers/tools.json` が固定する版の image を使って流す。
+//! `LOOM_REQUIRE_CONTAINER=1` の指定が無ければ、その検査を飛ばす。
 #![cfg(unix)]
 mod common;
 #[allow(dead_code)]
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::container::{RealImage, Runtime, absent};
+use common::container::{RealImage, absent, real_image};
 use common::{MANIFEST_DIR, assert_conforms, call, temp_path};
 use potential::Stage;
 use serde_json::{Value, json};
@@ -88,12 +88,7 @@ fn check_model(variant: &str) -> Value {
         .into_iter()
         .map(|(r, t)| (r, json!(t)))
         .collect();
-    let out = call(
-        "check-model",
-        &json!({ "model": model(variant), "smt_files": files }),
-    );
-    assert_conforms(&out, "CheckModelOutput");
-    out
+    potential::check_model(&model(variant), Value::Object(files))
 }
 
 fn cell<'a>(out: &'a Value, state: &str, event: &str) -> &'a Value {
@@ -245,21 +240,6 @@ fn check_id(property: &str) -> String {
     format!("prop-{property}")
 }
 
-/// 手元の z3 を道具にした偽のコンテナ実行環境。無ければ `None`。
-fn local_z3(dir: &Path) -> Option<(Runtime, RealImage)> {
-    let path = std::env::var_os("PATH")?;
-    let z3 = std::env::split_paths(&path)
-        .map(|d| d.join("z3"))
-        .find(|p| p.is_file())?;
-    let rt = Runtime::of(dir, &[("z3", &format!("exec '{}' \"$@\"", z3.display()))]);
-    let image = RealImage {
-        runtime: rt.exe.clone(),
-        image: String::new(),
-        envs: rt.envs(),
-    };
-    Some((rt, image))
-}
-
 /// 原文の要求ごとに、その ID を運ぶ検査の記録の判定を `aggregate` へ渡す（router の段 8 と同じ写し方）。
 fn aggregate(stage: &Stage, variant: &str, records: &[Value]) -> Value {
     let m = model(variant);
@@ -290,6 +270,10 @@ fn aggregate(stage: &Stage, variant: &str, records: &[Value]) -> Value {
     input["has_counterexample"] = json!(verdicts.contains(&"反例"));
     let unrunnable = records.iter().any(|r| !r["unavailable_reason"].is_null());
     input["has_unrunnable"] = json!(unrunnable);
+    let checked = check_model(variant);
+    let cells = checked["combinations"]["cells"].as_array().unwrap();
+    let uncovered = cells.iter().filter(|c| c["class"] == "対応できていない");
+    input["uncovered_combinations"] = json!(uncovered.count());
     common::write_inventory(stage.dir.as_path(), input["properties"].as_array().unwrap());
     let out = call("aggregate", &input);
     assert_conforms(&out, "AggregateOutput");
@@ -305,21 +289,15 @@ fn verdicts_of(out: &Value) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn run_variant(label: &str, variant: &str) -> Option<(Stage, Vec<Value>)> {
-    let dir = temp_path(label);
-    fs::create_dir_all(&dir).unwrap();
-    let Some((_rt, z3)) = local_z3(&dir) else {
-        eprintln!("PATH に z3 が無いので、{label} を飛ばす");
-        return None;
-    };
-    let stage = Stage::real(label, &z3);
+fn run_variant(label: &str, variant: &str, z3: &RealImage) -> (Stage, Vec<Value>) {
+    let stage = Stage::real(label, z3);
     place(&stage, variant);
     stage.run(json!({}));
     let records = PROPERTIES
         .iter()
         .map(|p| stage.record(&check_id(p)))
         .collect();
-    Some((stage, records))
+    (stage, records)
 }
 
 /// 計画の検査が、原文の ID と仮定 ASM-1 をそのまま運ぶ。
@@ -347,10 +325,11 @@ fn the_plan_carries_the_source_ids_and_the_assumption() {
 }
 
 #[test]
-fn local_z3_finds_the_three_table_errors_and_the_fixed_table_resolves_them() {
-    let Some((flawed, records)) = run_variant("finite-flawed", "flawed") else {
+fn real_z3_finds_the_three_table_errors_and_the_fixed_table_resolves_them() {
+    let Some(z3) = real_image("z3") else {
         return;
     };
+    let (flawed, records) = run_variant("finite-flawed", "flawed", &z3);
     for (p, r) in PROPERTIES.iter().zip(&records) {
         assert_eq!(r["verdict"], json!("反例"), "{p}: {r}");
     }
@@ -373,6 +352,15 @@ fn local_z3_finds_the_three_table_errors_and_the_fixed_table_resolves_them() {
     assert_eq!(witness(forbid, "e_T7"), "true", "{forbid}");
     let out = aggregate(&flawed, "flawed", &records);
     assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(
+        out["unmet"],
+        json!([
+            "必要な性質が検証の成功でない",
+            "対応できていない組合せ",
+            "反例"
+        ]),
+        "{out}"
+    );
     // 原文の要求の id で返り、どの要求も反例を含む検査に当たる
     let reqs: Vec<String> = verdicts_of(&out).into_iter().map(|(id, _)| id).collect();
     assert_eq!(
@@ -384,14 +372,13 @@ fn local_z3_finds_the_three_table_errors_and_the_fixed_table_resolves_them() {
         assert!(v.to_string().contains("反例"), "{id}: {out}");
     }
 
-    let Some((fixed, records)) = run_variant("finite-fixed", "fixed") else {
-        return;
-    };
+    let (fixed, records) = run_variant("finite-fixed", "fixed", &z3);
     for (p, r) in PROPERTIES.iter().zip(&records) {
         assert_eq!(r["verdict"], json!("成功"), "{p}: {r}");
     }
     let out = aggregate(&fixed, "fixed", &records);
-    assert_eq!(out["status"], json!("完了"), "{out}");
+    assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(out["unmet"], json!(["対応できていない組合せ"]), "{out}");
     assert_eq!(out["unchecked_properties"], json!([]), "{out}");
     for (id, v) in verdicts_of(&out) {
         assert_eq!(v, json!(["検証済み"]), "{id}: {out}");
@@ -417,6 +404,15 @@ fn without_a_runtime_the_checks_are_unrunnable_not_verified() {
     }
     let out = aggregate(&stage, "fixed", &records);
     assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(
+        out["unmet"],
+        json!([
+            "必要な性質が検証の成功でない",
+            "対応できていない組合せ",
+            "実行できない検査"
+        ]),
+        "{out}"
+    );
     for (id, v) in verdicts_of(&out) {
         assert_eq!(v, json!(["未実行"]), "{id}: {out}");
     }
