@@ -296,40 +296,41 @@ export const BODY = {
 // ---------------- create・fix の手 ----------------
 
 export const TEST_FILE = 'src/app.test.mjs'
+// 各 *Work は手の外の仕事（子の CLI・役の提出・検査の記録）だけをして、確定に渡す引数を返す。確定は呼び手の口（record-hand か single-hand の record）がする。
 // 検査の手のうち、どちらの段でも同じもの（audit の記録・再現・loom が指摘を受ける機械検査）。
-export async function reviewHand(s, h, { awaiting = [], repro = [] } = {}) {
+export async function reviewWork(s, h, { awaiting = [], repro = [] } = {}) {
   if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, h.hand === 4 ? awaiting : [])
   if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, repro)
   const loomChecks = ['test_ownership', 'design_spec', 'impl_ownership']
-  record(s, h, loomChecks.includes(h.check) ? ['--findings-file', s.none] : [])
+  return loomChecks.includes(h.check) ? ['--findings-file', s.none] : []
 }
 // `test` の段の 1 つの手。テストの設計は units、テストの本文は bodies（既定は TEST_FILE に body）。before の記録は befores に積む。
-export async function testHand(s, h, { units = [testUnit()], body = BODY.both, bodies = { [TEST_FILE]: body }, befores = [], writer = [], ...rest } = {}) {
+// 差し戻った周（2 以降）の手 1 は設計を変えずに rework だけする。redesign が true なら、その周の units を出し直してから rework する。
+export async function testWork(s, h, { units = [testUnit()], body = BODY.both, bodies = { [TEST_FILE]: body }, redesign = false, befores = [], writer = [], ...rest } = {}) {
   if (h.hand === 1) {
-    if (h.round === 1) {
-      ok(submitTestDesign(s, units))
-      ok(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test'))
-    } else ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '実装の前に通った'))
-    return record(s, h, targets([testDesignPath(s)]))
+    if (h.round === 1 || redesign) ok(submitTestDesign(s, units))
+    if (h.round === 1) ok(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test'))
+    else ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '差し戻しの指摘を直す'))
+    return targets([testDesignPath(s)])
   }
   if (h.hand === 3) {
     await writeTests(s, bodies, { seen: writer })
     const files = Object.keys(bodies).map((f) => inRepo(s, f))
-    return record(s, h, [...targets(files), '--layer-files', JSON.stringify({ test: files })])
+    return [...targets(files), '--layer-files', JSON.stringify({ test: files })]
   }
-  if (h.check === 'before') { befores.push(await passBefore(s, numbers(h))); return record(s, h) }
-  return reviewHand(s, h, rest)
+  if (h.check === 'before') { befores.push(await passBefore(s, numbers(h))); return [] }
+  return reviewWork(s, h, rest)
 }
 // `impl` の段の 1 つの手。差し戻った周（2 以降）の手 1・手 3 は、設計も実装も変えずに記録だけする。設計の差し替えは arch、実装の本文は impls、手 3 で実装の後に repo へ置くものは after。registered が false なら手 3 の対象を登録しない。
-export async function implHand(s, h, { architect = [], arch = {}, impls = IMPLS, after = {}, registered = true, full, ...rest } = {}) {
+export async function implWork(s, h, { architect = [], arch = {}, impls = IMPLS, after = {}, registered = true, full, ...rest } = {}) {
   if (h.hand === 1) {
-    const design = targets([path.join(s.state, 'out/design/design.json')])
-    if (h.round > 1) return record(s, h, design)
-    initDesign(s)
-    const d = await runDesign(s, [arch])
-    assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d))
-    architect.push(...d.inputs)
-    return record(s, h, design)
+    if (h.round === 1) {
+      initDesign(s)
+      const d = await runDesign(s, [arch])
+      assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d))
+      architect.push(...d.inputs)
+    }
+    return targets([path.join(s.state, 'out/design/design.json')])
   }
   if (h.hand === 3) {
     if (h.round === 1) {
@@ -338,11 +339,15 @@ export async function implHand(s, h, { architect = [], arch = {}, impls = IMPLS,
       assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
       for (const [rel, text] of Object.entries(after)) put(inRepo(s, rel), text)
     }
-    return record(s, h, registered ? targets(Object.keys(impls).map((f) => inRepo(s, f))) : [])
+    return registered ? targets(Object.keys(impls).map((f) => inRepo(s, f))) : []
   }
-  if (h.check === 'full') { await passFull(s, h, full); return record(s, h) }
-  return reviewHand(s, h, rest)
+  if (h.check === 'full') { await passFull(s, h, full); return [] }
+  return reviewWork(s, h, rest)
 }
+// 仕事をして、通常の口（record-hand）で確定する。
+export const reviewHand = async (s, h, o) => record(s, h, await reviewWork(s, h, o))
+export const testHand = async (s, h, o) => record(s, h, await testWork(s, h, o))
+export const implHand = async (s, h, o) => record(s, h, await implWork(s, h, o))
 
 // 機能が無いことによる「知らないコマンド・引数」を、確かめたい拒否と取り違えない。
 export function refused(r, pattern = null) {

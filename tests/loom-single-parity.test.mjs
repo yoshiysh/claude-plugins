@@ -12,14 +12,11 @@ import { drive as driveImpl } from '../plugins/loom/skills/implement/scripts/tes
 import { DOC_KEYS } from './helpers/doc-design.mjs'
 import { putDraft, runDesign as runDocDesign, runDraft } from './helpers/doc-stage-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
-import { goalRows } from './helpers/goal-rows.mjs'
 import { fixtureRepo, put } from './helpers/loom-review.mjs'
 import { handWork, run, setup as runBoard } from './helpers/loom-run.mjs'
-import { CHECKER, QUESTION, differences, external, launches, singleRefRows, spawnLoom, standalone, trace } from './helpers/loom-parity.mjs'
-import {
-  ADD, BODY, CASE, IMPLS, TEST_FILE, implCli, initDesign, initImplement, inRepo, numbers, ok, passBefore, passFull, passRepro, putAudit, runDesign, runImplement,
-  start, submitTestDesign, targets, testBody, testCli, testDesignPath, testUnit, writeTests,
-} from './helpers/loom-test-stage.mjs'
+import { CHECKER, QUESTION, classMismatches, differences, external, launches, singleRefRows, standalone, trace } from './helpers/loom-parity.mjs'
+import { cli } from './helpers/loom-single-hand.mjs'
+import { ADD, BODY, CASE, IMPLS, implCli, implWork, inRepo, initImplement, ok, runImplement, start, targets, testBody, testUnit, testWork } from './helpers/loom-test-stage.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
 
 // 同じ黒板を 2 つ作り、通常の口と外部の口で流して跡を比べる。跡・起動数・問いの記録と、口ごとの CLI の呼び出しの数を返す。
@@ -32,6 +29,8 @@ async function compare(t, { board, work, standaloneOpts = {}, externalOpts = {},
   const tb = trace(b, B.end)
   // 必須の判定（指摘の記録）・手の列・周・差し戻し先（訪れた段と周）・証拠・todo・停止の食い違いが 0 件。
   assert.deepEqual(differences(ta, tb), [])
+  // 外部の口が呼び手に返した判定（class）が、指摘の記録と合う。
+  assert.deepEqual(classMismatches(tb.verdicts, B.log.classes), [])
   // 起動数: 手の開始の行・異なる手・子の役の起動の合計が同じ（外部の口が手を余分に開始しない）。
   const la = launches(a, A.end)
   const lb = launches(b, B.end)
@@ -63,40 +62,14 @@ const PLANS = {
 }
 const implTargets = (s) => targets(Object.keys(IMPLS).map((f) => inRepo(s, f)))
 // 手 h の外の仕事をして、確定に渡す引数を返す。ask なら impl の手 3 の実装の役が試行の上限まで書かず、implement が問いで止まる。
-const createWork = ({ plan = PLANS.normal, ask = false } = {}) => async (s, h, { findings = [] } = {}) => {
-  if (h.stage === 'test' && h.hand === 1) {
-    ok(submitTestDesign(s, plan.units(h.round)))
-    if (h.round === 1) ok(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test'))
-    else ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '差し戻しの指摘を直す'))
-    return targets([testDesignPath(s)])
-  }
-  if (h.stage === 'test' && h.hand === 3) {
-    await writeTests(s, { [TEST_FILE]: plan.body(h.round) })
-    const files = [inRepo(s, TEST_FILE)]
-    return [...targets(files), '--layer-files', JSON.stringify({ test: files })]
-  }
-  if (h.check === 'before') { await passBefore(s, numbers(h)); return [] }
-  if (h.stage === 'impl' && h.hand === 1) {
-    if (h.round === 1) { initDesign(s); assert.equal((await runDesign(s, [{}])).stop.stop, 'complete') }
-    return targets([path.join(s.state, 'out/design/design.json')])
-  }
-  if (h.stage === 'impl' && h.hand === 3) {
-    if (h.round === 1) {
-      ok(initImplement(s))
-      if (ask) {
-        const r = await driveImpl(s.state, s.repo, { implement: ({ task }) => ({ unit_id: task.id, written: [], notes: '書けなかった', unresolved: [] }) }, { out: path.join(s.dir, 'wf-implement-ng') })
-        assert.equal(r.stop.stop, 'needs_input', JSON.stringify(r.stop))
-        s.asked = r.stop.questions
-        return QUESTION
-      }
-      assert.equal((await runImplement(s)).stop.stop, 'complete')
-    }
-    return implTargets(s)
-  }
-  if (h.check === 'full') { await passFull(s, h); return [] }
-  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, [], findings)
-  if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, [])
-  return ['test_ownership', 'design_spec', 'impl_ownership'].includes(h.check) ? ['--findings-file', s.none] : []
+const createWork = ({ plan = PLANS.normal, ask = false } = {}) => async (s, h) => {
+  if (h.stage === 'test') return testWork(s, h, { units: plan.units(h.round), body: plan.body(h.round), redesign: true })
+  if (!ask || h.hand !== 3) return implWork(s, h)
+  ok(initImplement(s))
+  const r = await driveImpl(s.state, s.repo, { implement: ({ task }) => ({ unit_id: task.id, written: [], notes: '書けなかった', unresolved: [] }) }, { out: path.join(s.dir, 'wf-implement-ng') })
+  assert.equal(r.stop.stop, 'needs_input', JSON.stringify(r.stop))
+  s.asked = r.stop.questions
+  return QUESTION
 }
 // 利用者の答え: 問いの全てに answer で補足し、実装の役が書いて implement を complete にする。
 async function answerImplement(s) {
@@ -112,6 +85,9 @@ test('新規依頼（create の test・impl）: 通しで、両方の口の判�
   assert.deepEqual(ta.rounds, { test: 1, impl: 1 })
   assert.deepEqual(ta.visits, ['test:e1:r1', 'impl:e1:r1'])
   assert.deepEqual(ta.verdicts.filter((v) => v.findings.length), [])
+  // 一致が空どうしの比較でないこと: 全ての手の確定と、両方の書き手の証拠を拾っている。
+  assert.deepEqual(ta.settled, ta.hands.map((x) => `${x}=settled`))
+  for (const owner of ['verify', 'audit']) assert.ok(ta.evidence.some((f) => f.startsWith(`${owner}/`)), JSON.stringify(ta.evidence))
 })
 
 for (const [name, plan, claim] of [
@@ -147,7 +123,7 @@ const atAudit = (h) => h.stage === 'test' && h.hand === 2 && h.method === 'llm'
 const editSpec = (s) => { s.original = readFileSync(s.spec, 'utf8'); writeFileSync(s.spec, `${s.original}\nSPEC-2: 開始の後に足した\n`) }
 const restoreSpec = (s) => writeFileSync(s.spec, s.original)
 // 開始した担い手が同じ手を begin し直す（再送）。
-const spawnBegin = (s) => spawnLoom('single-hand', 'begin', '--state', s.state, '--actor', CHECKER)
+const spawnBegin = (s) => cli('single-hand', 'begin', '--state', s.state, '--actor', CHECKER)
 
 test('新規依頼の版の変更: 手の間に仕様が変わると、外部の口は resume と record で stale を返して確定せず、元に戻すと同じ手を確定し、通常の口と同じ跡になる', async (t) => {
   const seen = {}
@@ -179,9 +155,12 @@ test('版の変更の間の口の違い: 通常の口の next は変わった版
   const reach = (driver, s, hooks) => driver(s, createWork(), { ...hooks, until: () => s.reached })
   const a = createBoard(t)
   let reopened
-  await reach(standalone, a, { onHand: (s, h, { next }) => { if (!atAudit(h)) return; editSpec(s); reopened = next(); restoreSpec(s); s.reached = true } })
+  const A = await reach(standalone, a, { onHand: (s, h, { next }) => { if (!atAudit(h)) return; editSpec(s); reopened = next(); restoreSpec(s); s.reached = true } })
   assert.deepEqual([reopened.action, reopened.stage, reopened.hand, reopened.subject], ['hand', 'test', 1, 'e1:hand1:design#2'])
   assert.deepEqual(hand1Starts(a), ['e1:hand1:design#1', 'e1:hand1:design#2'])
+  // 開き直しは余分な手の開始として数える（連番が違っても同じ手。compare の「同じ手を開始し直さない」の陰性対照）。
+  const la = launches(a, A.end)
+  assert.equal(la.hand_starts - la.hands, 1, JSON.stringify(la))
   const b = createBoard(t)
   let refusedBegin
   await reach(external, b, {
@@ -340,6 +319,23 @@ test('レビュー（review の check）: 両方の口で同じ層つきの指�
 })
 
 // ---------------- 比べる道具の陰性対照 ----------------
+
+test('比べる道具は、実際に分かれた 2 つの run の跡を食い違いとして返し、記録と合わない class も返す', async (t) => {
+  const until = (h) => h.stage === 'impl'
+  const a = createBoard(t)
+  const b = createBoard(t)
+  const A = await standalone(a, createWork(), { until })
+  const B = await external(b, createWork({ plan: PLANS.vacuous }), { until })
+  const tb = trace(b, B.end)
+  assert.deepEqual(differences(trace(a, A.end), tb).map((d) => d.key), ['hands', 'settled', 'evidence', 'visits', 'rounds', 'verdicts'])
+  assert.deepEqual(classMismatches(tb.verdicts, B.log.classes), [])
+  // 重い指摘の手が ok を返す、指摘の無い手が counterexample を返す、重い指摘の手が log に無い、のどれも見落とさない。
+  const i = B.log.classes.findIndex((c) => c.class === 'counterexample')
+  const flip = (k, value) => B.log.classes.map((c, j) => (j === k ? { ...c, class: value } : c))
+  assert.equal(classMismatches(tb.verdicts, flip(i, 'ok')).length, 1)
+  assert.equal(classMismatches(tb.verdicts, flip(0, 'counterexample')).length, 1)
+  assert.equal(classMismatches(tb.verdicts, B.log.classes.filter((c, j) => j !== i)).length, 1)
+})
 
 test('比べる道具は、判定の重さ・差し戻しの周・手の列のどれか 1 つの違いを食い違いとして返す（一致を見落とさない）', () => {
   const base = {
