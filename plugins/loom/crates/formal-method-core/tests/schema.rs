@@ -69,7 +69,16 @@ fn check_evidence_has_an_image_but_is_not_an_adapter() {
         values.sort();
         values
     };
-    let adapters = ["alloy", "clingo", "isabelle", "lean", "tlc", "z3"];
+    let adapters = [
+        "alloy",
+        "clingo",
+        "isabelle",
+        "lean",
+        "lemmascript",
+        "tlc",
+        "verus",
+        "z3",
+    ];
     assert_eq!(sorted("AdapterId"), adapters);
     let tools = [
         "alloy",
@@ -77,7 +86,9 @@ fn check_evidence_has_an_image_but_is_not_an_adapter() {
         "clingo",
         "isabelle",
         "lean",
+        "lemmascript",
         "tlc",
+        "verus",
         "z3",
     ];
     assert_eq!(sorted("ImageTool"), tools);
@@ -440,7 +451,11 @@ fn state_space_contracts_forbid_caller_fields_inv_v3() {
         "INV-V3 違反: $defs/ContractMeta に生成スキル欄 producer がある"
     );
 
-    let mut targets = vec!["ContractMeta".to_string(), "DecisionLogEntry".to_string()];
+    let mut targets = vec![
+        "ContractMeta".to_string(),
+        "DecisionLogEntry".to_string(),
+        "CodeTarget".to_string(),
+    ];
     for space in enum_of(&s, "StateSpace") {
         targets.push(format!("Contract{}", pascal(&space)));
     }
@@ -456,4 +471,206 @@ fn state_space_contracts_forbid_caller_fields_inv_v3() {
             );
         }
     }
+}
+
+#[test]
+fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
+    use formal_method_core::contract::validate_against_def;
+    use formal_method_core::types::{ApprovalGate, CodeTarget, ReportQuadrants, ReviewPolicy};
+
+    let digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let meta = |space: &str| {
+        json!({
+            "schema_version": "1",
+            "contract_kind": space,
+            "run_id": "run-p1-test",
+            "input_digests": [],
+            "created_at": "2026-12-30T00:00:00Z"
+        })
+    };
+
+    // 正常例: CodeTarget / ReviewPolicy / ApprovalGate / ReportQuadrants が schema と Rust 型の両方に適合する
+    let code_target = json!({
+        "language": "rust",
+        "source_files": [{ "ref": "src/shipping.rs", "digest": digest }],
+        "entry_symbol": "shipping::calc_fee",
+        "spec_files": [{ "ref": "docs/spec.md", "digest": digest }],
+        "allowed_assumptions": ["coupon_service_valid_amount"],
+        "ci_command": "formal-method-core run-checks"
+    });
+    assert!(
+        validate_against_def("CodeTarget", &code_target).is_empty(),
+        "valid CodeTarget"
+    );
+    let parsed_target: CodeTarget = serde_json::from_value(code_target).expect("CodeTarget parse");
+    assert_eq!(parsed_target.language, "rust");
+
+    let review_policy = json!({
+        "stages": ["pre_plan", "post_proof"],
+        "min_distinct_model_families": 2,
+        "require_callsite_check": true,
+        "lightweight_unreviewed": false
+    });
+    assert!(
+        validate_against_def("ReviewPolicy", &review_policy).is_empty(),
+        "valid ReviewPolicy"
+    );
+    let parsed_policy: ReviewPolicy =
+        serde_json::from_value(review_policy.clone()).expect("ReviewPolicy parse");
+    assert_eq!(parsed_policy.min_distinct_model_families, 2);
+
+    let approval_gate = json!({
+        "status": "ready_to_prove",
+        "spec_annotated_only": true,
+        "approved_at": null
+    });
+    assert!(
+        validate_against_def("ApprovalGate", &approval_gate).is_empty(),
+        "valid ApprovalGate"
+    );
+    let parsed_gate: ApprovalGate =
+        serde_json::from_value(approval_gate.clone()).expect("ApprovalGate parse");
+    assert!(parsed_gate.spec_annotated_only);
+
+    let quadrants = json!({
+        "proved": ["注文額 50 ドル以上で送料無料（値引き後金額ベース）"],
+        "tested": ["画面表示の送料が 0 ドルになることを E2E で確認"],
+        "assumptions": ["クーポンサービスが有効な値引き額を返す"],
+        "out_of_scope": ["ページの読み込み速度"]
+    });
+    assert!(
+        validate_against_def("ReportQuadrants", &quadrants).is_empty(),
+        "valid ReportQuadrants"
+    );
+    let parsed_quadrants: ReportQuadrants =
+        serde_json::from_value(quadrants.clone()).expect("ReportQuadrants parse");
+    assert_eq!(parsed_quadrants.proved.len(), 1);
+
+    // 拡張された ContractPlan / ContractReviews / ContractResult が validate_against_def を通る
+    let contract_plan = json!({
+        "meta": meta("plan"),
+        "payload": {
+            "selection": [],
+            "checks": [],
+            "sanity": [],
+            "mutations": [],
+            "review_policy": review_policy,
+            "approval_gate": approval_gate
+        }
+    });
+    assert!(
+        validate_against_def("ContractPlan", &contract_plan).is_empty(),
+        "valid ContractPlan with review_policy & approval_gate"
+    );
+
+    let contract_review = json!({
+        "meta": meta("reviews"),
+        "payload": {
+            "aspect": "callsite",
+            "reviewer_model": "model-b",
+            "model_family": "family-b",
+            "review_stage": "post_proof",
+            "passed_inputs": [],
+            "items": [{ "ref": "p.1", "result": "成り立つ" }],
+            "result": "成り立つ"
+        }
+    });
+    assert!(
+        validate_against_def("ContractReviews", &contract_review).is_empty(),
+        "valid ContractReviews with model_family & review_stage"
+    );
+
+    let contract_result = json!({
+        "meta": meta("result"),
+        "payload": {
+            "status": "完了",
+            "verified_scope": {},
+            "properties": [],
+            "checks": [],
+            "models": [],
+            "confirmations": { "deterministic": [], "meaning": [], "judgments": [] },
+            "unverified": [],
+            "counterexamples": [],
+            "causes": [],
+            "questions": [],
+            "records": {},
+            "performance": {},
+            "report_quadrants": quadrants,
+            "assurance_level": "independently_reviewed_proof"
+        }
+    });
+    assert!(
+        validate_against_def("ContractResult", &contract_result).is_empty(),
+        "valid ContractResult with report_quadrants & assurance_level"
+    );
+
+    // 異常例: JSON Schema 制約（additionalProperties / minItems / minimum / enum / minLength）と Rust 型の拒否
+    let unknown_field = json!({
+        "language": "rust",
+        "source_files": [{ "ref": "src/shipping.rs", "digest": digest }],
+        "entry_symbol": "shipping::calc_fee",
+        "allowed_assumptions": [],
+        "extra_unexpected": true
+    });
+    assert!(!validate_against_def("CodeTarget", &unknown_field).is_empty());
+    assert!(serde_json::from_value::<CodeTarget>(unknown_field).is_err());
+
+    let empty_sources = json!({
+        "language": "rust",
+        "source_files": [],
+        "entry_symbol": "shipping::calc_fee",
+        "allowed_assumptions": []
+    });
+    assert!(!validate_against_def("CodeTarget", &empty_sources).is_empty());
+
+    let bad_language = json!({
+        "language": "python",
+        "source_files": [{ "ref": "src/shipping.py", "digest": digest }],
+        "entry_symbol": "calc_fee",
+        "allowed_assumptions": []
+    });
+    assert!(!validate_against_def("CodeTarget", &bad_language).is_empty());
+
+    let zero_families = json!({
+        "stages": ["pre_plan"],
+        "min_distinct_model_families": 0,
+        "require_callsite_check": true,
+        "lightweight_unreviewed": false
+    });
+    assert!(!validate_against_def("ReviewPolicy", &zero_families).is_empty());
+
+    let bad_gate_status = json!({
+        "status": "unknown_status",
+        "spec_annotated_only": true
+    });
+    assert!(!validate_against_def("ApprovalGate", &bad_gate_status).is_empty());
+
+    let empty_quadrant_item = json!({
+        "proved": [""],
+        "tested": [],
+        "assumptions": [],
+        "out_of_scope": []
+    });
+    assert!(!validate_against_def("ReportQuadrants", &empty_quadrant_item).is_empty());
+
+    let missing_required = json!({
+        "proved": ["x"],
+        "tested": []
+    });
+    assert!(!validate_against_def("ReportQuadrants", &missing_required).is_empty());
+    assert!(serde_json::from_value::<ReportQuadrants>(missing_required).is_err());
+
+    // 列挙の確認: ReviewAspect に callsite、ProofAssuranceLevel に独立レビュー済みと未レビューの区別がある
+    let s = schema();
+    assert!(enum_of(&s, "ReviewAspect").iter().any(|v| v == "callsite"));
+    assert_eq!(enum_of(&s, "ReviewStage"), ["pre_plan", "post_proof"]);
+    assert_eq!(
+        enum_of(&s, "ProofAssuranceLevel"),
+        [
+            "independently_reviewed_proof",
+            "unreviewed_tool_proof",
+            "tested_only",
+            "unverified"
+        ]
+    );
 }

@@ -5,7 +5,7 @@
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015・017、AC-01〜24）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -32,6 +32,7 @@
   - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
   - [検証器のコンテナ（2026-12-25 の利用者の決定）](#検証器のコンテナ2026-12-25-の利用者の決定)
 - [事前診断（#409）](#事前診断409)
+- [実コード直接検証（#572）](#実コード直接検証572)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -204,12 +205,13 @@ flowchart TD
 
 | 決める物 | 置き場 | 理由 |
 |---|---|---|
-| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`alloy`・`asp`・`lean4`・`isabelle-hol` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
-| 手法から adapter（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
-| 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材）の判断だけをする |
+| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`alloy`・`asp`・`lean4`・`isabelle-hol`・`verus`・`lemmascript` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
+| 手法から adapter（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`・`verus`・`lemmascript`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
+| 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材・対象言語）の判断だけをする |
 | 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | image の探し方と理由を静的に固定し、黙って別手法にしない |
 
-- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`・`relational_structure`・`rule_derivation`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
+- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`・`relational_structure`・`rule_derivation`・`code_contract`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
+  0. 実コード直接検証（`code_contract`）は、対象言語（`target_language`）が `rust` なら `verus`（`code-verus`）、`typescript` なら `lemmascript`（`code-lemmascript`。どちらも無界の証明）。それ以外の言語または未指定は選べない（`unsupported-code-language`）。詳細は「[実コード直接検証（#572）](#実コード直接検証572)」。
   1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`（「[補題の照合](#補題の照合)」の形）、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
   2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、素材や SMT で書けるかによらず `smt-lib` に回さない。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。
   3. 証明の素材があるなら、数量の上界で素材が `potential`、かつ「[ポテンシャルの義務（#477）](#ポテンシャルの義務477)」の形で書ける（`smt_expressible` が `true`）ときだけ `smt-lib`（`certificate-smt`）、それ以外は `lean4`（`certificate-lean`）。どちらも無界の証明。
@@ -836,6 +838,47 @@ image の入口の script は、道具を始める直前に「始めた」記録
 - 前の run の性質を対象から正当に外すときは、`previous_state_dir` を渡さずに新しく始める。
 - 要求と仕様の文書監査の観点と `formal-model` の警告（#260）、設計で決めた依存・分離の制約を継続するテスト（#261）は、fm-run の外の経路なのでここでは扱わない。
 
+## 実コード直接検証（#572）
+
+従来の `fm-run` は抽象モデル（`smt-lib`・`tla+`・`alloy`・`asp`・`lean4`・`isabelle-hol`）を検証し、実コードとの一致は `fm-review` の `fidelity` 確認に委ねる。実コードに直接仕様を埋め込んで証明する経路（`code_contract`）を追加し、抽象モデルと実コードの乖離を機械的に閉じる（親 Issue #572、P1 #573）。
+
+### 方針と非対象
+
+- **PDD Kit 本体をラップしない**: GitHub Next / Microsoft Research の PDD Kit（v0.0.11）の CLI・プラグインへ直接依存せず、ローカル環境への自動ツールダウンロードも行わない。検証器は既存 6 種と同じく `plugins/loom/containers/` と `tools.json`（Docker / Apple `container` + SHA256 固定アーカイブ）で隔離実行する。
+- **初期対象言語と拡張口**: 初期対象は Rust（`verus`）と TypeScript（`lemmascript` → Lean 4）の 2 言語（`$defs/CodeLanguage`）とする。C / C#（Pulse）等は初期スコープ外とし、同一の `$defs/CodeTarget`・`$defs/ProofResult` 契約で後から追加できる境界に留める。
+
+### 責務境界
+
+`fm-run` の「対象ファイルを変更しない」原則を維持し、コードの変更と検証器の実行・判定を分離する。
+
+| 役割 | 実コード直接検証で担うこと | 担わないこと |
+|---|---|---|
+| `implement` | 仕様注釈（`requires`/`ensures` や `//@` コメント）・証明コードの執筆、計画承認後の実装修正、CI への証明検査組み込み（または手順案内） | 検証結果の自己判定、承認前の本体変更 |
+| `verify` | 実装後の固定検査・テスト実行と、実コード証明の結果を 4 区分レポートの `tested` / `proved` へ統合する証拠収集 | 仕様注釈・実装の修正 |
+| `fm-run` / `formal-method-core` | 性質の手法選定（`select-method`: `code_contract` + 言語 → `verus` / `lemmascript`）、コンテナ隔離での検証器実行、抜け道（未宣言の `admit`/`assume`/`sorry`/`external_body`/公理追加）の機械的拒否、契約検証と 4 区分・保証水準の集約 | 対象ソースコードの変更、ローカル検証器の起動 |
+| `fm-review` / `audit` | 計画承認前（`pre_plan`）と証明後（`post_proof`）の 2 段階独立レビュー、異系統 2 モデル確認、呼び出し元（`callsite`）の仕様抜け・開発者意図との乖離検出 | 作成側と同一モデルでの自己確認、対象の変更 |
+
+### 契約と不変条件（`core.schema.json`）
+
+- **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
+- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言された外部前提を除き、`admit` / `assume` / `sorry` / `#[verifier::external_body]` / 未許可公理の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。証明の失敗（`proof_failed`）は反例と区別する。
+- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
+- **`CodeTarget` の配置**: `$defs/CodeTarget` をどの契約ファイルに載せるか（`ContractModel` の性質への埋め込みか独立欄か）は、最初のアダプタ実装である P2（#574）で確定する。
+- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
+
+### 段階別の実現範囲（P1〜P6）
+
+本節の目標設計は親 Issue #572 の段階に沿って実装する。P1 完了時点では、`verus`・`lemmascript` は `tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
+
+| 段階 | 実現する範囲 |
+|---|---|
+| P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
+| P2（#574） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の契約上の配置確定 |
+| P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
+| P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
+| P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
+| P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
+
 ## 移行順序と並存戦略
 
 親 Issue [#291](https://github.com/yoshiysh/claude-plugins/issues/291) の Sub Issue（FM-1〜FM-8）の順に進める。FM-2〜FM-7 の間は現行の `formal-method`（Node CLI）を壊さず並存させ、FM-8 で router を切り替えて旧 Node 実装・`run-daemon` を撤去する。
@@ -863,6 +906,6 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 ### やらないこと
 
-- 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜015・AC-01〜23 を緩めない。
+- 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜015・017・AC-01〜24 を緩めない。
 - `loom` plugin のスキルやスクリプトへ直接依存しない（plugin 間のコード共有禁止規約を守る）。
 - 事前診断（#262 Verifiability Triage）や新ソルバ（TLA+ / Lean 4）の実装自体は本計画（FM-1〜FM-8）に含めない。本計画はそれらを後から差し込める境界と契約だけを整える。事前診断は、その後に「[事前診断（#409）](#事前診断409)」として足した。

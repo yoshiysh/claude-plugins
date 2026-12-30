@@ -17,6 +17,8 @@ pub const FORMALISM_ALLOY: &str = "alloy";
 pub const FORMALISM_ASP: &str = "asp";
 pub const FORMALISM_LEAN: &str = "lean4";
 pub const FORMALISM_ISABELLE: &str = "isabelle-hol";
+pub const FORMALISM_VERUS: &str = "verus";
+pub const FORMALISM_LEMMASCRIPT: &str = "lemmascript";
 
 pub const ADAPTER_Z3: &str = "z3";
 pub const ADAPTER_TLC: &str = "tlc";
@@ -24,6 +26,8 @@ pub const ADAPTER_ALLOY: &str = "alloy";
 pub const ADAPTER_CLINGO: &str = "clingo";
 pub const ADAPTER_LEAN: &str = "lean";
 pub const ADAPTER_ISABELLE: &str = "isabelle";
+pub const ADAPTER_VERUS: &str = "verus";
+pub const ADAPTER_LEMMASCRIPT: &str = "lemmascript";
 
 const ADVICE_STATE_COUNT: &str = "check-state-count-first";
 
@@ -39,6 +43,8 @@ pub fn adapter_for_formalism(formalism: &str) -> Option<&'static str> {
         FORMALISM_ASP => Some(ADAPTER_CLINGO),
         FORMALISM_LEAN => Some(ADAPTER_LEAN),
         FORMALISM_ISABELLE => Some(ADAPTER_ISABELLE),
+        FORMALISM_VERUS => Some(ADAPTER_VERUS),
+        FORMALISM_LEMMASCRIPT => Some(ADAPTER_LEMMASCRIPT),
         _ => None,
     }
 }
@@ -57,6 +63,8 @@ struct PropertyFacts {
     state_space: String,
     certificate: String,
     smt_expressible: bool,
+    #[serde(default)]
+    target_language: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,12 +102,22 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
         "relational-alloy" => Some((FORMALISM_ALLOY, GUARANTEE_BOUNDED)),
         "rules-clingo" => Some((FORMALISM_ASP, GUARANTEE_BOUNDED)),
         "bound-small-smt" | "finite-smt" => Some((FORMALISM_SMT, GUARANTEE_BOUNDED)),
+        "code-verus" => Some((FORMALISM_VERUS, GUARANTEE_UNBOUNDED)),
+        "code-lemmascript" => Some((FORMALISM_LEMMASCRIPT, GUARANTEE_UNBOUNDED)),
         _ => None,
     }
 }
 
 /// 性質の事実から理由コードと助言を決める。
 fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
+    // 実コード直接検証（PDD Kit 取り込み、#572）: 対応言語に応じて検証器を固定する
+    if p.kind == "code_contract" {
+        return match p.target_language.as_deref() {
+            Some("rust") => ("code-verus", vec![]),
+            Some("typescript") => ("code-lemmascript", vec![]),
+            _ => ("unsupported-code-language", vec![]),
+        };
+    }
     // SMT ソルバは帰納を自分で行わない
     if p.kind == "inductive_property" {
         return ("inductive-isabelle", vec![]);
@@ -194,6 +212,7 @@ fn decide_facts(
     state_space: &str,
     certificate: &str,
     smt_expressible: bool,
+    target_language: Option<&str>,
 ) -> (&'static str, Vec<&'static str>) {
     decide(&PropertyFacts {
         id: String::new(),
@@ -201,17 +220,26 @@ fn decide_facts(
         state_space: state_space.to_string(),
         certificate: certificate.to_string(),
         smt_expressible,
+        target_language: target_language.map(String::from),
     })
 }
 
-/// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
+/// 性質の事実から理由コードを返す（`check-plan`・`check-verifiability` が記録した事実と選定を照らすのにも使う）。
 pub fn reason_for(
     kind: &str,
     state_space: &str,
     certificate: &str,
     smt_expressible: bool,
+    target_language: Option<&str>,
 ) -> &'static str {
-    decide_facts(kind, state_space, certificate, smt_expressible).0
+    decide_facts(
+        kind,
+        state_space,
+        certificate,
+        smt_expressible,
+        target_language,
+    )
+    .0
 }
 
 /// 性質の事実に、先に状態数を確かめる助言が付くか。
@@ -221,7 +249,7 @@ pub(crate) fn advises_state_count(
     certificate: &str,
     smt_expressible: bool,
 ) -> bool {
-    decide_facts(kind, state_space, certificate, smt_expressible)
+    decide_facts(kind, state_space, certificate, smt_expressible, None)
         .1
         .contains(&ADVICE_STATE_COUNT)
 }
@@ -230,11 +258,13 @@ pub(crate) fn advises_state_count(
 pub fn reason_of_facts(facts: &Value) -> Option<&'static str> {
     let get = |k: &str| facts[k].as_str().unwrap_or("");
     let smt_expressible = facts["smt_expressible"].as_bool()?;
+    let target_language = facts["target_language"].as_str();
     Some(reason_for(
         get("kind"),
         get("state_space"),
         get("certificate"),
         smt_expressible,
+        target_language,
     ))
 }
 
@@ -243,7 +273,7 @@ pub fn reason_of_facts(facts: &Value) -> Option<&'static str> {
 pub fn is_unbounded_kind(facts: &Value) -> bool {
     matches!(
         facts["kind"].as_str(),
-        Some("parametric_generality" | "inductive_property")
+        Some("parametric_generality" | "inductive_property" | "code_contract")
     )
 }
 
@@ -274,6 +304,9 @@ pub fn run_select_method(input: Value) -> Result<Value, InputError> {
         schema::check_enum("PropertyKind", &p.kind)?;
         schema::check_enum("StateSpaceSize", &p.state_space)?;
         schema::check_enum("Certificate", &p.certificate)?;
+        if p.target_language.as_deref().is_some_and(str::is_empty) {
+            return Err(InputError::new("target_language が空"));
+        }
         let (reason_code, advice) = decide(p);
         let method = method_of(reason_code);
         selections.push(Selection {

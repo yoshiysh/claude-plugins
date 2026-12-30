@@ -5,7 +5,8 @@ use crate::checks_lean::{TOOLCHAIN_FILE, pinned_version};
 use crate::container::{PreparedImage, find_image, lean_versions};
 use crate::error::InputError;
 use crate::methods::{
-    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3,
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_LEMMASCRIPT,
+    ADAPTER_TLC, ADAPTER_VERUS, ADAPTER_Z3,
 };
 use crate::schema;
 use crate::types;
@@ -15,13 +16,15 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-pub const ALL: [&str; 6] = [
+pub const ALL: [&str; 8] = [
     ADAPTER_Z3,
     ADAPTER_TLC,
     ADAPTER_ALLOY,
     ADAPTER_CLINGO,
     ADAPTER_LEAN,
     ADAPTER_ISABELLE,
+    ADAPTER_VERUS,
+    ADAPTER_LEMMASCRIPT,
 ];
 
 #[derive(Debug, Default, Deserialize)]

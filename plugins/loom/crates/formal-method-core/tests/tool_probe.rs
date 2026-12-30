@@ -76,11 +76,20 @@ fn code(t: &Value) -> &str {
 
 #[test]
 fn nothing_installed_is_reported_as_unavailable_with_reasons() {
-    // 検証器が 1 つも無い環境: 6 つとも available:false。何も導入せず、理由コードで返す
+    // 検証器が 1 つも無い環境: 8 つとも available:false。何も導入せず、理由コードで返す
     let env = Env::empty("none");
     let out = env.probe(&json!({}));
-    assert_eq!(out["tools"].as_array().unwrap().len(), 6);
-    for id in ["z3", "tlc", "lean", "isabelle", "alloy", "clingo"] {
+    assert_eq!(out["tools"].as_array().unwrap().len(), 8);
+    for id in [
+        "z3",
+        "tlc",
+        "lean",
+        "isabelle",
+        "alloy",
+        "clingo",
+        "verus",
+        "lemmascript",
+    ] {
         let t = tool(&out, id);
         assert_eq!(t["available"], json!(false), "{id}");
         assert_eq!(t["version"], Value::Null);
