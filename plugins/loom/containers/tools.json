@@ -90,5 +90,18 @@
         "sha256": "5ba9497f2f90cf652b3aced4b5cb259cac6345b69f47c4c704c6a8702e78ac75"
       }
     }
+  },
+  "lemmascript": {
+    "version": "0.6.26",
+    "archives": {
+      "arm64": {
+        "url": "https://registry.npmjs.org/lemmascript/-/lemmascript-0.6.26.tgz",
+        "sha256": "f8c6133e073b175b3ff083daf1b338be866ffff3b4d4c0291fc872071e3949df"
+      },
+      "amd64": {
+        "url": "https://registry.npmjs.org/lemmascript/-/lemmascript-0.6.26.tgz",
+        "sha256": "f8c6133e073b175b3ff083daf1b338be866ffff3b4d4c0291fc872071e3949df"
+      }
+    }
   }
 }

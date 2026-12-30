@@ -5,8 +5,8 @@
 use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
 use crate::methods::{
-    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_VERUS,
-    ADAPTER_Z3,
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_LEMMASCRIPT,
+    ADAPTER_TLC, ADAPTER_VERUS, ADAPTER_Z3,
 };
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
@@ -41,6 +41,7 @@ const ALLOY_DOCKERFILE: &str = include_str!("../../../containers/alloy/Dockerfil
 const CLINGO_DOCKERFILE: &str = include_str!("../../../containers/clingo/Dockerfile");
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
 const VERUS_DOCKERFILE: &str = include_str!("../../../containers/verus/Dockerfile");
+const LEMMASCRIPT_DOCKERFILE: &str = include_str!("../../../containers/lemmascript/Dockerfile");
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
 /// check-evidence のソース。build の context の `check-evidence/src` に置く。
@@ -121,6 +122,7 @@ impl Materials {
             ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
+            ADAPTER_LEMMASCRIPT => single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 3),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -426,6 +428,19 @@ impl Runtime {
             ("FINGERPRINT", fingerprint),
         ] {
             cmd.args(["--build-arg", &format!("{key}={value}")]);
+        }
+        if made_of.tool == ADAPTER_LEMMASCRIPT {
+            let lean = Materials::of(ADAPTER_LEAN, Some(own_lean_version()))
+                .ok_or_else(|| "lemmascript が使う Lean の材料が tools.json に無い".to_string())?;
+            let lean_archive: Archive =
+                serde_json::from_value(lean.source["archives"][arch()].clone())
+                    .map_err(|e| format!("tools.json の Lean {} 配布物を読めない: {e}", arch()))?;
+            for (key, value) in [
+                ("LEAN_URL", lean_archive.url.as_str()),
+                ("LEAN_SHA256", lean_archive.sha256.as_str()),
+            ] {
+                cmd.args(["--build-arg", &format!("{key}={value}")]);
+            }
         }
         cmd.args(["--tag", image]).arg("--file").arg(file);
         let status = cmd
@@ -1062,6 +1077,7 @@ mod tests {
             ADAPTER_CLINGO,
             ADAPTER_ISABELLE,
             ADAPTER_VERUS,
+            ADAPTER_LEMMASCRIPT,
             CHECK_EVIDENCE,
         ]
         .map(|tool| Materials::of(tool, None));

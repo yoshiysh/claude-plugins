@@ -879,13 +879,13 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 ### 段階別の実現範囲（P1〜P6）
 
-本節の目標設計は親 Issue #572 の段階に沿って実装する。image の無い段階の `lemmascript` は、`tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
+本節の目標設計は親 Issue #572 の段階に沿って実装する。P3 完了時点では、`verus`・`lemmascript` の両コンテナ定義・アダプタが揃い、イメージ未準備時は `probe-tools` / `run-checks` で理由付き `未実行` になる。
 
 | 段階 | 実現する範囲 |
 |---|---|
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
-| P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
+| P3（#575、実装済み） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs`（`//@` 仕様コメント・抜け道・非対応 TS 構文・未許可公理の機械判定） |
 | P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |

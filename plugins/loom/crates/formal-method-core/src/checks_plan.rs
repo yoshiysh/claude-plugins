@@ -675,6 +675,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             methods::ADAPTER_ALLOY,
             methods::ADAPTER_CLINGO,
             methods::ADAPTER_VERUS,
+            methods::ADAPTER_LEMMASCRIPT,
         ]
         .contains(&adapter)
             && let Some(mp) = mps.get(tid)
