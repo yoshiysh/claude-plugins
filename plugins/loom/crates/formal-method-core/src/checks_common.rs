@@ -1,6 +1,8 @@
 //! 照合モジュールの共通部品（`scripts/lib/checks/common.mjs` の Rust 移植 + 非再帰 Tarjan SCC）。
 
+use crate::contract::validate_against_def;
 use crate::sexpr::smt_violations;
+use crate::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +41,59 @@ pub(crate) fn query_text<'a>(
     let query_ref = property["query_ref"].as_str()?;
     let text = files.get(query_ref)?;
     query_ref.ends_with(extension).then_some(text)
+}
+
+/// 実コードの検査の `code_target` を、契約・言語・検査する 1 ファイルの本文と照らす。欠陥は `bad`（kind・key・文）に渡し、key は `prefix` で始める。
+/// 契約に合わず、欄を読めないときだけ `None`。
+pub(crate) fn check_code_target<'a>(
+    property: &'a Value,
+    source: Option<&str>,
+    language: &str,
+    prefix: &str,
+    bad: &mut impl FnMut(&str, &str, String),
+) -> Option<&'a Value> {
+    let target = &property["code_target"];
+    let problems = validate_against_def("CodeTarget", target);
+    if !problems.is_empty() {
+        let text = format!(
+            "code_target が無い、または契約に合わない: {}",
+            problems.join("; ")
+        );
+        bad("other", &format!("{prefix}-code-target"), text);
+        return None;
+    }
+    if target["language"] != language {
+        bad(
+            "other",
+            &format!("{prefix}-language"),
+            format!("code_target.language は {language} でなければならない"),
+        );
+    }
+
+    // 検査するのは query_ref の 1 ファイルだけなので、ほかのファイルを対象に書かせない
+    let refs = target["source_files"].as_array()?;
+    let own = refs.iter().find(|f| f["ref"] == property["query_ref"]);
+    let has_specs = target["spec_files"]
+        .as_array()
+        .is_some_and(|s| !s.is_empty());
+    if own.is_none() || refs.len() != 1 || has_specs {
+        bad(
+            "reference",
+            &format!("{prefix}-source-files"),
+            "code_target のファイルが、source_files の query_ref 1 つちょうどでない（spec_files は使えない）"
+                .to_string(),
+        );
+    }
+    if let (Some(own), Some(source)) = (own, source)
+        && own["digest"] != sha256_bytes(source.as_bytes()).as_str()
+    {
+        bad(
+            "reference",
+            &format!("{prefix}-digest"),
+            "本文が code_target.source_files の digest と違う".to_string(),
+        );
+    }
+    Some(target)
 }
 
 /// `blank_comments` でコメントを空白に替えた本文。照らした本文と道具の読み方が食い違う文字があれば、その理由を返す。

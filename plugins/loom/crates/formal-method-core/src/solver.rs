@@ -7,6 +7,7 @@ use crate::adapter_alloy::{AlloyAdapter, AlloyJob};
 use crate::adapter_clingo::{ClingoAdapter, ClingoJob};
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_lean::{LeanAdapter, LeanJob};
+use crate::adapter_lemmascript::{LemmaScriptAdapter, LemmaScriptJob};
 use crate::adapter_verus::{VerusAdapter, VerusJob};
 use crate::adapter_z3::Z3Adapter;
 use crate::container::ContainerRun;
@@ -36,7 +37,7 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
-    /// 標準入力で query を渡さない adapter（TLC・Alloy・clingo・Lean・Isabelle・Verus）の入力。z3 は `None`。
+    /// 標準入力で query を渡さない adapter（TLC・Alloy・clingo・Lean・Isabelle・Verus・LemmaScript）の入力。z3 は `None`。
     pub job: Option<ToolJob>,
 }
 
@@ -49,6 +50,7 @@ pub enum ToolJob {
     Lean(LeanJob),
     Isabelle(IsabelleJob),
     Verus(VerusJob),
+    LemmaScript(LemmaScriptJob),
 }
 
 impl ToolJob {
@@ -60,6 +62,7 @@ impl ToolJob {
             Self::Lean(j) => &j.work_dir,
             Self::Isabelle(j) => &j.work_dir,
             Self::Verus(j) => &j.work_dir,
+            Self::LemmaScript(j) => &j.work_dir,
         }
     }
 }
@@ -128,7 +131,7 @@ pub struct ExecutionOutcome {
     pub start_failure: Option<String>,
     pub not_started_reason: Option<&'static str>,
     pub stats: ProcessStats,
-    /// 証明する検査（Lean・Isabelle・Verus、ポテンシャルの義務の z3）の結果の内訳。
+    /// 証明する検査（Lean・Isabelle・Verus・LemmaScript、ポテンシャルの義務の z3）の結果の内訳。
     pub proof: Option<ProofReport>,
     /// 実行の中で済ませた静的確認（ポテンシャルの義務の前提の確かめ）。
     pub static_checks: Option<Value>,
@@ -187,7 +190,7 @@ pub trait SolverAdapter: Send + Sync {
         Vec::new()
     }
 
-    /// 実行の後、終わり方を確定する（Lean・Isabelle・Verus は証明の根拠を、Alloy は `receipt.json` を、clingo は 2 つの答えを読み、TLC は変異の判定の向きを入れ替える）。
+    /// 実行の後、終わり方を確定する（Lean・Isabelle・Verus・LemmaScript は証明の根拠を、Alloy は `receipt.json` を、clingo は 2 つの答えを読み、TLC は変異の判定の向きを入れ替える）。
     fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
@@ -271,7 +274,7 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（Z3・TLC・Alloy・clingo・Lean・Isabelle・Verus）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC・Alloy・clingo・Lean・Isabelle・Verus・LemmaScript）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),
@@ -283,6 +286,7 @@ impl AdapterRegistry {
         reg.register(Arc::new(LeanAdapter));
         reg.register(Arc::new(IsabelleAdapter));
         reg.register(Arc::new(VerusAdapter));
+        reg.register(Arc::new(LemmaScriptAdapter));
         reg
     }
 

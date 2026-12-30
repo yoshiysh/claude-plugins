@@ -472,7 +472,7 @@ Prolog 系の他の処理系は選ばなかった（2026-12-27 に確認）。
 | 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の、判定が `未実行` でない記録を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
-- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。image に証明用のライブラリが無い `library_missing` は、どの段を直しても流し直しても変わらないので段を付けない。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
 - **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: 時間の上限では、名前を指定してコンテナごと止める（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
@@ -686,6 +686,7 @@ fm-run ─→ formal-method-core ─┬─→ z3
                               ├─→ Lean（版ごとに image を分ける）
                               ├─→ Isabelle
                               ├─→ Verus
+                              ├─→ LemmaScript
 goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 ```
 
@@ -710,12 +711,13 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 | check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
 | Verus | `rust:1.100.1-slim-trixie` | 公式の [Linux のアーカイブ](https://github.com/verus-lang/verus/releases) を展開する | Verus は、ビルドに使った版の Rust の toolchain（`librustc_driver` と rustup）が無いと動かない。固定した Verus の `version.json` が示す版が 1.100.1 なので、ベースの版は Verus の版と一緒に変える |
+| LemmaScript | `node:24-trixie-slim` | [npm の配布物](https://www.npmjs.com/package/lemmascript)に `npm install` で依存を足し、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) の版の Lean の配布物を展開して写す。証明に要るライブラリは入っていない（[LemmaScript の判定](#契約と不変条件coreschemajson)） | 変換器が Node で動き、Lean に glibc が要る |
 
 - **ベースより中身を削る**: `debian:trixie-slim` は圧縮後で約 29 MB（amd64）。Lean と Isabelle は展開後に GB の単位になるので、ベースを Alpine に替えても差は小さい。
 - **TLC の Java の module**: image は 44.8 MB になった（圧縮された layer の合計。実測）。`tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。この組を入れる。
 - **Lean で外すもの**: `.a`・`.ilean`・clang・LLVM など、証明の確認に要らないもの。実測では、4.36.0 の配布物（圧縮 609 MB、展開後 3.2 GB）が、圧縮された layer の合計で 732 MB の image になった。`.ir`・`.sig` は、外すと `run_cmd` のコンパイルが失敗し、`.olean.server`・`.olean.private` は、無いと読み込めないので残す（どちらも macOS 版で確認）。
 - **Lean の速さとメモリ**: 起動込みの実測で、`omega`・`simp` は 1.4 秒・最大 0.62 GB、`import Lean` での `run_cmd` と `grind` は 3.8 秒・2.4 GB、`bv_decide` は 1.7 秒・0.87 GB。どれもメモリの上限に収まる。`bv_decide` は動くが、許す公理の外に依存するので、`run-checks` では `axiom_added` になる。
-- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をどの版でビルドするかは、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
+- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をビルドする版と、lemmascript の image に入れる Lean の版は、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
 - **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
 - **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
 - **z3 で写すもの**: 実行体と、`ldd` が挙げる共有ライブラリだけ。image は 22.6 MB になった（圧縮された layer の合計。実測）。
@@ -780,7 +782,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | [Alloy](#alloy-の実行) と [clingo](#clingo-の実行) を足す | 実物の Alloy と clingo で、正しいモデルが `成功`、反例のあるモデルが `反例` になり、前提の矛盾・構文の誤りが `成功` にならない |
 
-検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo`・`make test-verus` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
+検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo`・`make test-verus` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。LemmaScript は、証明できる例を今の image で流せないので、実物のテストがまだ無い（[#575](https://github.com/yoshiysh/claude-plugins/issues/575)）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
 
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 
@@ -863,7 +865,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 ### 契約と不変条件（`core.schema.json`）
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
-- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。Verus で前提とみなす書き方の正本は `checks_verus.rs` の `detect_loophole`。
+- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。前提とみなす書き方の正本は、`checks_verus.rs` と `checks_lemmascript.rs` の `detect_loophole`。次の 4 つは Verus の決まり。
   - 宣言が 1 つも無ければ Verus の `--no-cheating` も付け、Verus 自身にも拒ませる。宣言があるときは付けられず、`#[verus::trusted]` の付いた前提は `--no-cheating` でも通るので、字句の検出だけで足りるようにする。
   - 危険な属性を挙げると挙げ漏れが `成功` になるので、Verus の属性は、答えを変えないと実物で確かめた名前（`HARMLESS`）だけを許し、ほかは宣言しても拒否する。`external` で始まる属性は、付いた関数の名前を宣言すれば許す。版を変えたら `make test-verus` で確かめ直す。
   - 字句の検出は本文を展開しない。マクロは属性の `#` や関数の名前を呼び出し側から受け取れ、前提が何に付くかを字句から決められないので、マクロを定義する本文では Verus の属性と `axiom`・`assume_specification`・`external` 系をどれも許さない。展開後の名前が全て本文の字句にあることを頼りにするので、名前をつなげて作る `${concat(…)}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!` も拒否する。1 行目が `#!` で始まり `#![` でない本文も、rustc が読み飛ばす範囲とコメントの範囲がずれるので拒否する。
@@ -873,19 +875,29 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - 検証条件を証明できない（`errors` が 1 以上）ときは `実行失敗` の `proof_failed` で、`反例` にしない。Verus が返すのは件数と箇所だけで、反する入力を返さない。正しい性質でも、証明の手掛かりが足りなければ同じ結果になる（再帰関数の展開が要る `f(9) == 9` で `errors` が 1 になった。0.2026.12.27 の実測）。
   - 構文・型の誤りと、Verus が扱えない機能は `unsupported_syntax`。
   - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止を示せない関数は扱えない（それを許す属性 `exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので拒否する）。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
+- **LemmaScript の判定**: 今の image では、どの入力も `成功` にならない。抜け道が無く、変換できた本文は `実行失敗` の `library_missing` になる。流し直しても変わらないので、直す段は付かない。
+  - 理由: 変換器が作る `.def.lean` は LemmaScript の Lean ライブラリを import するが、npm の配布物にも image にもそのライブラリが無い。証明は、生成物とは別に利用者が書く `.proof.lean` に置くもので、入力契約はそれを受けない（`spec_files` を使えない）。固定した版（0.6.26）の配布物を読んで確かめたことで、LemmaScript も Lean も実行していない。
+  - ライブラリが無ければ、`verify.sh` は Lean を起動しない。起動すると import の失敗が出て、利用者のコードの証明の失敗と見分けられないためである。
+  - `成功` の条件: 終了コード 0 で、error と `sorry` が無く、`entry_symbol` と同じ名前の定理と、それが依存する公理が出力にあり、公理が標準の 3 つと `allowed_assumptions` に収まること。`verify.sh` は定理と公理を調べず、欄も出さない。出力は全体を 1 つの JSON として読み、件数などの欄が欠けるか、知らない欄があれば `no_evidence` にする。
+  - 証明の失敗は `proof_failed` で、Verus と同じ理由で `反例` にしない。変換できない構文は `unsupported_syntax`。
+  - 前提の検出は入力の `//@` の行と本文の字句だけを見る。本体を検証せずに公理を置く `//@ extern` と、文を検証のモデルから外す `//@ skip` は、宣言しても拒否する。`extern` がどの関数に掛かるかの読みは LemmaScript と食い違いうるうえ、置かれる公理の名前（`<名前>_spec`）が宣言と合わないためである。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
+    - LemmaScript は、`extern` を関数の全文から、`skip` を先頭のコメントの範囲から、どちらも生の文字列で探す。そこで実行の判定は、字句を読まずに本文の全ての `//@` を見て、直後の語がこの 2 つなら、コメントや文字列の中にあっても `oracle_used` にする。
+    - ほかの指示（`assume`・`axiom`・`trusted` など）は、コメントと文字列を除いた本文から探す。除いた部分に隠れないように、`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
+    - **限界**: `//@ type`・`//@ declare-type` は型を差し替え、`requires` に出ない前提を足しうるが、検出しない。
+  - `/` が除算か正規表現かは、構文を解かないと決まらないことがある。読み違えると `//@` の指示が文字列の中に隠れるので、決められない `/`（`)`・`}`・`>`・後置の `!`・`++`・`--` や改行の後ろなど）の行の残りに引用符かコメントがある本文は、`check-model` と実行の両方で拒否する。`(a + b) / 2; // 注` も拒否される。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
 ### 段階別の実現範囲（P1〜P6）
 
-本節の目標設計は親 Issue #572 の段階に沿って実装する。image の無い段階の `lemmascript` は、`tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
+本節の目標設計は親 Issue #572 の段階に沿って実装する。今は `verus`・`lemmascript` のコンテナ定義とアダプタがあり、image が無ければ `probe-tools` / `run-checks` で理由付きの `未実行` になる。証明まで届くのは `verus` だけである。
 
 | 段階 | 実現する範囲 |
 |---|---|
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
-| P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
+| P3（#575、一部） | 実現した範囲: LemmaScript → Lean 4 の変換までのコンテナと、`adapter_lemmascript.rs` / `checks_lemmascript.rs`（入力契約、`//@` と本文の字句での抜け道の検出、変換できない TS 構文の判定）。未実現（#575 で追跡）: LemmaScript の Lean ライブラリ・Velvet・Mathlib と、それに合う Lean の版の同梱、証明ファイルを受ける入力契約、対象の定理への `#print axioms`、npm の推移的な依存の版の固定、実物のテスト |
 | P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |

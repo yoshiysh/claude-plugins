@@ -675,6 +675,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             methods::ADAPTER_ALLOY,
             methods::ADAPTER_CLINGO,
             methods::ADAPTER_VERUS,
+            methods::ADAPTER_LEMMASCRIPT,
         ]
         .contains(&adapter)
             && let Some(mp) = mps.get(tid)
@@ -705,7 +706,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 ));
             }
         }
-        // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Alloy・clingo・Lean・Isabelle・Verus の入力は別の道具が読む）
+        // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Alloy・clingo・Lean・Isabelle・Verus・LemmaScript の入力は別の道具が読む）
         if adapter == Z3_ID {
             check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
         }

@@ -5,8 +5,8 @@
 use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
 use crate::methods::{
-    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_VERUS,
-    ADAPTER_Z3,
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_LEMMASCRIPT,
+    ADAPTER_TLC, ADAPTER_VERUS, ADAPTER_Z3,
 };
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
@@ -41,6 +41,7 @@ const ALLOY_DOCKERFILE: &str = include_str!("../../../containers/alloy/Dockerfil
 const CLINGO_DOCKERFILE: &str = include_str!("../../../containers/clingo/Dockerfile");
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
 const VERUS_DOCKERFILE: &str = include_str!("../../../containers/verus/Dockerfile");
+const LEMMASCRIPT_DOCKERFILE: &str = include_str!("../../../containers/lemmascript/Dockerfile");
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
 /// check-evidence のソース。build の context の `check-evidence/src` に置く。
@@ -85,7 +86,7 @@ struct Materials {
     tool: &'static str,
     version: String,
     dockerfile: &'static str,
-    /// tools.json の、その道具（版を選べる道具ではその版）の値。
+    /// tools.json の、その道具（版を選べる道具ではその版）の値。lemmascript では、一緒に入れる Lean の値を `lean` に足す。
     source: Value,
     files: &'static [(&'static str, &'static str)],
     /// 作成に要る空き容量。キャッシュの無い build での、公式アーカイブ・builder のキャッシュ・image の合計から。
@@ -121,6 +122,11 @@ impl Materials {
             ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
+            ADAPTER_LEMMASCRIPT => {
+                let mut made_of = single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 14)?;
+                made_of.source["lean"] = lean(own_lean_version())?;
+                Some(made_of)
+            }
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -152,7 +158,7 @@ impl Materials {
     }
 }
 
-/// check-evidence をビルドする Lean の版。
+/// check-evidence をビルドする版と、lemmascript の image に入れる版を兼ねる、Lean の版。
 fn own_lean_version() -> &'static str {
     pinned_version(LEAN_TOOLCHAIN).expect("plugins/loom/lean/lean-toolchain は版を固定する")
 }
@@ -402,9 +408,11 @@ impl Runtime {
 
     /// 材料を一時ディレクトリに書き出して image を作る。作成の経過は標準エラーに出す。
     fn build(&self, made_of: &Materials, image: &str, fingerprint: &str) -> Result<(), String> {
-        let archive: Archive =
-            serde_json::from_value(made_of.source["archives"][arch()].clone())
-                .map_err(|e| format!("tools.json の {} の配布物を読めない: {e}", arch()))?;
+        let archive_of = |source: &Value| -> Result<Archive, String> {
+            serde_json::from_value(source["archives"][arch()].clone())
+                .map_err(|e| format!("tools.json の {} の配布物を読めない: {e}", arch()))
+        };
+        let archive = archive_of(&made_of.source)?;
         let fail = |e: std::io::Error| format!("image の材料を書き出せない: {e}");
         let context = TempDir::create("loom-image").map_err(fail)?;
         let own = context.0.join(made_of.tool);
@@ -426,6 +434,15 @@ impl Runtime {
             ("FINGERPRINT", fingerprint),
         ] {
             cmd.args(["--build-arg", &format!("{key}={value}")]);
+        }
+        if made_of.tool == ADAPTER_LEMMASCRIPT {
+            let lean = archive_of(&made_of.source["lean"])?;
+            for (key, value) in [
+                ("LEAN_URL", lean.url.as_str()),
+                ("LEAN_SHA256", lean.sha256.as_str()),
+            ] {
+                cmd.args(["--build-arg", &format!("{key}={value}")]);
+            }
         }
         cmd.args(["--tag", image]).arg("--file").arg(file);
         let status = cmd
@@ -1062,6 +1079,7 @@ mod tests {
             ADAPTER_CLINGO,
             ADAPTER_ISABELLE,
             ADAPTER_VERUS,
+            ADAPTER_LEMMASCRIPT,
             CHECK_EVIDENCE,
         ]
         .map(|tool| Materials::of(tool, None));
@@ -1079,6 +1097,18 @@ mod tests {
                 assert_eq!(archive.sha256.len(), 64, "{label}");
             }
         }
+    }
+
+    #[test]
+    fn the_lemmascript_fingerprint_covers_the_bundled_lean() {
+        let mut made_of = Materials::of(ADAPTER_LEMMASCRIPT, None).unwrap();
+        assert_eq!(
+            made_of.source["lean"],
+            tools()[ADAPTER_LEAN][own_lean_version()]
+        );
+        let before = made_of.fingerprint();
+        made_of.source["lean"]["archives"]["amd64"]["sha256"] = json!("0".repeat(64));
+        assert_ne!(made_of.fingerprint(), before);
     }
 
     #[test]

@@ -403,6 +403,10 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                 crate::checks_verus::check_property(pid, p, &parsed.smt_files, &mut out);
                 continue;
             }
+            if formalism == crate::methods::FORMALISM_LEMMASCRIPT {
+                crate::checks_lemmascript::check_property(pid, p, &parsed.smt_files, &mut out);
+                continue;
+            }
             if formalism != crate::methods::FORMALISM_SMT {
                 continue;
             }

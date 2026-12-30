@@ -703,17 +703,26 @@ fn an_image_is_built_only_when_it_is_absent() {
 #[test]
 fn every_tool_has_its_own_image() {
     let lean = json!({ "adapter": "lean" });
-    let [z3, tlc, alloy, clingo, verus] =
-        ["z3", "tlc", "alloy", "clingo", "verus"].map(|id| json!({ "adapter": id }));
+    let [z3, tlc, alloy, clingo, verus, lemmascript] =
+        ["z3", "tlc", "alloy", "clingo", "verus", "lemmascript"].map(|id| json!({ "adapter": id }));
     let pinned = json!({ "adapter": "lean", "version": version_of("lean") });
     let evidence = json!({ "adapter": "check-evidence" });
     assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
-    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc, &alloy, &clingo, &verus]
-        .map(fingerprint_of)
-        .into_iter()
-        .chain([fingerprint().to_string()])
-        .collect();
-    assert_eq!(prints.len(), 8, "{prints:?}");
+    let prints: BTreeSet<String> = [
+        &lean,
+        &evidence,
+        &z3,
+        &tlc,
+        &alloy,
+        &clingo,
+        &verus,
+        &lemmascript,
+    ]
+    .map(fingerprint_of)
+    .into_iter()
+    .chain([fingerprint().to_string()])
+    .collect();
+    assert_eq!(prints.len(), 9, "{prints:?}");
 
     let dir = temp_path("prepare-each");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "")
@@ -729,6 +738,7 @@ fn every_tool_has_its_own_image() {
         (&alloy, true),
         (&clingo, true),
         (&verus, true),
+        (&lemmascript, true),
     ] {
         for built in [first, false] {
             let out = prepare(input, &rt.envs());
@@ -750,6 +760,10 @@ fn every_tool_has_its_own_image() {
     assert_eq!(builds.len(), made.len(), "{builds:?}");
     for (call, image) in builds.iter().zip(&made) {
         assert!(call.contains(image.as_str()), "{image}: {call}");
+        if image.starts_with("loom-lemmascript:") {
+            let args = ["LEAN_URL=https://", "LEAN_SHA256="];
+            assert!(args.iter().all(|a| call.contains(a)), "{call}");
+        }
     }
     assert_eq!(rt.violations(), "");
 }
@@ -771,6 +785,7 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         ("alloy", version_of("alloy"), &[]),
         ("clingo", version_of("clingo"), &[]),
         ("verus", version_of("verus"), &[]),
+        ("lemmascript", version_of("lemmascript"), &[]),
     ] {
         let input = json!({ "adapter": adapter, "version": version }).to_string();
         let o = run_with(&["prepare-image"], &input, &rt.envs());
@@ -778,19 +793,6 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         for word in says {
             assert!(o.stderr.contains(word), "{input}: {}", o.stderr);
         }
-        assert_eq!(rt.calls(), [""; 0], "{input}");
-    }
-    {
-        let adapter = "lemmascript";
-        let input = json!({ "adapter": adapter }).to_string();
-        let o = run_with(&["prepare-image"], &input, &rt.envs());
-        assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);
-        assert!(
-            o.stderr.contains(&format!("{adapter} の image は無い")),
-            "{input}: {}",
-            o.stderr
-        );
-        assert!(!o.stderr.contains("Lean"), "{input}: {}", o.stderr);
         assert_eq!(rt.calls(), [""; 0], "{input}");
     }
 }

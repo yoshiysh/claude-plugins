@@ -12,16 +12,16 @@ const tools = JSON.parse(text('plugins/loom/containers/tools.json'));
 const ci = text('.github/workflows/verification.yml');
 const HEX64 = /^[0-9a-f]{64}$/;
 
-test('z3・tlc・alloy・clingo・isabelle・verus の配布物は、両方の arch に、版を含む URL と sha256 を持つ', () => {
-  for (const tool of ['z3', 'tlc', 'alloy', 'clingo', 'isabelle', 'verus']) {
+test('z3・tlc・alloy・clingo・isabelle・verus・lemmascript の配布物は、両方の arch に、版を含む URL と sha256 を持つ', () => {
+  for (const tool of ['z3', 'tlc', 'alloy', 'clingo', 'isabelle', 'verus', 'lemmascript']) {
     const { version, archives } = tools[tool];
     assert.deepEqual(Object.keys(archives).sort(), ['amd64', 'arm64'], tool);
     for (const { url, sha256 } of Object.values(archives)) {
       assert.ok(url.startsWith('https://') && url.includes(version), `${tool}: ${url} が版 ${version} を含まない`);
       assert.match(sha256, HEX64, tool);
     }
-    // jar とソースの配布物は arch に依らず、ほかは arch ごとに違う
-    assert.equal(archives.amd64.sha256 === archives.arm64.sha256, ['tlc', 'alloy', 'clingo'].includes(tool), tool);
+    // jar・ソース・npm の配布物は arch に依らず、ほかは arch ごとに違う
+    assert.equal(archives.amd64.sha256 === archives.arm64.sha256, ['tlc', 'alloy', 'clingo', 'lemmascript'].includes(tool), tool);
   }
 });
 

@@ -68,7 +68,7 @@ fm-run と goal（goal を使う router を含む）の実行には、Rust 実�
 cargo install --locked --path crates/formal-method-core
 ```
 
-fm-run の検査（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`・`verus`）と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルに入れた検証器は使いません。使う PC ごとに、先に使うものの image を作ってください。
+fm-run の検査（`z3`・`tlc`・`alloy`・`clingo`・`lean`・`isabelle`・`verus`・`lemmascript`）と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルに入れた検証器は使いません。使う PC ごとに、先に使うものの image を作ってください。
 
 ```bash
 echo '{"adapter":"z3"}' | formal-method-core prepare-image
@@ -79,6 +79,7 @@ echo '{"adapter":"check-evidence"}' | formal-method-core prepare-image
 echo '{"adapter":"lean"}' | formal-method-core prepare-image
 echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 echo '{"adapter":"verus"}' | formal-method-core prepare-image
+echo '{"adapter":"lemmascript"}' | formal-method-core prepare-image
 ```
 
 | image | 使うとき | 取得 | 要る空き |
@@ -91,6 +92,7 @@ echo '{"adapter":"verus"}' | formal-method-core prepare-image
 | `lean` | fm-run の `lean4` のモデル | 約 0.6 GB（`check-evidence` を作った後は、builder のキャッシュを使う） | 約 13 GB |
 | `isabelle` | fm-run の `isabelle-hol` のモデル | 約 1.4 GB | 約 10 GB |
 | `verus` | fm-run の `verus` のモデル | 測っていない（Verus の配布物は圧縮で約 40 MB。ほかに Rust の image を取得する） | 約 4 GB |
+| `lemmascript` | fm-run の `lemmascript` のモデル（今は [`成功` に届かない](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)） | 測っていない（`lean` と同じ Lean の配布物が約 0.6 GB。ほかに Node の image と npm の依存を取得する） | 測っていない（`prepare-image` は約 14 GB の空きを求める） |
 
 実行環境は、PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。plugin の更新で材料が変わると、前の image は使われないので作り直してください。
 
