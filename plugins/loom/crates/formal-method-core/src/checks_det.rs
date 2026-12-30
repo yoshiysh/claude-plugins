@@ -62,7 +62,7 @@ struct JudgmentInput {
     model_property_id: String,
 }
 
-/// 段 6 の確認の契約（`out/reviews/<aspect>.json` の payload）から読む欄。
+/// 段 6 の確認の契約（`out/reviews/<aspect>.json` または `out/reviews/<stage>--<aspect>--<model_family>.json` の payload）から読む欄。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewInput {
@@ -70,6 +70,10 @@ struct ReviewInput {
     result: String,
     #[serde(default)]
     findings: Vec<Value>,
+    #[serde(default)]
+    review_stage: Option<String>,
+    #[serde(default)]
+    model_family: Option<String>,
 }
 
 const FIX_FIDELITY: ReturnTo = ReturnTo {
@@ -82,11 +86,17 @@ const FIX_EXTRACTION: ReturnTo = ReturnTo {
     rerun: "fm-extract で性質か診断（verifiability）を対象に合わせて直して確定し、status で再開する段を確かめてから流し直す",
 };
 
+const FIX_CALLSITE: ReturnTo = ReturnTo {
+    stage: "inventory",
+    rerun: "呼び出し元の前提違反または仕様抜けを仕様・計画（inventory / plan）へ反映し、再承認のうえで対象と証明をやり直す",
+};
+
 /// 確認が `成り立たない` としたときに直す段。検査の成否とは別の経路で、成功した検査を失敗に変えない。
 fn review_return_to(aspect: &str) -> Option<ReturnTo> {
     match aspect {
         "extraction" => Some(FIX_EXTRACTION),
         "fidelity" => Some(FIX_FIDELITY),
+        "callsite" => Some(FIX_CALLSITE),
         _ => None,
     }
 }
@@ -108,6 +118,128 @@ struct CheckDetInput {
     judgments: Vec<JudgmentInput>,
     #[serde(default)]
     reviews: Vec<ReviewInput>,
+    #[serde(default)]
+    review_policy: Option<types::ReviewPolicy>,
+    #[serde(default)]
+    author_model_family: Option<String>,
+}
+
+/// `review_policy` に対して 2 段階・異系統独立レビューおよび `callsite` 観点の充足を決定的に判定する。
+fn evaluate_review_policy(
+    policy: &types::ReviewPolicy,
+    reviews: &[ReviewInput],
+    author_family: Option<&str>,
+    holds: &str,
+) -> Result<Value, InputError> {
+    if policy.min_distinct_model_families < 1 {
+        return Err(InputError::new(
+            "review_policy.min_distinct_model_families は 1 以上でなければならない",
+        ));
+    }
+    for stage in &policy.stages {
+        schema::check_enum("ReviewStage", stage)?;
+    }
+    if policy.lightweight_unreviewed {
+        return Ok(json!({
+            "satisfied": false,
+            "lightweight_unreviewed": true,
+            "assurance_level": "unreviewed_tool_proof",
+            "missing": ["軽量パス（独立レビュー未経由）のため独立確認済み証明として扱わない"],
+        }));
+    }
+
+    let mut missing = Vec::new();
+    let required_families = policy.min_distinct_model_families as usize;
+
+    if author_family.is_none() {
+        missing.push(
+            "author_model_family が未指定のため作成側と同一系統でないことを確認できない"
+                .to_string(),
+        );
+    }
+    if policy.stages.is_empty() {
+        missing.push("review_policy.stages が空のため独立レビュー段階を確認できない".to_string());
+    }
+
+    // 1. 不成立・確認できずのレビューが残っていれば未充足
+    for r in reviews {
+        if r.result != holds {
+            let stage = r.review_stage.as_deref().unwrap_or("未指定");
+            missing.push(format!(
+                "観点 {}（段階: {stage}）の確認結果が {} のため未完了",
+                r.aspect, r.result
+            ));
+        }
+    }
+
+    // 2. 各必須段階で、作成側と異なるモデル系統が min_distinct_model_families 以上揃っているか
+    fn independent_holding<'a>(
+        r: &'a ReviewInput,
+        author_family: Option<&str>,
+        holds: &str,
+    ) -> Option<&'a str> {
+        if r.result != holds {
+            return None;
+        }
+        let fam = r.model_family.as_deref().filter(|s| !s.is_empty())?;
+        if author_family.is_some_and(|a| a == fam) {
+            return None;
+        }
+        Some(fam)
+    }
+
+    let mut seen_stages = BTreeSet::new();
+    for stage in &policy.stages {
+        if !seen_stages.insert(stage.as_str()) {
+            continue;
+        }
+        let families: BTreeSet<&str> = reviews
+            .iter()
+            .filter(|r| r.review_stage.as_deref() == Some(stage.as_str()))
+            .filter_map(|r| independent_holding(r, author_family, holds))
+            .collect();
+        if families.len() < required_families {
+            missing.push(format!(
+                "段階 {stage} の独立レビュー系統数が不足（必要: {required_families}、確認済み: {}）",
+                families.len()
+            ));
+        }
+    }
+
+    // 3. callsite 観点が必須の場合、必要段階（post_proof があれば post_proof、無ければ任意段階）で独立系統数が揃っているか
+    if policy.require_callsite_check {
+        let target_stage = policy
+            .stages
+            .iter()
+            .find(|s| s.as_str() == "post_proof")
+            .map(String::as_str);
+        let callsite_families: BTreeSet<&str> = reviews
+            .iter()
+            .filter(|r| r.aspect == "callsite")
+            .filter(|r| target_stage.is_none() || r.review_stage.as_deref() == target_stage)
+            .filter_map(|r| independent_holding(r, author_family, holds))
+            .collect();
+        if callsite_families.len() < required_families {
+            let where_label = target_stage.unwrap_or("全体");
+            missing.push(format!(
+                "callsite 観点（段階: {where_label}）の独立レビュー系統数が不足（必要: {required_families}、確認済み: {}）",
+                callsite_families.len()
+            ));
+        }
+    }
+
+    let satisfied = missing.is_empty();
+    let assurance_level = if satisfied {
+        "independently_reviewed_proof"
+    } else {
+        "unverified"
+    };
+    Ok(json!({
+        "satisfied": satisfied,
+        "lightweight_unreviewed": false,
+        "assurance_level": assurance_level,
+        "missing": missing,
+    }))
 }
 
 /// `check-det` サブコマンド: 検査の `End` から判定・確認結果（`成り立つ`/`成り立たない`/`確認できず`）を導き、確認 unit を組み立てる。
@@ -213,6 +345,12 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
     let mut meaning = Vec::new();
     for r in &parsed.reviews {
         schema::check_enum("ConfirmationResult", &r.result)?;
+        if let Some(stage) = r.review_stage.as_deref() {
+            schema::check_enum("ReviewStage", stage)?;
+        }
+        if r.model_family.as_deref().is_some_and(str::is_empty) {
+            return Err(InputError::new("reviews[].model_family が空"));
+        }
         let refs: Vec<&str> = r
             .findings
             .iter()
@@ -223,20 +361,44 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         } else {
             None
         };
-        meaning.push(json!({
-            "aspect": r.aspect,
-            "result": r.result,
-            "finding_refs": refs,
-            "return_to": return_to,
-        }));
+        let mut entry = serde_json::Map::new();
+        entry.insert("aspect".to_string(), json!(r.aspect));
+        entry.insert("result".to_string(), json!(r.result));
+        entry.insert("finding_refs".to_string(), json!(refs));
+        entry.insert("return_to".to_string(), json!(return_to));
+        if let Some(stage) = &r.review_stage {
+            entry.insert("review_stage".to_string(), json!(stage));
+        }
+        if let Some(family) = &r.model_family {
+            entry.insert("model_family".to_string(), json!(family));
+        }
+        meaning.push(Value::Object(entry));
     }
 
-    Ok(json!({
-        "checks": check_results,
-        "confirmations": confirmations,
-        "review_units": review_units,
-        "meaning": meaning,
-    }))
+    if parsed
+        .author_model_family
+        .as_deref()
+        .is_some_and(str::is_empty)
+    {
+        return Err(InputError::new("author_model_family が空"));
+    }
+
+    let mut out = serde_json::Map::new();
+    out.insert("checks".to_string(), json!(check_results));
+    out.insert("confirmations".to_string(), json!(confirmations));
+    out.insert("review_units".to_string(), json!(review_units));
+    out.insert("meaning".to_string(), json!(meaning));
+    if let Some(policy) = &parsed.review_policy {
+        let check = evaluate_review_policy(
+            policy,
+            &parsed.reviews,
+            parsed.author_model_family.as_deref(),
+            holds,
+        )?;
+        out.insert("review_policy_check".to_string(), check);
+    }
+
+    Ok(Value::Object(out))
 }
 
 #[derive(Deserialize)]

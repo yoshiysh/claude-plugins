@@ -1017,7 +1017,7 @@
       "additionalProperties": false
     },
     "ContractReviews": {
-      "description": "状態空間 6: 観点別独立確認の契約（out/reviews/<aspect>.json）",
+      "description": "状態空間 6: 観点別独立確認の契約（out/reviews/<aspect>.json、2 段階・複数系統時は out/reviews/<stage>--<aspect>--<model_family>.json）",
       "type": "object",
       "required": ["meta", "payload"],
       "properties": {
@@ -1599,7 +1599,9 @@
         "models": { "type": "array", "items": {} },
         "partitions_adopted": { "type": "boolean" },
         "judgments": { "type": "array", "items": {} },
-        "reviews": { "description": "段 6 の確認の契約ごとに payload の aspect・result・findings", "type": "array", "items": { "type": "object", "required": ["aspect", "result"], "properties": { "aspect": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" }, "findings": { "type": "array", "items": {} } }, "additionalProperties": false } }
+        "reviews": { "description": "段 6 の確認の契約ごとに payload の aspect・result・findings・review_stage・model_family", "type": "array", "items": { "type": "object", "required": ["aspect", "result"], "properties": { "aspect": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" }, "findings": { "type": "array", "items": {} }, "review_stage": { "$ref": "#/$defs/ReviewStage" }, "model_family": { "type": "string", "minLength": 1 } }, "additionalProperties": false } },
+        "review_policy": { "$ref": "#/$defs/ReviewPolicy" },
+        "author_model_family": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },
@@ -1611,7 +1613,19 @@
         "checks": { "type": "array", "items": {} },
         "confirmations": { "type": "array", "items": {} },
         "review_units": { "type": "array", "items": {} },
-        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（成り立たないときの直す段と流し直す手順。段は extraction なら inventory、fidelity なら model。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} }
+        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（成り立たないときの直す段と流し直す手順。段は extraction・callsite なら inventory、fidelity なら model。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} },
+        "review_policy_check": {
+          "description": "review_policy が渡されたときの 2 段階・異系統独立レビューおよび callsite 観点の充足判定",
+          "type": "object",
+          "required": ["satisfied", "lightweight_unreviewed", "assurance_level", "missing"],
+          "properties": {
+            "satisfied": { "type": "boolean" },
+            "lightweight_unreviewed": { "type": "boolean" },
+            "assurance_level": { "$ref": "#/$defs/ProofAssuranceLevel" },
+            "missing": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },

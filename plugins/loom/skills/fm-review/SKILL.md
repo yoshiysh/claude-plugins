@@ -12,7 +12,7 @@ user-invocable: false
 
 # fm-review（観点別の独立確認）
 
-作成側とは独立した別モデル（呼び出し元の router が別モデルを割り当て、`reviewer_model` に記録する）で、確定済みの契約ファイルと対象ファイルを観点（`aspect`）ごとに照合し、`out/reviews/<aspect>.json`（`$defs/ContractReviews`）を確定する。
+作成側とは独立した別モデル（呼び出し元の router が別モデルを割り当て、`reviewer_model` に記録する）で、確定済みの契約ファイルと対象ファイルを観点（`aspect`）ごとに照合し、`out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`、`$defs/ContractReviews`）を確定する。
 
 共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
 
@@ -28,9 +28,9 @@ user-invocable: false
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
 | 入力（許可） | verus の `.rs`（`out/plan.json` の検査の `input_refs` が参照するもの） | Verus が読む実コードと仕様注釈（`fidelity` 観点） |
 | 入力（許可） | lemmascript の `.ts`・`.mts`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈（`fidelity` 観点） |
-| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
+| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ。`callsite` 観点で確認する呼び出し元ファイルも `scope` に含めて渡す） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
-| 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
+| 出力 | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 
 **受け取らない・読まないもの（資料分離）**: 作成側の作業記録（`worklog.json` 等）・返り値・会話履歴・`attempts/`・`calls/`・`decisions.tsv`。`passed_inputs`（`$defs/InputDigest` 配列）には受け取った前段契約ファイル（`contract`, `path`, `digest`）のみを記録する（対象ファイルの指紋は `out/manifest.json` 契約を経由して固定される）。
 
@@ -38,11 +38,11 @@ user-invocable: false
 
 1. `omission-candidates`: `fidelity` 観点で、モデル・対応表・節のいずれにも現れない `inventory` 要素の漏れ候補を決定的に導く。
 2. `review-tally`: 確認項目（`items`）と指摘（`findings`）から、観点全体の `result`（`成り立つ`・`成り立たない`・`確認できず`）を決定的に集計する。
-3. `validate-contract`: 組み立てた `out/reviews/<aspect>.json` が `$defs/ContractReviews` に適合することを検証する。
+3. `validate-contract`: 組み立てた `out/reviews/*.json` が `$defs/ContractReviews` に適合することを検証する。
 
 ## 観点の一覧と拡張口
 
-各観点は互いに独立しており、観点ごとの入力契約と `out/reviews/<aspect>.json` のみで閉じる。新しい観点の追加や差し替えは他スキルや他観点へ影響しない。
+各観点は互いに独立しており、観点ごとの入力契約と `out/reviews/*.json` のみで閉じる。新しい観点の追加や差し替えは他スキルや他観点へ影響しない。
 
 | `aspect` | 主な入力契約 | 確認する点 |
 |---|---|---|
@@ -50,6 +50,7 @@ user-invocable: false
 | `fidelity` | `request`, `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`.als`、`.lp`、`ROOT`・`.thy`、`.lean`、`.rs`、`.ts`・`.mts`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
 | `composition` | `request`, `models`, `partitions`, `checks`, query（`.smt2`） | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
 | `nonformal` | `request`, `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
+| `callsite` | `request`, `manifest`, `inventory`, `models`, `plan`, `checks`, `scope` 内の対象ファイルと呼び出し元ファイル | 対象関数単体が仕様を満たしていても、呼び出し元が前提を満たさない値（例: 値引き前金額）を渡していないか、仕様通りに動いても開発者の意図に反する反例がないか |
 
 `extraction` で足す点（`check-verifiability` が照らすのは形・行の範囲・手法の表・id の有無だけで、意味は見ない）:
 
@@ -77,6 +78,14 @@ user-invocable: false
   - cfg の定数の値・置換・`CONSTRAINT`・`ACTION_CONSTRAINT`・`VIEW`・`SYMMETRY` が、出典に無い形で検査の範囲を狭めていない。
   - 到達できる状態が無い、条件の前提が一度も成り立たないなどで、中身を検査しないまま `成功` になっていない。
 
+## 2 段階・異系統独立確認と保存名規約（P4 #576）
+
+`out/plan.json` に `review_policy` が指定されているとき（実コード直接検証や高リスク対象）は、以下に従う。
+
+- **2 段階の実行**: `review_stage: "pre_plan"`（計画承認前の仕様・具体例・前提レビュー）と `review_stage: "post_proof"`（証明後の仕様・実コード・証明・`callsite` レビュー）の 2 段階で起動する。
+- **異系統モデル記録**: 作成側とは異なるモデル系統の識別子を `payload.model_family` に、段階を `payload.review_stage` に記録する（`min_distinct_model_families` が 2 以上なら異なる系統の独立モデルをそれぞれ起動する）。
+- **保存名規約**: 従来の単一レビューは `out/reviews/<aspect>.json`、2 段階・複数系統のレビューは上書きを避けるため `out/reviews/<stage>--<aspect>--<model_family>.json` に確定する。
+
 ## 束詰めと上限半減
 
 - 入力束の分割（上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数) が正本）、呼び出し期限の監視、および期限内に 1 件も確定できずに閉じた際の上限半減・再分割は呼び出し元の router が担う。
@@ -88,7 +97,7 @@ user-invocable: false
 2. `fidelity` 観点では `formal-method-core omission-candidates` を実行し、モデルの漏れ候補を得る。
 3. 観点ごとの項目を評価し、各項目に `{ ref, result }`（`成り立つ`・`成り立たない`・`確認できず`）を `items` に、確定した指摘と根拠を `findings` に（各指摘は対象の項目の `ref` を持つ）、静的確認の判断項目への回答を `judgments` に記録する。根拠が不足するか範囲外文脈が要る項目は推測せず `確認できず` とする。
 4. `formal-method-core review-tally` で `items` と `findings` から観点の `result` を決定的に算出する。
-5. `meta.input_digests` と `payload`（`aspect`, `reviewer_model`, `passed_inputs`, `items`, `findings`, `judgments`, `result`）を組み立て、`formal-method-core validate-contract` で `$defs/ContractReviews` への適合を確認してから `out/reviews/<aspect>.json` を確定する。
+5. `meta.input_digests` と `payload`（`aspect`, `reviewer_model`, `passed_inputs`, `items`, `findings`, `judgments`, `result`。`review_policy` がある場合は `review_stage`, `model_family` も含む）を組み立て、`formal-method-core validate-contract` で `$defs/ContractReviews` への適合を確認してから `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`）を確定する。
 
 ## 禁止
 

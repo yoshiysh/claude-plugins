@@ -885,7 +885,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
     - ほかの指示（`assume`・`axiom`・`trusted` など）は、コメントと文字列を除いた本文から探す。除いた部分に隠れないように、`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
     - **限界**: `//@ type`・`//@ declare-type` は型を差し替え、`requires` に出ない前提を足しうるが、検出しない。
   - `/` が除算か正規表現かは、構文を解かないと決まらないことがある。読み違えると `//@` の指示が文字列の中に隠れるので、決められない `/`（`)`・`}`・`>`・後置の `!`・`++`・`--` や改行の後ろなど）の行の残りに引用符かコメントがある本文は、`check-model` と実行の両方で拒否する。`(a + b) / 2; // 注` も拒否される。
-- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
+- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名は、従来の単一レビュー（`out/reviews/<aspect>.json`）との両立・上書き回避のため `out/reviews/<stage>--<aspect>--<model_family>.json` とする（P4 #576 で確定）。段 8 の `check-det` は `review_policy` と `author_model_family` を受けて `review_policy_check`（`satisfied`・`assurance_level`・`missing`）を決定的に算出し、必要な段階・異系統数・`callsite` 観点が揃わない証明や軽量パスを `independently_reviewed_proof` にしない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
@@ -898,7 +898,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575、一部） | 実現した範囲: LemmaScript → Lean 4 の変換までのコンテナと、`adapter_lemmascript.rs` / `checks_lemmascript.rs`（入力契約、`//@` と本文の字句での抜け道の検出、変換できない TS 構文の判定）。未実現（#575 で追跡）: LemmaScript の Lean ライブラリ・Velvet・Mathlib と、それに合う Lean の版の同梱、証明ファイルを受ける入力契約、対象の定理への `#print axioms`、npm の推移的な依存の版の固定、実物のテスト |
-| P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
+| P4（#576、実装済み） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` 決定的ガード |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
 
