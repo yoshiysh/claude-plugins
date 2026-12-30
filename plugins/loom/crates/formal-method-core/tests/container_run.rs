@@ -778,6 +778,18 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         }
         assert_eq!(rt.calls(), [""; 0], "{input}");
     }
+    for adapter in ["verus", "lemmascript"] {
+        let input = json!({ "adapter": adapter }).to_string();
+        let o = run_with(&["prepare-image"], &input, &rt.envs());
+        assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);
+        assert!(
+            o.stderr.contains(&format!("{adapter} の image は無い")),
+            "{input}: {}",
+            o.stderr
+        );
+        assert!(!o.stderr.contains("Lean"), "{input}: {}", o.stderr);
+        assert_eq!(rt.calls(), [""; 0], "{input}");
+    }
 }
 
 // ---- 流し直しと、記録の有効性 ----

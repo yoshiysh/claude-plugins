@@ -5,7 +5,7 @@
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜016、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015・017、AC-01〜24）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -862,8 +862,22 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
 - **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言された外部前提を除き、`admit` / `assume` / `sorry` / `#[verifier::external_body]` / 未許可公理の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。証明の失敗（`proof_failed`）は反例と区別する。
-- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。
-- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
+- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
+- **`CodeTarget` の配置**: `$defs/CodeTarget` をどの契約ファイルに載せるか（`ContractModel` の性質への埋め込みか独立欄か）は、最初のアダプタ実装である P2（#574）で確定する。
+- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
+
+### 段階別の実現範囲（P1〜P6）
+
+本節の目標設計は親 Issue #572 の段階に沿って実装する。P1 完了時点では、`verus`・`lemmascript` は `tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
+
+| 段階 | 実現する範囲 |
+|---|---|
+| P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
+| P2（#574） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の契約上の配置確定 |
+| P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
+| P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
+| P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
+| P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
 
 ## 移行順序と並存戦略
 
@@ -892,6 +906,6 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 ### やらないこと
 
-- 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜016・AC-01〜23 を緩めない。
+- 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜015・017・AC-01〜24 を緩めない。
 - `loom` plugin のスキルやスクリプトへ直接依存しない（plugin 間のコード共有禁止規約を守る）。
 - 事前診断（#262 Verifiability Triage）や新ソルバ（TLA+ / Lean 4）の実装自体は本計画（FM-1〜FM-8）に含めない。本計画はそれらを後から差し込める境界と契約だけを整える。事前診断は、その後に「[事前診断（#409）](#事前診断409)」として足した。

@@ -548,8 +548,13 @@ pub fn run_prepare_image(input: Value) -> Result<Value, InputError> {
         Some(v) => v,
         None => own_lean_version().to_string(),
     };
-    let made_of = Materials::of(&adapter, Some(&version))
-        .ok_or_else(|| InputError::new(unsupported_lean(&version)))?;
+    let made_of = Materials::of(&adapter, Some(&version)).ok_or_else(|| {
+        InputError::new(if adapter == ADAPTER_LEAN {
+            unsupported_lean(&version)
+        } else {
+            format!("{adapter} の image は無い")
+        })
+    })?;
     let fingerprint = made_of.fingerprint();
     let runtime = Runtime::find().map_err(InputError::new)?;
     let image = image_name(&adapter, &fingerprint);

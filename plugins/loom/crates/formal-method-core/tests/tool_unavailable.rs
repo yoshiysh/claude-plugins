@@ -286,3 +286,26 @@ fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
     assert_eq!(out5["executed"].as_array().unwrap().len(), 1);
     assert_eq!(record(&dir, "c-tlc")["payload"]["verdict"], json!("未実行"));
 }
+
+#[cfg(unix)]
+#[test]
+fn verus_and_lemmascript_checks_are_recorded_as_not_run_until_images_exist() {
+    let dir = temp_dir("code-adapters");
+    write_plan(
+        &dir,
+        json!([
+            check("c-verus", Some("verus"), "q/a.smt2"),
+            check("c-lemmascript", Some("lemmascript"), "q/a.smt2")
+        ]),
+    );
+    let (out, _) = run_without_tools(&dir, json!({}));
+    assert_eq!(out["ok"], json!(false));
+    for id in ["c-verus", "c-lemmascript"] {
+        let r = record(&dir, id);
+        assert_eq!(r["payload"]["verdict"], json!("未実行"), "{id}");
+        assert!(
+            r["payload"]["unavailable_reason"].is_object(),
+            "{id}: unavailable_reason が必要"
+        );
+    }
+}

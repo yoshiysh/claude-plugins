@@ -259,16 +259,13 @@ pub fn reason_of_facts(facts: &Value) -> Option<&'static str> {
     let get = |k: &str| facts[k].as_str().unwrap_or("");
     let smt_expressible = facts["smt_expressible"].as_bool()?;
     let target_language = facts["target_language"].as_str();
-    Some(
-        decide_facts(
-            get("kind"),
-            get("state_space"),
-            get("certificate"),
-            smt_expressible,
-            target_language,
-        )
-        .0,
-    )
+    Some(reason_for(
+        get("kind"),
+        get("state_space"),
+        get("certificate"),
+        smt_expressible,
+        target_language,
+    ))
 }
 
 /// 無界の証明でしか示せない種類の性質か。

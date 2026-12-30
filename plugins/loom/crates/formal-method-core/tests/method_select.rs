@@ -477,6 +477,28 @@ fn every_formalism_in_the_schema_maps_to_an_adapter() {
 }
 
 #[test]
+fn every_code_language_in_the_schema_maps_to_an_adapter() {
+    use formal_method_core::methods::{adapter_for_formalism, method_of, reason_for};
+    let values = formal_method_core::schema::enum_values("CodeLanguage").expect("CodeLanguage");
+    assert!(!values.is_empty());
+    for lang in values {
+        let code = reason_for(
+            "code_contract",
+            "unbounded",
+            "none",
+            false,
+            Some(lang.as_str()),
+        );
+        assert!(
+            method_of(code)
+                .and_then(|m| adapter_for_formalism(m.0))
+                .is_some(),
+            "{lang} に adapter の写像が無い"
+        );
+    }
+}
+
+#[test]
 fn code_contract_selects_verus_for_rust_lemmascript_for_typescript_and_unrunnable_for_others() {
     let input = json!({
         "properties": [
