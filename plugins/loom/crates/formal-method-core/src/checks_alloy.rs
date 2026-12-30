@@ -3,7 +3,7 @@
 //!
 //! 流すのは、ここで照らした本文（コメントを空白に替えたもの）だけ。Alloy とコメントの読み方が違っても、照合から漏れた宣言は流れない。
 
-use crate::checks_common::{ascii_source, property_defects, query_text};
+use crate::checks_common::{ascii_source, property_defects, query_text, tokenize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -81,24 +81,6 @@ fn blank_comments(source: &str) -> Result<String, String> {
 
 fn is_word(token: &str) -> bool {
     token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-}
-
-/// 語（英数字と `_` の並び）と、1 文字ずつの記号。
-fn tokenize(text: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut rest = text.trim_start();
-    while let Some(first) = rest.chars().next() {
-        let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-        let len = if in_word(first) {
-            rest.find(|c| !in_word(c)).unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let (token, after) = rest.split_at(len);
-        tokens.push(token);
-        rest = after.trim_start();
-    }
-    tokens
 }
 
 /// 宣言した全ての sig の名前。名前の並びを読めなければ `None`。

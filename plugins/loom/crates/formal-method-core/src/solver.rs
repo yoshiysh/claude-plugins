@@ -36,7 +36,7 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
-    /// 標準入力で query を渡さない adapter（TLC・Alloy・clingo・Lean・Isabelle）の入力。z3 は `None`。
+    /// 標準入力で query を渡さない adapter（TLC・Alloy・clingo・Lean・Isabelle・Verus）の入力。z3 は `None`。
     pub job: Option<ToolJob>,
 }
 
@@ -187,7 +187,7 @@ pub trait SolverAdapter: Send + Sync {
         Vec::new()
     }
 
-    /// 実行の後、終わり方を確定する（Lean・Isabelle は証明の根拠を、Alloy は `receipt.json` を、clingo は 2 つの答えを読み、TLC は変異の判定の向きを入れ替える）。
+    /// 実行の後、終わり方を確定する（Lean・Isabelle・Verus は証明の根拠を、Alloy は `receipt.json` を、clingo は 2 つの答えを読み、TLC は変異の判定の向きを入れ替える）。
     fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
@@ -271,7 +271,7 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（Z3・TLC・Alloy・clingo・Lean・Isabelle）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC・Alloy・clingo・Lean・Isabelle・Verus）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),

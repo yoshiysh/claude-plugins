@@ -59,6 +59,24 @@ pub(crate) fn ascii_source(
     }
 }
 
+/// 語（英数字と `_` の並び）と、1 文字ずつの記号。
+pub(crate) fn tokenize(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut rest = text.trim_start();
+    while let Some(first) = rest.chars().next() {
+        let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let len = if in_word(first) {
+            rest.find(|c| !in_word(c)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        let (token, after) = rest.split_at(len);
+        tokens.push(token);
+        rest = after.trim_start();
+    }
+    tokens
+}
+
 /// 計画の検査の `input_refs` が文字列 1 つちょうどなら、その値。文字列でない要素も数える。
 pub(crate) fn sole_input_ref(check: &Value) -> Option<&str> {
     match check["input_refs"].as_array()?.as_slice() {

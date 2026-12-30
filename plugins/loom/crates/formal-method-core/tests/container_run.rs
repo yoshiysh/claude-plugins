@@ -1229,6 +1229,7 @@ fn a_test_of_a_real_image_must_have_a_name_that_is_selected() {
         ("alloy", "real_alloy_proves", true),
         ("alloy", "real_tlc_proves", false),
         ("clingo", "real_clingo_proves", true),
+        ("verus", "real_verus_proves", true),
         ("isabelle", "real_proves", true),
         ("isabelle", "a_theory_is_proved", false),
     ] {

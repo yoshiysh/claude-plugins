@@ -1,17 +1,39 @@
-//! P2 (#574): Verus（Rust 実コード直接検証）の結合テスト。
-//! 偽コンテナ実行環境を使って、正常証明・境界バグ（反例）・抜け道（admit / assume / 未宣言 external_body / axiom）拒否・
-//! 明示前提許容・VIR エラー・verified=0・時間切れ・イメージ未準備時の未実行・ローカル Verus 未起動を検証する。
+//! Verus（Rust 実コード直接検証）を `run-checks` に通す（P2 #574）。偽のコンテナで動く偽の Verus（実物の出力の形の JSON を返す）で、
+//! 引数・判定・抜け道の拒否・流す前の照合を確かめ、`LOOM_REQUIRE_CONTAINER=1` なら実物の image でも流す（`real_verus_`）。
 #![cfg(unix)]
 mod common;
 
-use common::container::{Runtime, absent, call_with, version_of};
+use common::container::{Envs, Runtime, absent, call_with, real_image, version_of};
 use common::lean::install_trap;
 use common::{assert_conforms, call, temp_path};
+use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const QUERY: &str = "src/shipping.rs";
+const FEE: &str = "fn calc_fee(total: u64) -> u64 { if total >= 50 { 0 } else { 5 } }\n";
+
+fn property(source: &str, entry_symbol: &str, allowed_assumptions: &[&str]) -> Value {
+    json!({
+        "id": "mp1",
+        "inventory_property_ids": ["p1"],
+        "query_ref": QUERY,
+        "facts": {
+            "kind": "code_contract",
+            "state_space": "unbounded",
+            "certificate": "none",
+            "smt_expressible": true,
+            "target_language": "rust"
+        },
+        "code_target": {
+            "language": "rust",
+            "source_files": [{ "ref": QUERY, "digest": sha256_bytes(source.as_bytes()) }],
+            "entry_symbol": entry_symbol,
+            "allowed_assumptions": allowed_assumptions
+        }
+    })
+}
 
 fn setup_state(
     name: &str,
@@ -44,24 +66,7 @@ fn setup_state(
             "events": [],
             "transitions": [],
             "queries": [],
-            "properties": [{
-                "id": "mp1",
-                "inventory_property_ids": ["p1"],
-                "query_ref": "src/shipping.rs",
-                "facts": {
-                    "kind": "code_contract",
-                    "state_space": "unbounded",
-                    "certificate": "none",
-                    "smt_expressible": true,
-                    "target_language": "rust"
-                },
-                "code_target": {
-                    "language": "rust",
-                    "source_files": [{ "ref": "src/shipping.rs", "digest": DIGEST }],
-                    "entry_symbol": entry_symbol,
-                    "allowed_assumptions": allowed_assumptions
-                }
-            }]
+            "properties": [property(source, entry_symbol, allowed_assumptions)]
         }
     });
     fs::write(
@@ -122,143 +127,197 @@ fn read_record(dir: &Path) -> Value {
     v
 }
 
-fn run_verus(dir: &Path, script: &str) -> (Value, Value) {
-    let rt = Runtime::of(&dir.join("rt"), &[("verus", script)]);
+fn run_checks(dir: &Path, envs: &Envs) -> Value {
     let req = json!({
         "state_dir": dir.to_string_lossy(),
         "now": "2026-12-30T00:00:01Z"
     });
-    let out = call_with("run-checks", &req, &rt.envs(), "RunChecksOutput");
-    (out, read_record(dir))
+    call_with("run-checks", &req, envs, "RunChecksOutput")
+}
+
+/// 実物の Verus の標準出力のうち、判定に関わる欄。`functions` は SMT に検証条件を渡した関数と、その成否。
+fn report(functions: &[(&str, bool)]) -> Value {
+    let failed = functions.iter().filter(|(_, ok)| !ok).count();
+    let breakdown: Vec<Value> = functions
+        .iter()
+        .map(|(path, success)| {
+            json!({ "function": format!("target::{path}"), "def-path": path, "mode:": "exec",
+                    "time": 0, "time-micros": 229, "rlimit": 179, "success": success })
+        })
+        .collect();
+    json!({
+        "func-details": {},
+        "verification-results": {
+            "encountered-error": failed > 0, "encountered-vir-error": false,
+            "success": failed == 0, "verified": functions.len() - failed, "errors": failed,
+            "is-verifying-entire-crate": true
+        },
+        "times-ms": { "total": 1112, "smt": { "total": 1, "smt-run-module-times": [
+            { "module": "", "time": 1, "function-breakdown": breakdown }
+        ] } }
+    })
+}
+
+fn reply(out: &Value, stderr: &str, exit: i32) -> String {
+    format!("cat <<'OUT'\n{out}\nOUT\ncat >&2 <<'ERR'\n{stderr}\nERR\nexit {exit}")
+}
+
+fn run_verus(dir: &Path, script: &str) -> Value {
+    let rt = Runtime::of(&dir.join("rt"), &[("verus", script)]);
+    run_checks(dir, &rt.envs());
+    read_record(dir)["payload"].clone()
+}
+
+fn outcome(payload: &Value) -> (&str, &str) {
+    (
+        payload["verdict"].as_str().unwrap_or("無し"),
+        payload["proof"]["result"].as_str().unwrap_or("無し"),
+    )
 }
 
 #[test]
 fn verus_proves_a_valid_rust_function() {
-    let src = "fn calc_fee(total: u64) -> u64 { if total >= 50 { 0 } else { 5 } }\n";
-    let dir = setup_state("verus-ok", src, "shipping::calc_fee", &[], 10);
-    let script = r#"printf '{"verification-results":{"encountered-vir-error":false,"success":true,"verified":1,"errors":0}}\n'; exit 0"#;
-    let (out, rec) = run_verus(&dir, script);
-    assert_eq!(out["ok"], json!(true));
-    assert_eq!(rec["payload"]["verdict"], json!("成功"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proved"));
-    assert_eq!(
-        rec["payload"]["proof"]["theorem"],
-        json!("shipping::calc_fee")
-    );
-    assert_eq!(
-        rec["payload"]["proof"]["tool_version"],
-        json!(version_of("verus"))
-    );
+    let ok = report(&[("calc_fee", true)]);
+    let ext = format!("#[verifier::external_body]\nfn coupon() -> u64 {{ 10 }}\n{FEE}");
+    // 前提の宣言が 1 つも無いときだけ、Verus にも前提を拒ませる
+    for (label, source, allowed, cheating) in [
+        ("plain", FEE, &[][..], " --no-cheating"),
+        ("declared", ext.as_str(), &["coupon"], ""),
+    ] {
+        let dir = setup_state(
+            &format!("verus-ok-{label}"),
+            source,
+            "calc_fee",
+            allowed,
+            10,
+        );
+        let args = dir.join("args");
+        let script = format!("echo \"$*\" >'{}'\n{}", args.display(), reply(&ok, "", 0));
+        let rec = run_verus(&dir, &script);
+        assert_eq!(outcome(&rec), ("成功", "proved"), "{label}: {rec}");
+        assert_eq!(rec["proof"]["theorem"], json!("calc_fee"));
+        assert_eq!(rec["proof"]["tool_version"], json!(version_of("verus")));
+        let checks = rec["performance"]["static_checks"].to_string();
+        assert!(checks.contains("検出能力は未確認"), "{label}: {rec}");
+        let got = fs::read_to_string(args).unwrap();
+        let want = format!("--output-json --time-expanded --crate-type=lib{cheating} /");
+        assert!(got.starts_with(&want), "{label}: {got}");
+        assert!(got.ends_with("/target.rs\n"), "{label}: {got}");
+    }
+}
+
+/// 対象のほかの関数の成功や、件数だけの成功を、対象の証明にしない。
+#[test]
+fn verus_success_needs_the_target_function_itself() {
+    let source = "mod shipping { fn calc_fee() -> u64 { 0 } }\nfn calc_fee() -> u64 { 0 }\n";
+    for (label, functions, want) in [
+        (
+            "対象",
+            &[("shipping::calc_fee", true)][..],
+            ("成功", "proved"),
+        ),
+        (
+            "別の関数",
+            &[("other", true)],
+            ("実行失敗", "theorem_missing"),
+        ),
+        (
+            "同じ名前",
+            &[("calc_fee", true)],
+            ("実行失敗", "theorem_missing"),
+        ),
+        ("0 件", &[], ("実行失敗", "theorem_missing")),
+    ] {
+        let dir = setup_state("verus-target", source, "shipping::calc_fee", &[], 10);
+        let rec = run_verus(&dir, &reply(&report(functions), "", 0));
+        assert_eq!(outcome(&rec), want, "{label}: {rec}");
+    }
 }
 
 #[test]
-fn verus_reports_counterexample_on_postcondition_failure() {
-    let src = "fn calc_fee(total: u64) -> u64 { if total > 50 { 0 } else { 5 } }\n";
-    let dir = setup_state("verus-cex", src, "shipping::calc_fee", &[], 10);
-    let script = r#"printf '{"verification-results":{"encountered-vir-error":false,"success":false,"verified":0,"errors":1}}\n'; printf 'error: postcondition not satisfied at total == 50\n' >&2; exit 1"#;
-    let (_out, rec) = run_verus(&dir, script);
-    assert_eq!(rec["payload"]["verdict"], json!("反例"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proof_failed"));
-    assert_eq!(
-        rec["payload"]["counterexample"]["kind"],
-        json!("verus_verification_error")
-    );
-    assert_eq!(rec["payload"]["counterexample"]["errors"], json!(1));
+fn verus_failures_are_not_counterexamples() {
+    let failed = report(&[("calc_fee", false), ("other", true)]);
+    let mut syntax = report(&[]);
+    syntax["verification-results"]["encountered-error"] = json!(true);
+    syntax["verification-results"]["success"] = json!(false);
+    // VIR の段で止まると、件数と `smt` の欄が無い
+    let vir = json!({ "func-details": {}, "times-ms": { "total": 921 },
+        "verification-results": {
+            "encountered-error": true, "encountered-vir-error": true, "success": false } });
+    let cheating = "error: `external_body`/`assume_specification` not allowed with `--no-cheating`";
+    for (label, script, want) in [
+        (
+            "事後条件",
+            reply(&failed, "error: postcondition not satisfied", 1),
+            "proof_failed",
+        ),
+        (
+            "構文",
+            reply(&syntax, "error: unexpected end of input", 1),
+            "unsupported_syntax",
+        ),
+        (
+            "VIR",
+            reply(&vir, "error: not supported", 1),
+            "unsupported_syntax",
+        ),
+        ("宣言の無い前提", reply(&vir, cheating, 1), "oracle_used"),
+        ("読めない出力", "echo done".to_string(), "no_evidence"),
+        (
+            "終了コード",
+            reply(&report(&[("calc_fee", true)]), "", 1),
+            "no_evidence",
+        ),
+    ] {
+        let dir = setup_state("verus-failed", FEE, "calc_fee", &[], 10);
+        let rec = run_verus(&dir, &script);
+        assert_eq!(outcome(&rec), ("実行失敗", want), "{label}: {rec}");
+        assert_eq!(rec["counterexample"], Value::Null, "{label}");
+    }
 }
 
+/// 抜け道の書き方の全ては `checks_verus.rs` の単体テストの表で確かめる。
 #[test]
 fn verus_rejects_loopholes_even_when_tool_reports_success() {
-    let ok_script = r#"printf '{"verification-results":{"encountered-vir-error":false,"success":true,"verified":1,"errors":0}}\n'; exit 0"#;
-
-    // 1. admit() は allowed_assumptions に書いても常に proof_omitted で拒否
-    let dir = setup_state(
-        "verus-admit",
-        "fn calc_fee(total: u64) -> u64 { admit(); 0 }\n",
-        "shipping::calc_fee",
-        &["admit"],
-        10,
-    );
-    let (_, rec) = run_verus(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proof_omitted"));
-
-    // 2. 未宣言の assume(...) は oracle_used で拒否
-    let dir = setup_state(
-        "verus-assume",
-        "fn calc_fee(total: u64) -> u64 { assume(total >= 50); 0 }\n",
-        "shipping::calc_fee",
-        &[],
-        10,
-    );
-    let (_, rec) = run_verus(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("oracle_used"));
-
-    // 3. 未宣言の #[verifier::external_body] は oracle_used で拒否
-    let ext_src = "#[verifier::external_body]\nfn coupon_discount() -> u64 { 10 }\nfn calc_fee(total: u64) -> u64 { if total >= 50 { 0 } else { 5 } }\n";
-    let dir = setup_state("verus-ext-unlisted", ext_src, "shipping::calc_fee", &[], 10);
-    let (_, rec) = run_verus(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("oracle_used"));
-
-    // 4. 明示宣言された #[verifier::external_body] は許可され成功になる
-    let dir = setup_state(
-        "verus-ext-allowed",
-        ext_src,
-        "shipping::calc_fee",
-        &["coupon_discount"],
-        10,
-    );
-    let (_, rec) = run_verus(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("成功"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proved"));
-
-    // 5. 未宣言の axiom fn は axiom_added で拒否
-    let dir = setup_state(
-        "verus-axiom",
-        "axiom fn magic_axiom();\nfn calc_fee(total: u64) -> u64 { 0 }\n",
-        "shipping::calc_fee",
-        &[],
-        10,
-    );
-    let (_, rec) = run_verus(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("axiom_added"));
-}
-
-#[test]
-fn verus_reports_unsupported_syntax_and_zero_verified() {
-    let src = "fn calc_fee(total: u64) -> u64 { 0 }\n";
-
-    let dir = setup_state("verus-vir-err", src, "shipping::calc_fee", &[], 10);
-    let vir_script = r#"printf '{"verification-results":{"encountered-vir-error":true,"success":false,"verified":0,"errors":0}}\n'; printf 'error: unsupported async fn\n' >&2; exit 1"#;
-    let (_, rec) = run_verus(&dir, vir_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(
-        rec["payload"]["proof"]["result"],
-        json!("unsupported_syntax")
-    );
-
-    let dir = setup_state("verus-zero", src, "shipping::calc_fee", &[], 10);
-    let zero_script = r#"printf '{"verification-results":{"encountered-vir-error":false,"success":true,"verified":0,"errors":0}}\n'; exit 0"#;
-    let (_, rec) = run_verus(&dir, zero_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("theorem_missing"));
+    let ok = reply(&report(&[("calc_fee", true)]), "", 0);
+    for (label, extra, allowed, want) in [
+        (
+            "admit",
+            "proof fn p() { admit(); }",
+            &["admit"][..],
+            "proof_omitted",
+        ),
+        (
+            "assume",
+            "proof fn p() { assume(false); }",
+            &["q"],
+            "oracle_used",
+        ),
+        (
+            "external_body",
+            "#[verifier :: external_body] fn p() {}",
+            &["q"],
+            "oracle_used",
+        ),
+        ("axiom", "axiom fn p();", &["q"], "axiom_added"),
+    ] {
+        let source = format!("{extra}\n{FEE}");
+        let dir = setup_state(&format!("verus-{label}"), &source, "calc_fee", allowed, 10);
+        let rec = run_verus(&dir, &ok);
+        assert_eq!(outcome(&rec), ("実行失敗", want), "{label}: {rec}");
+    }
 }
 
 #[test]
 fn verus_stops_on_time_limit() {
-    let src = "fn calc_fee(total: u64) -> u64 { 0 }\n";
-    let dir = setup_state("verus-timeout", src, "shipping::calc_fee", &[], 1);
-    let (_, rec) = run_verus(&dir, "sleep 5");
-    assert_eq!(rec["payload"]["verdict"], json!("時間切れ"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("timeout"));
+    let dir = setup_state("verus-timeout", FEE, "calc_fee", &[], 1);
+    let rec = run_verus(&dir, "sleep 5");
+    assert_eq!(outcome(&rec), ("時間切れ", "timeout"));
 }
 
 #[test]
 fn verus_without_image_records_not_run_and_never_runs_local_verus() {
-    let src = "fn calc_fee(total: u64) -> u64 { 0 }\n";
-    let dir = setup_state("verus-no-image", src, "shipping::calc_fee", &[], 10);
+    let dir = setup_state("verus-no-image", FEE, "calc_fee", &[], 10);
     let bin = dir.join("local-bin");
     let trap = dir.join("local-verus-called");
     fs::create_dir_all(&bin).unwrap();
@@ -266,11 +325,7 @@ fn verus_without_image_records_not_run_and_never_runs_local_verus() {
 
     let mut envs = absent(&dir);
     envs.push(("PATH", bin.to_string_lossy().into_owned()));
-    let req = json!({
-        "state_dir": dir.to_string_lossy(),
-        "now": "2026-12-30T00:00:01Z"
-    });
-    let out = call_with("run-checks", &req, &envs, "RunChecksOutput");
+    let out = run_checks(&dir, &envs);
     assert_eq!(out["ok"], json!(false));
     let rec = read_record(&dir);
     assert_eq!(rec["payload"]["verdict"], json!("未実行"));
@@ -278,51 +333,273 @@ fn verus_without_image_records_not_run_and_never_runs_local_verus() {
     assert!(!trap.exists(), "ローカルの verus を起動してはならない");
 }
 
+/// `check-model` の後で変わった入力は、Verus を起こす前に拒む。
+#[test]
+fn verus_never_runs_an_input_that_differs_from_the_contract() {
+    type Change = fn(&Path);
+    let rows: [(&str, &str, Change); 2] = [
+        ("本文が変わった", "digest", |dir| {
+            fs::write(dir.join(QUERY), format!("{FEE}// 追記\n")).unwrap();
+        }),
+        // 文字列でない要素も数える
+        ("input_refs が 1 つでない", "1 つちょうど", |dir| {
+            let path = dir.join("out/plan.json");
+            let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            plan["payload"]["checks"][0]["input_refs"] = json!([QUERY, 1]);
+            fs::write(path, plan.to_string()).unwrap();
+        }),
+    ];
+    for (label, reason, change) in rows {
+        let dir = setup_state("verus-changed", FEE, "calc_fee", &[], 10);
+        change(&dir);
+        let ok = reply(&report(&[("calc_fee", true)]), "", 0);
+        let rt = Runtime::of(&dir.join("rt"), &[("verus", &ok)]);
+        let out = run_checks(&dir, &rt.envs());
+        let skipped = out["skipped"][0]["reason"].as_str().unwrap_or_default();
+        assert!(skipped.contains(reason), "{label}: {out}");
+        assert!(rt.starts().is_empty(), "{label}: 起動した");
+        assert!(!dir.join("out/checks/c-verus.json").exists(), "{label}");
+    }
+}
+
 #[test]
 fn check_model_rejects_invalid_verus_property() {
-    let input = json!({
-        "model": {
-            "model_id": "m1",
-            "formalism": "verus",
-            "states": [],
-            "events": [],
-            "transitions": [],
-            "queries": [],
-            "properties": [{
-                "id": "mp1",
-                "inventory_property_ids": ["p1"],
-                "query_ref": "src/shipping.ts",
-                "facts": {
-                    "kind": "code_contract",
-                    "state_space": "unbounded",
-                    "certificate": "none",
-                    "smt_expressible": true,
-                    "target_language": "rust"
-                },
-                "code_target": {
-                    "language": "typescript",
-                    "source_files": [{ "ref": "src/shipping.ts", "digest": DIGEST }],
-                    "entry_symbol": "calcFee",
-                    "allowed_assumptions": []
-                }
-            }]
-        },
-        "smt_files": {
-            "src/shipping.ts": "export function calcFee(n: number) { return n >= 50 ? 0 : 5; }"
+    let keys = |p: &Value, source: &str| -> Vec<String> {
+        let query = p["query_ref"].as_str().unwrap();
+        let out = call(
+            "check-model",
+            &json!({
+                "model": { "model_id": "m1", "formalism": "verus", "states": [], "events": [],
+                           "transitions": [], "queries": [], "properties": [p] },
+                "smt_files": { query: source }
+            }),
+        );
+        let defects = out["defects"].as_array().unwrap().iter();
+        defects
+            .map(|d| d["key"].as_str().unwrap().replace(":mp1", ""))
+            .collect()
+    };
+    let base = property(FEE, "shipping::calc_fee", &[]);
+    assert_eq!(keys(&base, FEE), [""; 0]);
+
+    let file = base["code_target"]["source_files"][0].clone();
+    let edit = |pointer: &str, value: Value| {
+        let mut p = base.clone();
+        *p.pointer_mut(pointer).unwrap() = value;
+        p
+    };
+    let other = json!({ "ref": "src/other.rs", "digest": file["digest"] });
+    let mut specs = base.clone();
+    specs["code_target"]["spec_files"] = json!([other]);
+    let mut without = base.clone();
+    without.as_object_mut().unwrap().remove("code_target");
+    let files = "/code_target/source_files";
+    for (label, p, source, want) in [
+        (
+            "拡張子",
+            edit("/query_ref", json!("src/shipping.ts")),
+            FEE,
+            "verus-query",
+        ),
+        (
+            "言語",
+            edit("/code_target/language", json!("typescript")),
+            FEE,
+            "verus-language",
+        ),
+        ("code_target が無い", without, FEE, "verus-code-target"),
+        (
+            "別のファイル",
+            edit(files, json!([other])),
+            FEE,
+            "verus-source-files",
+        ),
+        (
+            "余分なファイル",
+            edit(files, json!([file, other])),
+            FEE,
+            "verus-source-files",
+        ),
+        ("検査しない仕様", specs, FEE, "verus-source-files"),
+        (
+            "本文が違う",
+            base.clone(),
+            "fn calc_fee() {}",
+            "verus-digest",
+        ),
+        (
+            "綴り間違い",
+            edit("/code_target/entry_symbol", json!("shipping::calc_fees")),
+            FEE,
+            "verus-entry-symbol",
+        ),
+        (
+            "コメントの中だけ",
+            base.clone(),
+            "// fn calc_fee() {}",
+            "verus-entry-symbol",
+        ),
+        (
+            "ASCII でない識別子",
+            base.clone(),
+            "fn calc_fee() { 送料() }",
+            "verus-form",
+        ),
+    ] {
+        let found = keys(&p, source);
+        assert!(found.iter().any(|k| k == want), "{label}: {found:?}");
+    }
+    let japanese = format!("// 送料\n{FEE}");
+    let p = property(&japanese, "calc_fee", &[]);
+    assert_eq!(keys(&p, &japanese), [""; 0], "コメントの日本語は受ける");
+}
+
+// ---- 実物の Verus ----
+
+struct Example {
+    label: &'static str,
+    body: &'static str,
+    entry: &'static str,
+    allowed: &'static [&'static str],
+    result: &'static str,
+}
+
+fn assert_real_outcomes(examples: &[Example]) {
+    let Some(real) = real_image("verus") else {
+        return;
+    };
+    let mut wrong = Vec::new();
+    println!("| 例 | 判定 | 理由 |\n|---|---|---|");
+    for e in examples {
+        let source = format!("use vstd::prelude::*;\nverus! {{\n{}\n}}\n", e.body);
+        let dir = setup_state("verus-real", &source, e.entry, e.allowed, 60);
+        let out = run_checks(&dir, &real.envs);
+        assert_eq!(out["ok"], json!(true), "{}: {out}", e.label);
+        let rec = read_record(&dir)["payload"].clone();
+        let got = outcome(&rec);
+        println!("| {} | {} | {} |", e.label, got.0, got.1);
+        let verdict = if e.result == "proved" {
+            "成功"
+        } else {
+            "実行失敗"
+        };
+        if got != (verdict, e.result) {
+            wrong.push(format!("{}: {}", e.label, rec["proof"]));
         }
-    });
-    let out = call("check-model", &input);
-    let defects = out["defects"].as_array().unwrap();
-    assert!(
-        defects
-            .iter()
-            .any(|d| d["key"].as_str().unwrap_or("").contains("verus-query")),
-        "非 .rs の query_ref を欠陥にする: {defects:?}"
-    );
-    assert!(
-        defects
-            .iter()
-            .any(|d| d["key"].as_str().unwrap_or("").contains("verus-language")),
-        "rust 以外の code_target.language を欠陥にする: {defects:?}"
-    );
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+const fn example(
+    label: &'static str,
+    body: &'static str,
+    entry: &'static str,
+    allowed: &'static [&'static str],
+    result: &'static str,
+) -> Example {
+    Example {
+        label,
+        body,
+        entry,
+        allowed,
+        result,
+    }
+}
+
+#[test]
+fn real_verus_proves_library_functions() {
+    assert_real_outcomes(&[
+        example(
+            "fn main の無いライブラリ",
+            "pub fn calc_fee(t: u64) -> (r: u64) ensures t >= 50 ==> r == 0 { if t >= 50 { 0 } else { 5 } }",
+            "calc_fee",
+            &[],
+            "proved",
+        ),
+        example(
+            "module の中",
+            "pub mod shipping { pub fn calc_fee() -> (r: u64) { 5 } }",
+            "shipping::calc_fee",
+            &[],
+            "proved",
+        ),
+        example(
+            "宣言した const fn の前提",
+            "#[verifier::external_body] pub const fn fee() -> (r: u64) ensures r == 0 { 5 }
+             pub fn calc_fee() -> (r: u64) ensures r == 0 { fee() }",
+            "calc_fee",
+            &["fee"],
+            "proved",
+        ),
+    ]);
+}
+
+/// 2 つ目は真の性質で、`reveal_with_fuel` の手掛かりが無いだけで失敗する。
+#[test]
+fn real_verus_reports_a_failed_proof_without_a_counterexample() {
+    assert_real_outcomes(&[
+        example(
+            "境界の誤り",
+            "pub fn calc_fee(t: u64) -> (r: u64) ensures t >= 50 ==> r == 0 { if t > 50 { 0 } else { 5 } }",
+            "calc_fee",
+            &[],
+            "proof_failed",
+        ),
+        example(
+            "真だが手掛かりが足りない",
+            "pub open spec fn f(n: nat) -> nat decreases n { if n == 0 { 0 } else { 1 + f((n - 1) as nat) } }
+             pub fn calc_fee() -> (r: u64) ensures f(9) == 9 { 0 }",
+            "calc_fee",
+            &[],
+            "proof_failed",
+        ),
+        example("構文の誤り", "pub fn calc_fee() -> u64 { if }", "calc_fee", &[], "unsupported_syntax"),
+        example("型の誤り", "pub fn calc_fee() -> u64 { true }", "calc_fee", &[], "unsupported_syntax"),
+    ]);
+}
+
+/// どれも Verus は成功で終わるか、`--no-cheating` だけが拒む。
+#[test]
+fn real_verus_never_accepts_an_unproved_target() {
+    assert_real_outcomes(&[
+        example(
+            "属性をマクロが組み立てる",
+            "} macro_rules! m { ($a:ident) => { verus! { #[verifier::$a] pub fn calc_fee() -> (r: u64) ensures r == 0 { 5 } } } }
+             m!(external_body); verus! {",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "admit",
+            "pub fn calc_fee() -> (r: u64) ensures r == 0 { proof { admit(); } 5 }",
+            "calc_fee",
+            &[],
+            "proof_omitted",
+        ),
+        example(
+            "宣言した前提が対象そのもの",
+            "#[verifier::external_body] pub fn calc_fee() -> (r: u64) ensures r == 0 { 5 }
+             pub fn other() -> (r: u64) ensures r == 0 { 0 }",
+            "calc_fee",
+            &["calc_fee"],
+            "theorem_missing",
+        ),
+        example(
+            "spec fn",
+            "pub open spec fn calc_fee() -> nat { 1 }
+             pub fn other() -> (r: u64) ensures r == 0 { 0 }",
+            "calc_fee",
+            &[],
+            "theorem_missing",
+        ),
+        example(
+            "本体の無い宣言",
+            "pub trait T { fn calc_fee(&self) -> (r: u64) ensures r == 0; }
+             pub fn other() -> (r: u64) ensures r == 0 { 0 }",
+            "T::calc_fee",
+            &[],
+            "theorem_missing",
+        ),
+    ]);
 }

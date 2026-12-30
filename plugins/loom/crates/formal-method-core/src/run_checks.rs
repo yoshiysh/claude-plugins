@@ -617,7 +617,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Alloy・clingo・Lean・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
+    /// 入力がモデルの契約と食い違う（TLC・Alloy・clingo・Lean・Verus・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -1036,7 +1036,7 @@ fn accepted<T>(check: impl FnOnce(&mut Vec<Value>) -> Option<T>) -> Result<T, St
     check(&mut defects).ok_or_else(|| defect_texts(&defects))
 }
 
-/// `query_ref` 1 つだけを読む検査（Alloy・clingo）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
+/// `query_ref` 1 つだけを読む検査（Alloy・clingo・Verus）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
 fn sole_query_property<'a>(
     models: &'a Models,
     formalism: &'static str,
@@ -1077,15 +1077,8 @@ fn verus_target(
     item: &PlannedCheck,
     texts: &BTreeMap<String, String>,
 ) -> Result<adapter_verus::Admitted, String> {
-    let key = item.property_key();
-    let (model_id, target_id) = &key;
-    let prop = models.contract(FORMALISM_VERUS, item)?;
-    let query_ref = prop["query_ref"].as_str().unwrap_or_default();
-    if !checks_verus::inputs_match(query_ref, item.input_refs.iter().map(String::as_str)) {
-        return Err(format!(
-            "input_refs が、モデルの契約の query_ref {query_ref:?} の 1 つちょうどでない"
-        ));
-    }
+    let (target_id, prop) = sole_query_property(models, FORMALISM_VERUS, item)?;
+    let model_id = item.model_id.as_deref().unwrap_or_default();
     accepted(|out| checks_verus::check_property(target_id, prop, texts, out))
         .map(|target| adapter_verus::Admitted::new(model_id, prop, &target))
 }
@@ -1737,7 +1730,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        // TLC・Alloy・clingo・Lean・Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
+        // TLC・Alloy・clingo・Lean・Isabelle・Verus は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
         let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
         work_dirs.push(dir.clone());
         let image = match &admission {

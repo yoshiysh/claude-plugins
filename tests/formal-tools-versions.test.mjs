@@ -12,8 +12,8 @@ const tools = JSON.parse(text('plugins/loom/containers/tools.json'));
 const ci = text('.github/workflows/verification.yml');
 const HEX64 = /^[0-9a-f]{64}$/;
 
-test('z3・tlc・alloy・clingo・isabelle の配布物は、両方の arch に、版を含む URL と sha256 を持つ', () => {
-  for (const tool of ['z3', 'tlc', 'alloy', 'clingo', 'isabelle']) {
+test('z3・tlc・alloy・clingo・isabelle・verus の配布物は、両方の arch に、版を含む URL と sha256 を持つ', () => {
+  for (const tool of ['z3', 'tlc', 'alloy', 'clingo', 'isabelle', 'verus']) {
     const { version, archives } = tools[tool];
     assert.deepEqual(Object.keys(archives).sort(), ['amd64', 'arm64'], tool);
     for (const { url, sha256 } of Object.values(archives)) {

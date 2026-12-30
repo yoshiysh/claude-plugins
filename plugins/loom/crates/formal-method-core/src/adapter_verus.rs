@@ -1,7 +1,8 @@
 //! Verus（Rust 実コード直接検証）の adapter（P2 #574）。
 //!
-//! `verus --output-json <file>` をコンテナ内で実行し、終了コード・構造化 JSON 出力・
-//! 抜け道検出（`admit()` / 未宣言 `assume(...)` / 未宣言 `#[verifier::external_body]` / 未宣言 `axiom`）を組み合わせて決定的に判定する。
+//! 1 つの `.rs` をライブラリとして検査させ、終了コード・JSON の出力・抜け道の検出（`checks_verus`）から判定する。
+//! 証明の失敗は、手掛かりが足りないだけの正しい性質でも起きるので `反例` にしない。
+//! ファイル全体の件数だけでは別の関数の成功と区別できないので、対象の関数の項目が成功していることを求める。
 
 use crate::adapter_isabelle::{
     DETAIL_MAX_CHARS, ProofReport, ProofResult, ended, unfinished, unproved_end,
@@ -66,17 +67,23 @@ pub fn stage(work_dir: &Path, admitted: Admitted, tool_version: &str) -> Result<
     })
 }
 
+/// `--no-cheating` で拒んだときの、標準エラーの文。
+const CHEATING_REFUSED: &str = "not allowed with `--no-cheating`";
+
+/// `--output-json --time-expanded` の標準出力のうち、判定に使う欄。
 #[derive(Debug, Deserialize)]
-struct VerusOutput {
-    #[serde(rename = "verification-results")]
-    verification_results: Option<VerificationResults>,
+#[serde(rename_all = "kebab-case")]
+struct Report {
+    verification_results: Counts,
+    times_ms: Times,
 }
 
+/// 証明まで進まずに終わると、件数の欄と `Times::smt` は無い。
 #[derive(Debug, Deserialize)]
-struct VerificationResults {
-    #[serde(rename = "encountered-vir-error", default)]
+#[serde(rename_all = "kebab-case")]
+struct Counts {
+    encountered_error: bool,
     encountered_vir_error: bool,
-    #[serde(default)]
     success: bool,
     #[serde(default)]
     verified: u64,
@@ -84,116 +91,102 @@ struct VerificationResults {
     errors: u64,
 }
 
-fn parse_verus_json(stdout: &[u8]) -> Option<VerificationResults> {
-    let text = std::str::from_utf8(stdout).ok()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(parsed) = serde_json::from_str::<VerusOutput>(text)
-        && let Some(vr) = parsed.verification_results
-    {
-        return Some(vr);
-    }
-    // 複数行出力の場合は末尾側から JSON オブジェクトを探す
-    for line in text.lines().rev() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('{')
-            && let Ok(parsed) = serde_json::from_str::<VerusOutput>(trimmed)
-            && let Some(vr) = parsed.verification_results
-        {
-            return Some(vr);
-        }
-    }
-    None
+#[derive(Debug, Deserialize)]
+struct Times {
+    smt: Option<Smt>,
 }
 
-fn stderr_excerpt(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
-        .trim()
-        .chars()
-        .take(DETAIL_MAX_CHARS)
-        .collect()
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Smt {
+    #[serde(default)]
+    smt_run_module_times: Vec<Module>,
 }
 
-/// 実行結果・構造化出力・抜け道検出から最終判定を決める。
-/// 返り値: `(ProofResult, detail, is_counterexample, receipt)`。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Module {
+    #[serde(default)]
+    function_breakdown: Vec<Function>,
+}
+
+/// SMT に検証条件を渡した関数。`external_body`・`spec fn`・本体の無い宣言は載らない。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Function {
+    def_path: String,
+    success: bool,
+}
+
+impl Report {
+    fn proves(&self, entry_symbol: &str) -> bool {
+        let modules = self
+            .times_ms
+            .smt
+            .iter()
+            .flat_map(|s| &s.smt_run_module_times);
+        let mut own = modules
+            .flat_map(|m| &m.function_breakdown)
+            .filter(|f| f.def_path == entry_symbol)
+            .peekable();
+        own.peek().is_some() && own.all(|f| f.success)
+    }
+}
+
+/// 起動した実行の結果と理由。条件は順に当て、最初に合ったものが結果になる。`report` は読めなければ `None`。
 fn judge(
     outcome: &ExecutionOutcome,
+    report: Option<&Report>,
     job: &VerusJob,
-) -> (ProofResult, String, bool, Option<String>) {
-    if let Some((r, d)) = unfinished(outcome) {
-        return (r, d, false, None);
+) -> (ProofResult, String) {
+    if let Some(r) = unfinished(outcome) {
+        return r;
     }
-    if let Some(loophole) = detect_loophole(&job.admitted.source, &job.admitted.allowed_assumptions)
-    {
-        return match loophole {
-            Loophole::ProofOmitted(d) => (ProofResult::ProofOmitted, d, false, None),
-            Loophole::OracleUsed(d) => (ProofResult::OracleUsed, d, false, None),
-            Loophole::AxiomAdded(d) => (ProofResult::AxiomAdded, d, false, None),
-        };
+    let admitted = &job.admitted;
+    match detect_loophole(&admitted.source, &admitted.allowed_assumptions) {
+        Some(Loophole::ProofOmitted(d)) => return (ProofResult::ProofOmitted, d),
+        Some(Loophole::OracleUsed(d)) => return (ProofResult::OracleUsed, d),
+        Some(Loophole::AxiomAdded(d)) => return (ProofResult::AxiomAdded, d),
+        None => {}
     }
-
-    let Some(vr) = parse_verus_json(&outcome.stdout) else {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            format!(
-                "verus の構造化出力（verification-results）を読めない (exit={:?})",
-                outcome.exit_code
-            )
-        } else {
-            excerpt
-        };
-        return (ProofResult::NoEvidence, detail, false, None);
+    let stderr = String::from_utf8_lossy(&outcome.stderr);
+    let said = |otherwise: &str| match stderr.trim() {
+        "" => otherwise.to_string(),
+        text => text.chars().take(DETAIL_MAX_CHARS).collect(),
     };
-
-    let receipt = Some(format!(
-        "verified={}, errors={}, success={}, vir_error={}",
-        vr.verified, vr.errors, vr.success, vr.encountered_vir_error
-    ));
-
-    if vr.encountered_vir_error {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            "Verus の VIR 変換エラー（非対応構文またはコンパイルエラー）".to_string()
-        } else {
-            excerpt
-        };
-        return (ProofResult::UnsupportedSyntax, detail, false, receipt);
-    }
-
-    if vr.errors > 0 {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            format!("{} 件の検証条件が満たされなかった", vr.errors)
-        } else {
-            excerpt
-        };
-        return (ProofResult::ProofFailed, detail, true, receipt);
-    }
-
-    if outcome.exit_code != Some(0) || !vr.success {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            format!(
-                "verus が成功で終了しなかった (exit={:?}, success={})",
-                outcome.exit_code, vr.success
-            )
-        } else {
-            excerpt
-        };
-        return (ProofResult::NoEvidence, detail, false, receipt);
-    }
-
-    if vr.verified == 0 {
+    let Some(report) = report else {
         return (
-            ProofResult::TheoremMissing,
-            "検証された関数が 0 件のため証明完了とみなせない".to_string(),
-            false,
-            receipt,
+            ProofResult::NoEvidence,
+            said("verus の構造化出力（verification-results）を読めない"),
+        );
+    };
+    let counts = &report.verification_results;
+    if stderr.contains(CHEATING_REFUSED) {
+        return (ProofResult::OracleUsed, said(""));
+    }
+    if counts.encountered_vir_error || (counts.encountered_error && counts.errors == 0) {
+        return (
+            ProofResult::UnsupportedSyntax,
+            said("Verus が本文を検証の形に直せない"),
         );
     }
-
-    (ProofResult::Proved, String::new(), false, receipt)
+    if counts.errors > 0 {
+        return (ProofResult::ProofFailed, said("証明できない検証条件がある"));
+    }
+    if outcome.exit_code != Some(0) || !counts.success {
+        return (
+            ProofResult::NoEvidence,
+            said("verus が成功で終了しなかった"),
+        );
+    }
+    if !report.proves(&admitted.entry_symbol) {
+        let detail = format!(
+            "{} を検証した記録が無い（verus! の外・external・spec fn・本体の無い宣言か、path の違い）",
+            admitted.entry_symbol
+        );
+        return (ProofResult::TheoremMissing, detail);
+    }
+    (ProofResult::Proved, String::new())
 }
 
 pub struct VerusAdapter;
@@ -207,7 +200,13 @@ impl SolverAdapter for VerusAdapter {
         let Some(ToolJob::Verus(job)) = &spec.job else {
             return Vec::new();
         };
-        vec!["--output-json".to_string(), job.file.display().to_string()]
+        // crate の種類が無いと、`fn main` の無いファイルを rustc が拒む
+        let mut args = vec!["--output-json", "--time-expanded", "--crate-type=lib"];
+        if job.admitted.allowed_assumptions.is_empty() {
+            args.push("--no-cheating");
+        }
+        let file = job.file.display().to_string();
+        args.into_iter().map(String::from).chain([file]).collect()
     }
 
     fn decode_end(
@@ -224,12 +223,10 @@ impl SolverAdapter for VerusAdapter {
         let Some(ToolJob::Verus(job)) = &spec.job else {
             return;
         };
-        let (result, detail, is_counterexample, receipt) = judge(outcome, job);
+        let report: Option<Report> = serde_json::from_slice(&outcome.stdout).ok();
+        let (result, detail) = judge(outcome, report.as_ref(), job);
         match result {
             ProofResult::Proved => outcome.end = ended("満たす"),
-            ProofResult::ProofFailed if is_counterexample => {
-                outcome.end = ended("反する");
-            }
             ProofResult::Timeout | ProofResult::NotFinished | ProofResult::NoEvidence => {}
             _ => outcome.end = ended("判定以外のエラー"),
         }
@@ -241,7 +238,10 @@ impl SolverAdapter for VerusAdapter {
             statement: None,
             target_digest: Some(job.admitted.target_digest.clone()),
             tool_version: Some(job.tool_version.clone()),
-            receipt,
+            receipt: report.map(|r| {
+                let c = r.verification_results;
+                format!("verified={}, errors={}", c.verified, c.errors)
+            }),
         });
     }
 
@@ -249,14 +249,7 @@ impl SolverAdapter for VerusAdapter {
         true
     }
 
-    fn counterexample(&self, stdout: &[u8]) -> Option<Value> {
-        let vr = parse_verus_json(stdout)?;
-        (vr.errors > 0 && !vr.encountered_vir_error).then(|| {
-            json!({
-                "kind": "verus_verification_error",
-                "verified": vr.verified,
-                "errors": vr.errors,
-            })
-        })
+    fn no_static_check_reason(&self, _mutation_ids: &[&str]) -> Option<String> {
+        Some("Verus の検査には節の切り取り（sanity・変異）が無い。検出能力は未確認".to_string())
     }
 }
