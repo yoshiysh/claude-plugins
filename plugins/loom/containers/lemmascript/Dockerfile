@@ -37,26 +37,28 @@ if [ "${1:-}" = "--version" ]; then
   /opt/lean/bin/lean --version
   exit 0
 fi
-if [ "${1:-}" != "--check" ] || [ -z "${2:-}" ]; then
-  echo "Usage: verify.sh --check <file.ts>" >&2
+if [ "$#" -ne 3 ] || [ "$1" != "--check" ]; then
+  echo "Usage: verify.sh --check <file.ts> <entry_symbol>" >&2
   exit 2
 fi
+# 出力の欄は adapter_lemmascript.rs の Report。対象の関数（$3）の定理と公理は調べないので、theorem は出さない。
 TARGET="$2"
-DIR=$(dirname "$TARGET")
-BASE=$(basename "$TARGET" .ts)
-BASE=$(basename "$BASE" .mts)
+DEF_LEAN="$(dirname "$TARGET")/$(basename "$TARGET" .ts).def.lean"
+unsupported() {
+  node -e 'console.log(JSON.stringify({errors:0,unsupported_syntax:true,missing_library:false,has_sorry:false,error_message:process.argv[1]}))' "$1"
+  exit 1
+}
 GEN_ERR=$(mktemp)
 if ! node /opt/lemmascript/tools/dist/lsc.js gen --backend=lean "$TARGET" >/dev/null 2>"$GEN_ERR"; then
-  MSG=$(cat "$GEN_ERR" | head -c 500)
-  rm -f "$GEN_ERR"
-  node -e 'console.log(JSON.stringify({success:false,verified:0,errors:0,unsupported_syntax:true,error_message:process.argv[1]}))' "$MSG"
+  unsupported "$(head -c 500 "$GEN_ERR")"
+fi
+# 生成された .def.lean は LemmaScript を import する。無いまま Lean に掛けると、証明の失敗と見分けられない。
+if [ ! -f /opt/lean/lib/lean/LemmaScript.olean ]; then
+  echo '{"errors":0,"unsupported_syntax":false,"missing_library":true,"has_sorry":false,"error_message":null}'
   exit 1
 fi
-rm -f "$GEN_ERR"
-DEF_LEAN="${DIR}/${BASE}.def.lean"
 if [ ! -f "$DEF_LEAN" ]; then
-  node -e 'console.log(JSON.stringify({success:false,verified:0,errors:0,unsupported_syntax:true,error_message:"lsc gen did not emit .def.lean"}))'
-  exit 1
+  unsupported "lsc gen did not emit $(basename "$DEF_LEAN")"
 fi
 LEAN_OUT=$(mktemp)
 LEAN_CODE=0
@@ -64,7 +66,6 @@ LEAN_CODE=0
 node -e '
 const fs = require("fs");
 const lines = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean);
-const exitCode = Number(process.argv[2]);
 let errors = 0, hasSorry = false, firstErr = null;
 for (const l of lines) {
   try {
@@ -73,13 +74,9 @@ for (const l of lines) {
     if (m.kind === "hasSorry" || (m.data && String(m.data).includes("sorry"))) hasSorry = true;
   } catch {}
 }
-const ok = exitCode === 0 && errors === 0 && !hasSorry;
-console.log(JSON.stringify({success:ok,verified:ok?1:0,errors,unsupported_syntax:false,has_sorry:hasSorry,toolchain_mismatch:false,axioms:[],error_message:firstErr}));
-process.exit(ok ? 0 : 1);
-' "$LEAN_OUT" "$LEAN_CODE"
-STATUS=$?
-rm -f "$LEAN_OUT"
-exit "$STATUS"
+console.log(JSON.stringify({errors,unsupported_syntax:false,missing_library:false,has_sorry:hasSorry,error_message:firstErr}));
+' "$LEAN_OUT"
+exit "$LEAN_CODE"
 SH
 RUN chmod 0755 /opt/lemmascript/verify.sh && /opt/lemmascript/verify.sh --version
 COPY --chmod=0755 entry.sh /opt/loom/entry.sh

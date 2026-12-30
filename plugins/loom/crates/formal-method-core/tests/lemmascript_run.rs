@@ -1,16 +1,40 @@
-//! P3 (#575): LemmaScript（TypeScript → Lean 4 実コード直接検証）の結合テスト。
-//! 偽コンテナ実行環境を使って、正常証明・境界バグ（反例）・抜け道（sorry / admit / 未宣言 assume / 未宣言 trusted / 未宣言 axiom / Lean 側 has_sorry・不正公理）拒否・
-//! 明示前提許容・非対応 TS 構文・lean-toolchain 版不一致・verified=0・時間切れ・イメージ未準備時の未実行・ローカル lsc 未起動を検証する。
+//! LemmaScript（TypeScript → Lean 4 実コード直接検証）を `run-checks` に通す（P3 #575）。偽のコンテナで、引数・判定・抜け道の拒否・流す前の照合を確かめる。
+//! image の `verify.sh` は、道具だけを偽物にして流す。実物の LemmaScript と Lean では流していない。
 #![cfg(unix)]
 mod common;
 
-use common::container::{Runtime, absent, call_with, version_of};
+use common::container::{Envs, Runtime, absent, call_with, version_of};
+use common::executable::write_executable;
 use common::lean::install_trap;
 use common::{assert_conforms, call, temp_path};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const QUERY: &str = "src/shipping.ts";
+const FEE: &str = "//@ requires total >= 0\n//@ ensures total >= 50 ==> \\result === 0\nexport function calcFee(total: number): number { return total >= 50 ? 0 : 5; }\n";
+
+fn property(source: &str, entry_symbol: &str, allowed_assumptions: &[&str]) -> Value {
+    json!({
+        "id": "mp1",
+        "inventory_property_ids": ["p1"],
+        "query_ref": QUERY,
+        "facts": {
+            "kind": "code_contract",
+            "state_space": "unbounded",
+            "certificate": "none",
+            "smt_expressible": false,
+            "target_language": "typescript"
+        },
+        "code_target": {
+            "language": "typescript",
+            "source_files": [{ "ref": QUERY, "digest": sha256_bytes(source.as_bytes()) }],
+            "entry_symbol": entry_symbol,
+            "allowed_assumptions": allowed_assumptions
+        }
+    })
+}
 
 fn setup_state(
     name: &str,
@@ -23,7 +47,6 @@ fn setup_state(
     fs::create_dir_all(dir.join("out/models")).unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/shipping.ts"), source).unwrap();
-    let digest = sha256_bytes(source.as_bytes());
 
     let meta = |kind: &str| {
         json!({
@@ -44,24 +67,7 @@ fn setup_state(
             "events": [],
             "transitions": [],
             "queries": [],
-            "properties": [{
-                "id": "mp1",
-                "inventory_property_ids": ["p1"],
-                "query_ref": "src/shipping.ts",
-                "facts": {
-                    "kind": "code_contract",
-                    "state_space": "unbounded",
-                    "certificate": "none",
-                    "smt_expressible": false,
-                    "target_language": "typescript"
-                },
-                "code_target": {
-                    "language": "typescript",
-                    "source_files": [{ "ref": "src/shipping.ts", "digest": digest }],
-                    "entry_symbol": entry_symbol,
-                    "allowed_assumptions": allowed_assumptions
-                }
-            }]
+            "properties": [property(source, entry_symbol, allowed_assumptions)]
         }
     });
     fs::write(
@@ -122,152 +128,272 @@ fn read_record(dir: &Path) -> Value {
     v
 }
 
-fn run_ls(dir: &Path, script: &str) -> (Value, Value) {
-    let rt = Runtime::of(&dir.join("rt"), &[("lemmascript", script)]);
+fn run_checks(dir: &Path, envs: &Envs) -> Value {
     let req = json!({
         "state_dir": dir.to_string_lossy(),
         "now": "2026-12-30T00:00:01Z"
     });
-    let out = call_with("run-checks", &req, &rt.envs(), "RunChecksOutput");
-    (out, read_record(dir))
+    call_with("run-checks", &req, envs, "RunChecksOutput")
+}
+
+fn run_ls(dir: &Path, script: &str) -> Value {
+    let rt = Runtime::of(&dir.join("rt"), &[("lemmascript", script)]);
+    run_checks(dir, &rt.envs());
+    read_record(dir)["payload"].clone()
+}
+
+fn outcome(payload: &Value) -> (&str, &str) {
+    (
+        payload["verdict"].as_str().unwrap_or("無し"),
+        payload["proof"]["result"].as_str().unwrap_or("無し"),
+    )
+}
+
+/// `verify.sh` の出力の形。`changes` の欄だけを置き換える。
+fn report(changes: Value) -> Value {
+    let mut out = json!({ "errors": 0, "unsupported_syntax": false, "missing_library": false,
+                          "has_sorry": false, "error_message": null });
+    let changes = changes.as_object().unwrap().clone();
+    out.as_object_mut().unwrap().extend(changes);
+    out
+}
+
+fn proved(name: &str, axioms: &[&str]) -> Value {
+    report(json!({ "theorem": { "name": name, "axioms": axioms } }))
+}
+
+fn reply(out: &Value, exit: i32) -> String {
+    format!("cat <<'OUT'\n{out}\nOUT\nexit {exit}")
+}
+
+// ---- 出力の契約。今の image の verify.sh は、対象の定理を調べず `theorem` を出さないので、`theorem` のある出力は偽物だけが返す ----
+
+#[test]
+fn output_contract_a_proved_target_theorem_is_a_success() {
+    let trusted = format!("//@ trusted\nexport function coupon(): number {{ return 10; }}\n{FEE}");
+    for (label, source, allowed, axioms) in [
+        ("plain", FEE, &[][..], &["propext", "Classical.choice"][..]),
+        ("declared", trusted.as_str(), &["coupon"], &[]),
+        ("axiom", FEE, &["My.ax"], &["My.ax"]),
+    ] {
+        let dir = setup_state(&format!("ls-ok-{label}"), source, "calcFee", allowed, 10);
+        let args = dir.join("args");
+        let script = format!(
+            "echo \"$*\" >'{}'\n{}",
+            args.display(),
+            reply(&proved("calcFee", axioms), 0)
+        );
+        let rec = run_ls(&dir, &script);
+        assert_eq!(outcome(&rec), ("成功", "proved"), "{label}: {rec}");
+        assert_eq!(rec["proof"]["theorem"], json!("calcFee"));
+        assert_eq!(
+            rec["proof"]["tool_version"],
+            json!(version_of("lemmascript"))
+        );
+        let checks = rec["performance"]["static_checks"].to_string();
+        assert!(checks.contains("検出能力は未確認"), "{label}: {rec}");
+        let got = fs::read_to_string(args).unwrap();
+        assert!(got.starts_with("--check /"), "{label}: {got}");
+        assert!(got.ends_with("/target.ts calcFee\n"), "{label}: {got}");
+    }
 }
 
 #[test]
-fn lemmascript_proves_a_valid_typescript_function() {
-    let src = "//@ requires total >= 0\n//@ ensures (total >= 50 => result == 0) && (total < 50 => result == 5)\nexport function calcFee(total: number): number { return total >= 50 ? 0 : 5; }\n";
-    let dir = setup_state("ls-ok", src, "calcFee", &[], 10);
-    let script = r#"printf '{"success":true,"verified":1,"errors":0,"axioms":["propext","Classical.choice"]}\n'; exit 0"#;
-    let (out, rec) = run_ls(&dir, script);
-    assert_eq!(out["ok"], json!(true));
-    assert_eq!(rec["payload"]["verdict"], json!("成功"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proved"));
-    assert_eq!(rec["payload"]["proof"]["theorem"], json!("calcFee"));
-    assert_eq!(
-        rec["payload"]["proof"]["tool_version"],
-        json!(version_of("lemmascript"))
+fn output_contract_everything_else_is_a_failure_without_a_counterexample() {
+    let mut without = proved("calcFee", &[]);
+    without.as_object_mut().unwrap().remove("has_sorry");
+    let extra = report(json!({ "theorem": { "name": "calcFee", "axioms": [] }, "success": true }));
+    let text = reply(&proved("calcFee", &[]), 0);
+    for (label, script, want) in [
+        (
+            "theorem が無い",
+            reply(&report(json!({})), 0),
+            "theorem_missing",
+        ),
+        (
+            "別の定理",
+            reply(&proved("other", &[]), 0),
+            "theorem_missing",
+        ),
+        (
+            "公理",
+            reply(&proved("calcFee", &["propext", "My.ax"]), 0),
+            "axiom_added",
+        ),
+        (
+            "sorryAx",
+            reply(&proved("calcFee", &["sorryAx"]), 0),
+            "proof_omitted",
+        ),
+        (
+            "sorry",
+            reply(&report(json!({ "has_sorry": true })), 0),
+            "proof_omitted",
+        ),
+        (
+            "証明の失敗",
+            reply(
+                &report(json!({ "errors": 1, "error_message": "unsolved goals" })),
+                1,
+            ),
+            "proof_failed",
+        ),
+        (
+            "定理があっても error があれば失敗",
+            reply(
+                &report(json!({ "errors": 1, "theorem": { "name": "calcFee", "axioms": [] } })),
+                0,
+            ),
+            "proof_failed",
+        ),
+        (
+            "変換できない構文",
+            reply(&report(json!({ "unsupported_syntax": true })), 1),
+            "unsupported_syntax",
+        ),
+        (
+            "ライブラリが無い",
+            reply(&report(json!({ "missing_library": true })), 1),
+            "no_evidence",
+        ),
+        (
+            "終了コード",
+            reply(&proved("calcFee", &[]), 1),
+            "no_evidence",
+        ),
+        ("欄が欠けた出力", reply(&without, 0), "no_evidence"),
+        ("知らない欄", reply(&extra, 0), "no_evidence"),
+        (
+            "JSON の前の行",
+            format!("echo lean: warning\n{text}"),
+            "no_evidence",
+        ),
+        ("出力が無い", "exit 0".to_string(), "no_evidence"),
+    ] {
+        let dir = setup_state("ls-failed", FEE, "calcFee", &[], 10);
+        let rec = run_ls(&dir, &script);
+        assert_eq!(outcome(&rec), ("実行失敗", want), "{label}: {rec}");
+        assert_eq!(rec["counterexample"], Value::Null, "{label}");
+    }
+}
+
+/// 抜け道の書き方の全ては `checks_lemmascript.rs` の単体テストで確かめる。
+#[test]
+fn lemmascript_rejects_loopholes_even_when_tool_reports_success() {
+    for (label, line, allowed, want) in [
+        ("sorry", "//@ proof sorry", &["sorry"][..], "proof_omitted"),
+        ("assume", "//@ assume total >= 50", &["q"], "oracle_used"),
+        (
+            "trusted",
+            "//@ trusted\nfunction p(): number { return 1; }",
+            &["q"],
+            "oracle_used",
+        ),
+        (
+            "extern",
+            "//@ extern\nfunction p(): number { return 1; }",
+            &["q"],
+            "oracle_used",
+        ),
+        ("skip", "//@ skip\np();", &["skip", "p"], "oracle_used"),
+        ("axiom", "//@ axiom p", &["q"], "axiom_added"),
+    ] {
+        let source = format!("{line}\n{FEE}");
+        let dir = setup_state(&format!("ls-{label}"), &source, "calcFee", allowed, 10);
+        let rec = run_ls(&dir, &reply(&proved("calcFee", &[]), 0));
+        assert_eq!(outcome(&rec), ("実行失敗", want), "{label}: {rec}");
+    }
+}
+
+// ---- image の verify.sh ----
+
+/// Dockerfile の `verify.sh` を、`/opt` を `dir` に替えて流す本文。`node` は `lsc gen` に `gen`、JSON の出力に `json` を行う。
+fn verify_script(dir: &Path, gen_step: &str) -> String {
+    let dockerfile = include_str!("../../../containers/lemmascript/Dockerfile");
+    let (_, rest) = dockerfile
+        .split_once("RUN cat <<'SH' > /opt/lemmascript/verify.sh\n")
+        .unwrap();
+    let (body, _) = rest.split_once("\nSH\n").unwrap();
+    let bin = dir.join("tools");
+    fs::create_dir_all(&bin).unwrap();
+    // JSON を作る行は本物の node の仕事なので、変数を引数から写すだけの代わりを置く
+    write_executable(
+        &bin.join("node"),
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+  */lsc.js) dir=$(dirname "$4"); {gen_step} ;;
+  -e) printf '{{"errors":0,"unsupported_syntax":true,"missing_library":false,"has_sorry":false,"error_message":"%s"}}\n' "$3" ;;
+esac
+"#
+        ),
     );
-    assert_eq!(
-        rec["payload"]["performance"]["static_checks"]["performed"],
-        json!(false)
-    );
+    format!(
+        "PATH='{}':\"$PATH\"\n{}",
+        bin.display(),
+        body.replace("/opt/", &format!("{}/opt/", dir.display()))
+    )
 }
 
 #[test]
-fn lemmascript_reports_counterexample_on_postcondition_failure() {
-    let src = "//@ requires total >= 0\n//@ ensures total >= 50 => result == 0\nexport function calcFee(total: number): number { return total > 50 ? 0 : 5; }\n";
-    let dir = setup_state("ls-cex", src, "calcFee", &[], 10);
-    let script = r#"printf '{"success":false,"verified":0,"errors":1,"error_message":"postcondition failed at total = 50"}\n'; exit 1"#;
-    let (_, rec) = run_ls(&dir, script);
-    assert_eq!(rec["payload"]["verdict"], json!("反例"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proof_failed"));
-    assert_eq!(
-        rec["payload"]["counterexample"]["kind"],
-        json!("lemmascript_verification_error")
-    );
-    assert_eq!(rec["payload"]["counterexample"]["errors"], json!(1));
-}
-
-#[test]
-fn lemmascript_rejects_static_and_lean_backend_loopholes() {
-    let ok_script = r#"printf '{"success":true,"verified":1,"errors":0,"axioms":[]}\n'; exit 0"#;
-
-    // 1. //@ sorry は allowed_assumptions に書いても常に proof_omitted
-    let dir = setup_state(
-        "ls-sorry",
-        "//@ proof sorry\nexport function calcFee(total: number): number { return 0; }\n",
-        "calcFee",
-        &["sorry"],
-        10,
-    );
-    let (_, rec) = run_ls(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proof_omitted"));
-
-    // 2. 未宣言の //@ assume は oracle_used
-    let dir = setup_state(
-        "ls-assume",
-        "//@ assume total >= 50\nexport function calcFee(total: number): number { return 0; }\n",
-        "calcFee",
-        &[],
-        10,
-    );
-    let (_, rec) = run_ls(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("oracle_used"));
-
-    // 3. 未宣言の //@ trusted は oracle_used、宣言済みなら成功
-    let trusted_src = "//@ trusted\nexport function couponDiscount(): number { return 10; }\nexport function calcFee(total: number): number { return total >= 50 ? 0 : 5; }\n";
-    let dir = setup_state("ls-trusted-unlisted", trusted_src, "calcFee", &[], 10);
-    let (_, rec) = run_ls(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("oracle_used"));
-
-    let dir = setup_state(
-        "ls-trusted-allowed",
-        trusted_src,
-        "calcFee",
-        &["couponDiscount"],
-        10,
-    );
-    let (_, rec) = run_ls(&dir, ok_script);
-    assert_eq!(rec["payload"]["verdict"], json!("成功"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proved"));
-
-    // 4. Lean バックエンド出力が has_sorry / 未許可公理を返した場合も拒否
-    let clean_src =
-        "export function calcFee(total: number): number { return total >= 50 ? 0 : 5; }\n";
-    let dir = setup_state("ls-lean-sorry", clean_src, "calcFee", &[], 10);
-    let lean_sorry = r#"printf '{"success":true,"verified":1,"errors":0,"has_sorry":true,"axioms":["sorryAx"]}\n'; exit 0"#;
-    let (_, rec) = run_ls(&dir, lean_sorry);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("proof_omitted"));
-
-    let dir = setup_state("ls-lean-axiom", clean_src, "calcFee", &[], 10);
-    let lean_ax = r#"printf '{"success":true,"verified":1,"errors":0,"axioms":["propext","Custom.unsafeAxiom"]}\n'; exit 0"#;
-    let (_, rec) = run_ls(&dir, lean_ax);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("axiom_added"));
-}
-
-#[test]
-fn lemmascript_reports_unsupported_syntax_toolchain_mismatch_and_zero_verified() {
-    let src = "export function calcFee(total: number): number { return 0; }\n";
-
-    let dir = setup_state("ls-unsup", src, "calcFee", &[], 10);
-    let unsup = r#"printf '{"success":false,"verified":0,"errors":0,"unsupported_syntax":true,"error_message":"async generator not supported"}\n'; exit 1"#;
-    let (_, rec) = run_ls(&dir, unsup);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(
-        rec["payload"]["proof"]["result"],
-        json!("unsupported_syntax")
-    );
-
-    let dir = setup_state("ls-toolchain", src, "calcFee", &[], 10);
-    let mismatch = r#"printf '{"success":false,"verified":0,"errors":0,"toolchain_mismatch":true,"error_message":"lean-toolchain mismatch"}\n'; exit 1"#;
-    let (_, rec) = run_ls(&dir, mismatch);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("invalid_target"));
-
-    let dir = setup_state("ls-zero", src, "calcFee", &[], 10);
-    let zero = r#"printf '{"success":true,"verified":0,"errors":0}\n'; exit 0"#;
-    let (_, rec) = run_ls(&dir, zero);
-    assert_eq!(rec["payload"]["verdict"], json!("実行失敗"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("theorem_missing"));
+fn verify_script_never_starts_lean_without_the_lemmascript_library() {
+    for (label, gen_step, library, want, says) in [
+        (
+            "今の image",
+            "touch \"$dir/target.def.lean\"",
+            false,
+            "no_evidence",
+            "ライブラリ",
+        ),
+        (
+            "名前を変えた生成物",
+            "touch \"$dir/other.def.lean\"",
+            false,
+            "no_evidence",
+            "ライブラリ",
+        ),
+        (
+            "変換の失敗",
+            "echo 'Unsupported expression' >&2; exit 1",
+            false,
+            "unsupported_syntax",
+            "Unsupported expression",
+        ),
+        (
+            "生成物が無い",
+            ":",
+            true,
+            "unsupported_syntax",
+            "target.def.lean",
+        ),
+    ] {
+        let dir = setup_state("ls-verify", FEE, "calcFee", &[], 10);
+        let trap = dir.join("lean-called");
+        let lean = dir.join("opt/lean");
+        fs::create_dir_all(lean.join("bin")).unwrap();
+        fs::create_dir_all(lean.join("lib/lean")).unwrap();
+        install_trap(&lean.join("bin/lean"), &trap);
+        if library {
+            fs::write(lean.join("lib/lean/LemmaScript.olean"), "").unwrap();
+        }
+        let rec = run_ls(&dir, &verify_script(&dir, gen_step));
+        assert_eq!(outcome(&rec), ("実行失敗", want), "{label}: {rec}");
+        let detail = rec["proof"]["detail"].as_str().unwrap();
+        assert!(detail.contains(says), "{label}: {detail}");
+        assert!(!trap.exists(), "{label}: Lean を起動した");
+    }
 }
 
 #[test]
 fn lemmascript_stops_on_time_limit() {
-    let src = "export function calcFee(total: number): number { return 0; }\n";
-    let dir = setup_state("ls-timeout", src, "calcFee", &[], 1);
-    let (_, rec) = run_ls(&dir, "sleep 5");
-    assert_eq!(rec["payload"]["verdict"], json!("時間切れ"));
-    assert_eq!(rec["payload"]["proof"]["result"], json!("timeout"));
+    let dir = setup_state("ls-timeout", FEE, "calcFee", &[], 1);
+    let rec = run_ls(&dir, "sleep 5");
+    assert_eq!(outcome(&rec), ("時間切れ", "timeout"));
 }
 
 #[test]
 fn lemmascript_without_image_records_not_run_and_never_runs_local_lsc() {
-    let src = "export function calcFee(total: number): number { return 0; }\n";
-    let dir = setup_state("ls-no-image", src, "calcFee", &[], 10);
+    let dir = setup_state("ls-no-image", FEE, "calcFee", &[], 10);
     let bin = dir.join("local-bin");
     let trap = dir.join("local-lsc-called");
     fs::create_dir_all(&bin).unwrap();
@@ -275,11 +401,7 @@ fn lemmascript_without_image_records_not_run_and_never_runs_local_lsc() {
 
     let mut envs = absent(&dir);
     envs.push(("PATH", bin.to_string_lossy().into_owned()));
-    let req = json!({
-        "state_dir": dir.to_string_lossy(),
-        "now": "2026-12-30T00:00:01Z"
-    });
-    let out = call_with("run-checks", &req, &envs, "RunChecksOutput");
+    let out = run_checks(&dir, &envs);
     assert_eq!(out["ok"], json!(false));
     let rec = read_record(&dir);
     assert_eq!(rec["payload"]["verdict"], json!("未実行"));
@@ -287,53 +409,138 @@ fn lemmascript_without_image_records_not_run_and_never_runs_local_lsc() {
     assert!(!trap.exists(), "ローカルの lsc を起動してはならない");
 }
 
+/// `check-model` の後で変わった入力は、LemmaScript を起こす前に拒む。
+#[test]
+fn lemmascript_never_runs_an_input_that_differs_from_the_contract() {
+    type Change = fn(&Path);
+    let rows: [(&str, &str, Change); 2] = [
+        ("本文が変わった", "digest", |dir| {
+            fs::write(dir.join(QUERY), format!("{FEE}// 追記\n")).unwrap();
+        }),
+        // 文字列でない要素も数える
+        ("input_refs が 1 つでない", "1 つちょうど", |dir| {
+            let path = dir.join("out/plan.json");
+            let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            plan["payload"]["checks"][0]["input_refs"] = json!([QUERY, 1]);
+            fs::write(path, plan.to_string()).unwrap();
+        }),
+    ];
+    for (label, reason, change) in rows {
+        let dir = setup_state("ls-changed", FEE, "calcFee", &[], 10);
+        change(&dir);
+        let ok = reply(&proved("calcFee", &[]), 0);
+        let rt = Runtime::of(&dir.join("rt"), &[("lemmascript", &ok)]);
+        let out = run_checks(&dir, &rt.envs());
+        let skipped = out["skipped"][0]["reason"].as_str().unwrap_or_default();
+        assert!(skipped.contains(reason), "{label}: {out}");
+        assert!(rt.starts().is_empty(), "{label}: 起動した");
+        assert!(!dir.join("out/checks/c-ls.json").exists(), "{label}");
+    }
+}
+
 #[test]
 fn check_model_rejects_invalid_lemmascript_property() {
-    let input = json!({
-        "model": {
-            "model_id": "m1",
-            "formalism": "lemmascript",
-            "states": [],
-            "events": [],
-            "transitions": [],
-            "queries": [],
-            "properties": [{
-                "id": "mp1",
-                "inventory_property_ids": ["p1"],
-                "query_ref": "src/shipping.rs",
-                "facts": {
-                    "kind": "code_contract",
-                    "state_space": "unbounded",
-                    "certificate": "none",
-                    "smt_expressible": false,
-                    "target_language": "typescript"
-                },
-                "code_target": {
-                    "language": "rust",
-                    "source_files": [{ "ref": "src/shipping.rs", "digest": sha256_bytes(b"fn calc_fee(n: u64) -> u64 { 0 }") }],
-                    "entry_symbol": "calc_fee",
-                    "allowed_assumptions": []
-                }
-            }]
-        },
-        "smt_files": {
-            "src/shipping.rs": "fn calc_fee(n: u64) -> u64 { 0 }"
-        }
-    });
-    let out = call("check-model", &input);
-    let defects = out["defects"].as_array().unwrap();
-    assert!(
-        defects.iter().any(|d| d["key"]
-            .as_str()
-            .unwrap_or("")
-            .contains("lemmascript-query")),
-        "非 .ts の query_ref を欠陥にする: {defects:?}"
-    );
-    assert!(
-        defects.iter().any(|d| d["key"]
-            .as_str()
-            .unwrap_or("")
-            .contains("lemmascript-language")),
-        "typescript 以外の code_target.language を欠陥にする: {defects:?}"
-    );
+    let keys = |p: &Value, source: &str| -> Vec<String> {
+        let query = p["query_ref"].as_str().unwrap();
+        let out = call(
+            "check-model",
+            &json!({
+                "model": { "model_id": "m1", "formalism": "lemmascript", "states": [], "events": [],
+                           "transitions": [], "queries": [], "properties": [p] },
+                "smt_files": { query: source }
+            }),
+        );
+        let defects = out["defects"].as_array().unwrap().iter();
+        defects
+            .map(|d| d["key"].as_str().unwrap().replace(":mp1", ""))
+            .collect()
+    };
+    let base = property(FEE, "calcFee", &[]);
+    assert_eq!(keys(&base, FEE), [""; 0]);
+
+    let file = base["code_target"]["source_files"][0].clone();
+    let edit = |pointer: &str, value: Value| {
+        let mut p = base.clone();
+        *p.pointer_mut(pointer).unwrap() = value;
+        p
+    };
+    let mut mts = edit("/query_ref", json!("src/shipping.mts"));
+    mts["code_target"]["source_files"][0]["ref"] = json!("src/shipping.mts");
+    assert_eq!(keys(&mts, FEE), [""; 0], ".mts も受ける");
+
+    let other = json!({ "ref": "src/other.ts", "digest": file["digest"] });
+    let mut specs = base.clone();
+    specs["code_target"]["spec_files"] = json!([other]);
+    let mut without = base.clone();
+    without.as_object_mut().unwrap().remove("code_target");
+    let files = "/code_target/source_files";
+    for (label, p, source, want) in [
+        (
+            "拡張子",
+            edit("/query_ref", json!("src/shipping.rs")),
+            FEE,
+            "lemmascript-query",
+        ),
+        (
+            "言語",
+            edit("/code_target/language", json!("rust")),
+            FEE,
+            "lemmascript-language",
+        ),
+        (
+            "code_target が無い",
+            without,
+            FEE,
+            "lemmascript-code-target",
+        ),
+        (
+            "別のファイル",
+            edit(files, json!([other])),
+            FEE,
+            "lemmascript-source-files",
+        ),
+        (
+            "余分なファイル",
+            edit(files, json!([file, other])),
+            FEE,
+            "lemmascript-source-files",
+        ),
+        ("検査しない仕様", specs, FEE, "lemmascript-source-files"),
+        (
+            "本文が違う",
+            base.clone(),
+            "function calcFee() {}",
+            "lemmascript-digest",
+        ),
+        (
+            "綴り間違い",
+            edit("/code_target/entry_symbol", json!("calcFees")),
+            FEE,
+            "lemmascript-entry-symbol",
+        ),
+        (
+            "コメントの中だけ",
+            base.clone(),
+            "// function calcFee() {}",
+            "lemmascript-entry-symbol",
+        ),
+        (
+            "ASCII でない識別子",
+            base.clone(),
+            "function calcFee() { 送料(); }",
+            "lemmascript-form",
+        ),
+        (
+            "読み方の決まらない `/`",
+            base.clone(),
+            "function calcFee(a: number) { return a! / 2; //@ axiom bad\n}",
+            "lemmascript-form",
+        ),
+    ] {
+        let found = keys(&p, source);
+        assert!(found.iter().any(|k| k == want), "{label}: {found:?}");
+    }
+    let japanese = format!("// 送料\n{FEE}");
+    let p = property(&japanese, "calcFee", &[]);
+    assert_eq!(keys(&p, &japanese), [""; 0], "コメントの日本語は受ける");
 }

@@ -4,9 +4,7 @@
 //! 前提の宣言が 1 つも無ければ Verus の `--no-cheating` も拒むが、宣言があるときに拒むのはここだけなので、
 //! 形を読めない書き方は拒む側に倒す。
 
-use crate::checks_common::{ascii_source, defect, query_text, tokenize};
-use crate::contract::validate_against_def;
-use crate::storage::sha256_bytes;
+use crate::checks_common::{ascii_source, check_code_target, defect, query_text, tokenize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -53,48 +51,7 @@ pub fn check_property<'a>(
             .ok()
     });
 
-    let target = &p["code_target"];
-    let problems = validate_against_def("CodeTarget", target);
-    if !problems.is_empty() {
-        let text = format!(
-            "code_target が無い、または契約に合わない: {}",
-            problems.join("; ")
-        );
-        bad("other", "verus-code-target", text);
-        return None;
-    }
-    if target["language"] != "rust" {
-        bad(
-            "other",
-            "verus-language",
-            "code_target.language は rust でなければならない".to_string(),
-        );
-    }
-
-    // 検査するのは query_ref の 1 ファイルだけなので、ほかのファイルを対象に書かせない
-    let refs = target["source_files"].as_array()?;
-    let own = refs.iter().find(|f| f["ref"] == p["query_ref"]);
-    let has_specs = target["spec_files"]
-        .as_array()
-        .is_some_and(|s| !s.is_empty());
-    if own.is_none() || refs.len() != 1 || has_specs {
-        bad(
-            "reference",
-            "verus-source-files",
-            "code_target のファイルが、source_files の query_ref 1 つちょうどでない（spec_files は使えない）"
-                .to_string(),
-        );
-    }
-    if let (Some(own), Some(source)) = (own, source)
-        && own["digest"] != sha256_bytes(source.as_bytes()).as_str()
-    {
-        bad(
-            "reference",
-            "verus-digest",
-            "本文が code_target.source_files の digest と違う".to_string(),
-        );
-    }
-
+    let target = check_code_target(p, source, "rust", "verus", &mut bad)?;
     let entry_symbol = target["entry_symbol"].as_str()?;
     let name = entry_symbol.rsplit("::").next().unwrap_or_default();
     if let Some(code) = code

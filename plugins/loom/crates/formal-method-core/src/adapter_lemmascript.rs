@@ -1,7 +1,8 @@
 //! LemmaScript（TypeScript → Lean 4 実コード直接検証）の adapter（P3 #575）。
 //!
-//! `/opt/lemmascript/verify.sh --check <file>` をコンテナ内で実行し、
-//! 終了コード・構造化 JSON 出力・抜け道検出（`sorry`・`admit`・未宣言 `assume`・未宣言 `trusted`/`external`・未許可公理・`lean-toolchain` 版不一致・非対応 TS 構文）を組み合わせて決定的に判定する。
+//! 1 つの `.ts` を image の `verify.sh` に検査させ、終了コード・JSON の出力・抜け道の検出（`checks_lemmascript`）から判定する。
+//! 証明の失敗は、手掛かりが足りないだけの正しい性質でも起きるので `反例` にしない。
+//! 成功には、対象の関数の定理の名前と、それが依存する公理の返答を求める。今の `verify.sh` はそれを出さないので、`成功` にならない。
 
 use crate::adapter_isabelle::{
     DETAIL_MAX_CHARS, ProofReport, ProofResult, ended, unfinished, unproved_end,
@@ -73,174 +74,96 @@ pub fn stage(
     })
 }
 
+/// `verify.sh --check` の標準出力（JSON 1 つ）。
 #[derive(Debug, Deserialize)]
-struct LemmaScriptOutput {
-    #[serde(default)]
-    success: bool,
-    #[serde(default)]
-    verified: u64,
-    #[serde(default)]
+#[serde(deny_unknown_fields)]
+struct Report {
     errors: u64,
-    #[serde(default)]
     unsupported_syntax: bool,
-    #[serde(default)]
+    /// 生成された Lean が import するライブラリが image に無く、Lean を起動していない。
+    missing_library: bool,
     has_sorry: bool,
-    #[serde(default)]
-    toolchain_mismatch: bool,
-    #[serde(default)]
-    axioms: Vec<String>,
-    #[serde(default)]
     error_message: Option<String>,
+    /// 証明された対象の定理。調べていなければ無い。
+    theorem: Option<Theorem>,
 }
 
-fn parse_output(stdout: &[u8]) -> Option<LemmaScriptOutput> {
-    let text = std::str::from_utf8(stdout).ok()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(parsed) = serde_json::from_str::<LemmaScriptOutput>(text) {
-        return Some(parsed);
-    }
-    for line in text.lines().rev() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('{')
-            && let Ok(parsed) = serde_json::from_str::<LemmaScriptOutput>(trimmed)
-        {
-            return Some(parsed);
-        }
-    }
-    None
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Theorem {
+    name: String,
+    axioms: Vec<String>,
 }
 
-fn stderr_excerpt(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
-        .trim()
-        .chars()
-        .take(DETAIL_MAX_CHARS)
-        .collect()
-}
-
+/// 起動した実行の結果と理由。条件は順に当て、最初に合ったものが結果になる。`report` は読めなければ `None`。
 fn judge(
     outcome: &ExecutionOutcome,
+    report: Option<&Report>,
     job: &LemmaScriptJob,
-) -> (ProofResult, String, bool, Option<String>) {
-    if let Some((r, d)) = unfinished(outcome) {
-        return (r, d, false, None);
+) -> (ProofResult, String) {
+    if let Some(r) = unfinished(outcome) {
+        return r;
     }
-    if let Some(loophole) = detect_loophole(&job.admitted.source, &job.admitted.allowed_assumptions)
-    {
-        return match loophole {
-            Loophole::ProofOmitted(d) => (ProofResult::ProofOmitted, d, false, None),
-            Loophole::OracleUsed(d) => (ProofResult::OracleUsed, d, false, None),
-            Loophole::AxiomAdded(d) => (ProofResult::AxiomAdded, d, false, None),
-        };
+    let admitted = &job.admitted;
+    match detect_loophole(&admitted.source, &admitted.allowed_assumptions) {
+        Some(Loophole::ProofOmitted(d)) => return (ProofResult::ProofOmitted, d),
+        Some(Loophole::OracleUsed(d)) => return (ProofResult::OracleUsed, d),
+        Some(Loophole::AxiomAdded(d)) => return (ProofResult::AxiomAdded, d),
+        None => {}
     }
-
-    let Some(res) = parse_output(&outcome.stdout) else {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            format!(
-                "lemmascript の構造化出力を読めない (exit={:?})",
-                outcome.exit_code
-            )
-        } else {
-            excerpt
-        };
-        return (ProofResult::NoEvidence, detail, false, None);
+    let stderr = String::from_utf8_lossy(&outcome.stderr);
+    let said = |otherwise: &str| {
+        let message = report.and_then(|r| r.error_message.as_deref());
+        [message.unwrap_or_default().trim(), stderr.trim(), otherwise]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .map(|text| text.chars().take(DETAIL_MAX_CHARS).collect())
+            .unwrap_or_default()
     };
-
-    let receipt = Some(format!(
-        "verified={}, errors={}, success={}, unsupported_syntax={}, has_sorry={}, axioms=[{}]",
-        res.verified,
-        res.errors,
-        res.success,
-        res.unsupported_syntax,
-        res.has_sorry,
-        res.axioms.join(", ")
-    ));
-
-    if res.toolchain_mismatch {
-        let detail = res
-            .error_message
-            .unwrap_or_else(|| "Lean 4 の lean-toolchain 版が一致しない".to_string());
-        return (ProofResult::InvalidTarget, detail, false, receipt);
-    }
-
-    if res.has_sorry || res.axioms.iter().any(|a| a == SORRY_AXIOM) {
+    let Some(report) = report else {
         return (
-            ProofResult::ProofOmitted,
-            "Lean 4 検証で sorry / sorryAx が検出された".to_string(),
-            false,
-            receipt,
+            ProofResult::NoEvidence,
+            said("lemmascript の構造化出力を読めない"),
+        );
+    };
+    if report.missing_library {
+        let detail = "証明に要る Lean のライブラリ（LemmaScript）が image に無く、Lean を起動していない。流し直しても変わらない";
+        return (ProofResult::NoEvidence, detail.to_string());
+    }
+    if report.unsupported_syntax {
+        return (
+            ProofResult::UnsupportedSyntax,
+            said("LemmaScript が本文を Lean に直せない"),
         );
     }
-
-    let unauthorized_axioms: Vec<&str> = res
-        .axioms
-        .iter()
+    let axioms = report.theorem.iter().flat_map(|t| &t.axioms);
+    if report.has_sorry || axioms.clone().any(|a| a == SORRY_AXIOM) {
+        return (ProofResult::ProofOmitted, "sorry を使っている".to_string());
+    }
+    if report.errors > 0 {
+        return (ProofResult::ProofFailed, said("証明できない定理がある"));
+    }
+    if outcome.exit_code != Some(0) {
+        return (
+            ProofResult::NoEvidence,
+            said("lemmascript が成功で終了しなかった"),
+        );
+    }
+    if report.theorem.as_ref().map(|t| &t.name) != Some(&admitted.entry_symbol) {
+        let detail = format!("{} を証明した記録が無い", admitted.entry_symbol);
+        return (ProofResult::TheoremMissing, detail);
+    }
+    let added: Vec<&str> = axioms
         .map(String::as_str)
         .filter(|a| {
             !STANDARD_LEAN_AXIOMS.contains(a)
-                && !job.admitted.allowed_assumptions.iter().any(|ok| ok == a)
+                && !admitted.allowed_assumptions.iter().any(|ok| ok == a)
         })
         .collect();
-    if !unauthorized_axioms.is_empty() {
-        return (
-            ProofResult::AxiomAdded,
-            format!(
-                "未許可の Lean 公理を使用している: {}",
-                unauthorized_axioms.join(", ")
-            ),
-            false,
-            receipt,
-        );
+    if !added.is_empty() {
+        return (ProofResult::AxiomAdded, added.join(", "));
     }
-
-    if res.unsupported_syntax {
-        let detail = res
-            .error_message
-            .or_else(|| {
-                let s = stderr_excerpt(&outcome.stderr);
-                (!s.is_empty()).then_some(s)
-            })
-            .unwrap_or_else(|| "LemmaScript が変換できない TypeScript 構文を含む".to_string());
-        return (ProofResult::UnsupportedSyntax, detail, false, receipt);
-    }
-
-    if res.errors > 0 {
-        let detail = res
-            .error_message
-            .or_else(|| {
-                let s = stderr_excerpt(&outcome.stderr);
-                (!s.is_empty()).then_some(s)
-            })
-            .unwrap_or_else(|| format!("{} 件の検証条件が満たされなかった", res.errors));
-        return (ProofResult::ProofFailed, detail, true, receipt);
-    }
-
-    if outcome.exit_code != Some(0) || !res.success {
-        let excerpt = stderr_excerpt(&outcome.stderr);
-        let detail = if excerpt.is_empty() {
-            format!(
-                "lemmascript が成功で終了しなかった (exit={:?}, success={})",
-                outcome.exit_code, res.success
-            )
-        } else {
-            excerpt
-        };
-        return (ProofResult::NoEvidence, detail, false, receipt);
-    }
-
-    if res.verified == 0 {
-        return (
-            ProofResult::TheoremMissing,
-            "検証された関数が 0 件のため証明完了とみなせない".to_string(),
-            false,
-            receipt,
-        );
-    }
-
-    (ProofResult::Proved, String::new(), false, receipt)
+    (ProofResult::Proved, String::new())
 }
 
 pub struct LemmaScriptAdapter;
@@ -254,7 +177,11 @@ impl SolverAdapter for LemmaScriptAdapter {
         let Some(ToolJob::LemmaScript(job)) = &spec.job else {
             return Vec::new();
         };
-        vec!["--check".to_string(), job.file.display().to_string()]
+        vec![
+            "--check".to_string(),
+            job.file.display().to_string(),
+            job.admitted.entry_symbol.clone(),
+        ]
     }
 
     fn decode_end(
@@ -271,12 +198,10 @@ impl SolverAdapter for LemmaScriptAdapter {
         let Some(ToolJob::LemmaScript(job)) = &spec.job else {
             return;
         };
-        let (result, detail, is_counterexample, receipt) = judge(outcome, job);
+        let report: Option<Report> = serde_json::from_slice(&outcome.stdout).ok();
+        let (result, detail) = judge(outcome, report.as_ref(), job);
         match result {
             ProofResult::Proved => outcome.end = ended("満たす"),
-            ProofResult::ProofFailed if is_counterexample => {
-                outcome.end = ended("反する");
-            }
             ProofResult::Timeout | ProofResult::NotFinished | ProofResult::NoEvidence => {}
             _ => outcome.end = ended("判定以外のエラー"),
         }
@@ -288,7 +213,9 @@ impl SolverAdapter for LemmaScriptAdapter {
             statement: None,
             target_digest: Some(job.admitted.target_digest.clone()),
             tool_version: Some(job.tool_version.clone()),
-            receipt,
+            receipt: report
+                .and_then(|r| r.theorem)
+                .map(|t| format!("theorem={}, axioms=[{}]", t.name, t.axioms.join(", "))),
         });
     }
 
@@ -301,18 +228,5 @@ impl SolverAdapter for LemmaScriptAdapter {
             "LemmaScript の検査には節の切り取り（sanity・変異）が無い。検出能力は未確認"
                 .to_string(),
         )
-    }
-
-    fn counterexample(&self, stdout: &[u8]) -> Option<Value> {
-        let res = parse_output(stdout)?;
-        (res.errors > 0 && !res.unsupported_syntax && !res.has_sorry && !res.toolchain_mismatch)
-            .then(|| {
-                json!({
-                    "kind": "lemmascript_verification_error",
-                    "verified": res.verified,
-                    "errors": res.errors,
-                    "detail": res.error_message,
-                })
-            })
     }
 }

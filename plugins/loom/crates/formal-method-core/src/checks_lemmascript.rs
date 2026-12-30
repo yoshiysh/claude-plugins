@@ -1,11 +1,9 @@
 //! `lemmascript`（TypeScript → Lean 4 実コード直接検証）の入力契約と抜け道の静的検出（P3 #575）。
 //!
 //! `check-model` と実行前の `run-checks` が入力契約（`code_target` 必須・単一 `source_files`・`digest` 一致・`entry_symbol` 存在）を照合し、
-//! `adapter_lemmascript` が `//@` 仕様コメントおよびコード内の `sorry`・`admit`・未宣言の `assume`・未宣言の `trusted`/`external`・未宣言の `axiom` を機械的に拒否する。
+//! `adapter_lemmascript` が、宣言していない前提と証明の省略（`detect_loophole`）を拒む。見るのは入力の字句だけで、生成された Lean の公理は見ない。
 
-use crate::checks_common::{ascii_source, defect, tokenize};
-use crate::contract::validate_against_def;
-use crate::storage::sha256_bytes;
+use crate::checks_common::{ascii_source, check_code_target, defect, tokenize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -51,56 +49,12 @@ pub fn check_property<'a>(
         );
     }
     let code = source.and_then(|s| {
-        ascii_source(s, |s| Ok(strip_non_spec_comments_and_strings(s)))
+        ascii_source(s, strip_non_spec_comments_and_strings)
             .map_err(|e| bad("other", "lemmascript-form", format!("本文を受けない: {e}")))
             .ok()
     });
 
-    let target = &p["code_target"];
-    let problems = validate_against_def("CodeTarget", target);
-    if !problems.is_empty() {
-        bad(
-            "other",
-            "lemmascript-code-target",
-            format!(
-                "code_target が無い、または契約に合わない: {}",
-                problems.join("; ")
-            ),
-        );
-        return None;
-    }
-    if target["language"] != "typescript" {
-        bad(
-            "other",
-            "lemmascript-language",
-            "code_target.language は typescript でなければならない".to_string(),
-        );
-    }
-
-    // 検査するのは query_ref の 1 ファイルだけなので、ほかのファイルを対象に書かせない
-    let refs = target["source_files"].as_array()?;
-    let own = refs.iter().find(|f| f["ref"] == p["query_ref"]);
-    let has_specs = target["spec_files"]
-        .as_array()
-        .is_some_and(|s| !s.is_empty());
-    if own.is_none() || refs.len() != 1 || has_specs {
-        bad(
-            "reference",
-            "lemmascript-source-files",
-            "code_target のファイルが、source_files の query_ref 1 つちょうどでない（spec_files は使えない）"
-                .to_string(),
-        );
-    }
-    if let (Some(own), Some(source)) = (own, source)
-        && own["digest"] != sha256_bytes(source.as_bytes()).as_str()
-    {
-        bad(
-            "reference",
-            "lemmascript-digest",
-            "本文が code_target.source_files の digest と違う".to_string(),
-        );
-    }
-
+    let target = check_code_target(p, source, "typescript", "lemmascript", &mut bad)?;
     let entry_symbol = target["entry_symbol"].as_str()?;
     let name = entry_symbol.rsplit('.').next().unwrap_or_default();
     if let Some(code) = code {
@@ -137,202 +91,247 @@ pub fn check_property<'a>(
     })
 }
 
-/// 直前の非空白文字から、`/` が正規表現リテラルの開始になりうるかを判定する。
-fn can_start_regex(out: &str) -> bool {
-    let trimmed = out.trim_end();
-    let Some(last) = trimmed.chars().last() else {
-        return true;
-    };
-    if matches!(
-        last,
-        '(' | '['
-            | '{'
-            | ','
-            | ';'
-            | ':'
-            | '='
-            | '?'
-            | '!'
-            | '&'
-            | '|'
-            | '^'
-            | '~'
-            | '+'
-            | '-'
-            | '*'
-            | '%'
-            | '<'
-            | '>'
-            | '\n'
-    ) {
-        return true;
+/// 直前の字句から見た、次の `/` の読み方。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slash {
+    Regex,
+    Division,
+    /// 構文を解かないと決まらない（`)`・`}`・`>`・後置と区別できない `!`・`++`・`--` の後ろなど）。
+    Unknown,
+}
+
+/// 識別子に使えず、後ろに式が続く語。`of`・`await`・`yield` は識別子に、`void` は型にもなるので、どちらとも決めない。
+const BEFORE_EXPRESSION: [&str; 12] = [
+    "return",
+    "throw",
+    "case",
+    "typeof",
+    "delete",
+    "in",
+    "instanceof",
+    "new",
+    "else",
+    "do",
+    "default",
+    "extends",
+];
+const CONTEXTUAL: [&str; 4] = ["of", "await", "yield", "void"];
+
+fn starts_with(chars: &[char], text: &str) -> bool {
+    text.chars()
+        .enumerate()
+        .all(|(i, c)| chars.get(i) == Some(&c))
+}
+
+/// 正規表現・文字列の本体（始まりの記号の後ろ）を読み、終わりの記号の後ろまでの長さを返す。改行までに閉じなければ `None`。
+fn literal_len(body: &[char], close: char) -> Option<usize> {
+    let mut in_class = false;
+    let mut i = 0;
+    while let Some(&c) = body.get(i) {
+        match c {
+            '\n' => return None,
+            '\\' if body.get(i + 1) == Some(&'\n') => return None,
+            '\\' => i += 1,
+            '[' if close == '/' => in_class = true,
+            ']' => in_class = false,
+            _ if c == close && !in_class => return Some(i + 1),
+            _ => {}
+        }
+        i += 1;
     }
-    let tail_word: String = trimmed
-        .chars()
-        .rev()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect();
-    matches!(
-        tail_word.as_str(),
-        "return"
-            | "throw"
-            | "case"
-            | "typeof"
-            | "void"
-            | "delete"
-            | "in"
-            | "instanceof"
-            | "of"
-            | "await"
-            | "yield"
-    )
+    None
+}
+
+/// テンプレートの本文を読み、閉じる `` ` `` か `${` の後ろまでの長さと、`${` で止まったかを返す。閉じなければ `None`。
+fn template_len(body: &[char]) -> Option<(usize, bool)> {
+    let mut i = 0;
+    while let Some(&c) = body.get(i) {
+        match c {
+            '\\' => i += 1,
+            '`' => return Some((i + 1, false)),
+            '$' if body.get(i + 1) == Some(&'{') => return Some((i + 2, true)),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// TypeScript ソースから通常コメント（`//@` 仕様コメントは残す）・文字列リテラル・正規表現リテラルを空白へ置換する。
 /// テンプレートリテラル `` `...${expr}...` `` の `${ ... }` 内は実コードとして保持する。
-pub fn strip_non_spec_comments_and_strings(src: &str) -> String {
+///
+/// 読み違えると `//@` の指示がリテラルの中に隠れるので、字句だけで決められない本文は、理由を返して受けない。
+pub fn strip_non_spec_comments_and_strings(src: &str) -> Result<String, String> {
+    // TypeScript は `#!` の行を読み飛ばし、U+2028・U+2029 を改行として読む
+    if src.starts_with("#!") {
+        return Err("`#!` で始まる行（shebang）がある".to_string());
+    }
+    if src.contains(['\u{2028}', '\u{2029}']) {
+        return Err("改行として読まれる U+2028・U+2029 がある".to_string());
+    }
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
+    let mut slash = Slash::Regex;
+    // `...` でない `.` か `#` の直後の語の読み方。予約語でも名前になるが、`1.` の後ろでは名前か予約語かを決めない
+    let mut member: Option<Slash> = None;
+    let mut after_number = false;
     // テンプレートリテラル `${ ... }` の入れ子ブレース深さスタック
     let mut tpl_braces: Vec<usize> = Vec::new();
+    let refuse = |at: usize, what: &str| {
+        let line = chars[..at].iter().filter(|c| **c == '\n').count() + 1;
+        Err(format!("{line} 行目: {what}"))
+    };
+
+    let in_word = |c: char| c.is_alphanumeric() || "_$\\".contains(c);
 
     while i < chars.len() {
         let c = chars[i];
-        let next = chars.get(i + 1).copied();
+        let rest = &chars[i..];
+        let line_end = || i + rest.iter().position(|c| *c == '\n').unwrap_or(rest.len());
 
-        if c == '/' && next == Some('/') {
-            if chars.get(i + 2) == Some(&'@') {
-                out.push_str("//@");
-                i += 3;
-                while i < chars.len() && chars[i] != '\n' {
-                    out.push(chars[i]);
-                    i += 1;
-                }
+        if starts_with(rest, "//") {
+            let end = line_end();
+            if starts_with(rest, "//@") {
+                out.extend(&chars[i..end]);
             } else {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
                 out.push(' ');
             }
-        } else if c == '/' && next == Some('*') {
-            i += 2;
-            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
-                i += 1;
-            }
-            if i + 1 < chars.len() {
-                i += 2;
-            } else {
-                i = chars.len();
+            i = end;
+            continue;
+        }
+        if starts_with(rest, "/*") {
+            let Some(len) = rest[2..].windows(2).position(|w| w == ['*', '/']) else {
+                return refuse(i, "ブロックコメントが閉じない");
+            };
+            if rest[2..2 + len].contains(&'\n') && slash == Slash::Division {
+                slash = Slash::Unknown;
             }
             out.push(' ');
-        } else if c == '/' && next != Some('/') && next != Some('*') && can_start_regex(&out) {
-            // 正規表現リテラル `/.../`（文字クラス `[...]` 内の `/` とエスケープを考慮）
-            let mut j = i + 1;
-            let mut in_class = false;
-            let mut closed = false;
-            while j < chars.len() && chars[j] != '\n' {
-                if chars[j] == '\\' {
-                    j += 2;
-                    continue;
-                }
-                if chars[j] == '[' {
-                    in_class = true;
-                } else if chars[j] == ']' {
-                    in_class = false;
-                } else if chars[j] == '/' && !in_class {
-                    j += 1;
-                    while j < chars.len() && chars[j].is_ascii_alphabetic() {
-                        j += 1;
-                    }
-                    closed = true;
-                    break;
-                }
-                j += 1;
+            i += len + 4;
+            continue;
+        }
+        if c.is_whitespace() {
+            // 型注釈などの後ろの改行で文が終わると、次の `/` は正規表現を始める
+            if c == '\n' && slash == Slash::Division {
+                slash = Slash::Unknown;
             }
-            if closed {
-                out.push(' ');
-                i = j;
-            } else {
-                out.push(c);
-                i += 1;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+
+        let after_member = member.take();
+        let number = std::mem::take(&mut after_number);
+        if c == '/' {
+            match slash {
+                Slash::Regex => {
+                    let Some(len) = literal_len(&rest[1..], '/') else {
+                        return refuse(i, "正規表現が行の中で閉じない");
+                    };
+                    let flags = rest[1 + len..].iter().take_while(|c| in_word(**c));
+                    i += 1 + len + flags.count();
+                    out.push(' ');
+                    slash = Slash::Division;
+                }
+                Slash::Division => {
+                    out.push(c);
+                    i += 1;
+                    slash = Slash::Regex;
+                }
+                Slash::Unknown => {
+                    let end = line_end();
+                    let line: String = chars[i + 1..end].iter().collect();
+                    let hides = line.contains(['"', '\'', '`'])
+                        || line.contains("//")
+                        || line.contains("/*")
+                        || line.trim_end().ends_with(['.', '#'])
+                        || (!tpl_braces.is_empty() && line.contains(['{', '}']));
+                    if hides {
+                        return refuse(
+                            i,
+                            "除算か正規表現かを決められない `/` の後ろに、引用符・コメントなどがある",
+                        );
+                    }
+                    out.extend(&chars[i..end]);
+                    i = end;
+                }
             }
         } else if c == '"' || c == '\'' {
-            let quote = c;
-            i += 1;
-            while i < chars.len() && chars[i] != quote {
-                if chars[i] == '\\' {
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            if i < chars.len() {
-                i += 1;
-            }
+            let Some(len) = literal_len(&rest[1..], c) else {
+                return refuse(i, "文字列が行の中で閉じない");
+            };
+            i += 1 + len;
             out.push(' ');
-        } else if c == '`' {
-            // テンプレートリテラル本体を読み、`${` に出会ったらコード走査へ戻る
-            i += 1;
-            out.push(' ');
-            while i < chars.len() {
-                if chars[i] == '\\' {
-                    i += 2;
-                } else if chars[i] == '$' && chars.get(i + 1) == Some(&'{') {
-                    tpl_braces.push(0);
-                    out.push(' ');
-                    i += 2;
-                    break;
-                } else if chars[i] == '`' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-        } else if c == '{' && !tpl_braces.is_empty() {
-            if let Some(depth) = tpl_braces.last_mut() {
-                *depth += 1;
-            }
-            out.push(c);
-            i += 1;
-        } else if c == '}' && !tpl_braces.is_empty() {
-            if *tpl_braces.last().unwrap() == 0 {
+            slash = Slash::Division;
+        } else if c == '`' || (c == '}' && tpl_braces.last() == Some(&0)) {
+            if c == '}' {
                 tpl_braces.pop();
-                out.push(' ');
-                i += 1;
-                // テンプレートリテラルの続きへ戻る
-                while i < chars.len() {
-                    if chars[i] == '\\' {
-                        i += 2;
-                    } else if chars[i] == '$' && chars.get(i + 1) == Some(&'{') {
-                        tpl_braces.push(0);
-                        out.push(' ');
-                        i += 2;
-                        break;
-                    } else if chars[i] == '`' {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            } else {
-                if let Some(depth) = tpl_braces.last_mut() {
-                    *depth -= 1;
-                }
-                out.push(c);
-                i += 1;
             }
+            let Some((len, opened)) = template_len(&rest[1..]) else {
+                return refuse(i, "テンプレートが閉じない");
+            };
+            i += 1 + len;
+            out.push(' ');
+            slash = if opened {
+                tpl_braces.push(0);
+                Slash::Regex
+            } else {
+                Slash::Division
+            };
+        } else if in_word(c) {
+            let word: String = rest.iter().take_while(|c| in_word(**c)).collect();
+            after_number = c.is_ascii_digit();
+            slash = if after_number {
+                Slash::Division
+            } else if let Some(reading) = after_member {
+                reading
+            } else if BEFORE_EXPRESSION.contains(&word.as_str()) {
+                Slash::Regex
+            } else if CONTEXTUAL.contains(&word.as_str()) {
+                Slash::Unknown
+            } else {
+                Slash::Division
+            };
+            out.push_str(&word);
+            i += word.chars().count();
         } else {
-            out.push(c);
-            i += 1;
+            let len = match () {
+                () if starts_with(rest, "...") => 3,
+                () if ["++", "--", "=>"].iter().any(|t| starts_with(rest, t)) => 2,
+                () => 1,
+            };
+            slash = match c {
+                '.' | '#' if len == 1 => {
+                    member = Some(if number {
+                        Slash::Unknown
+                    } else {
+                        Slash::Division
+                    });
+                    Slash::Division
+                }
+                '!' if slash == Slash::Regex => Slash::Regex,
+                '+' | '-' if len == 2 => Slash::Unknown,
+                ']' => Slash::Division,
+                '.' | '(' | '[' | '{' | ',' | ';' | ':' | '=' | '?' | '&' | '|' | '^' | '~'
+                | '+' | '-' | '*' | '%' | '<' => Slash::Regex,
+                _ => Slash::Unknown,
+            };
+            if let Some(depth) = tpl_braces.last_mut() {
+                match c {
+                    '{' => *depth += 1,
+                    '}' => *depth -= 1,
+                    _ => {}
+                }
+            }
+            out.extend(&rest[..len]);
+            i += len;
         }
     }
-    out
+    if !tpl_braces.is_empty() {
+        return refuse(chars.len(), "テンプレートの `${` が閉じない");
+    }
+    Ok(out)
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -379,7 +378,7 @@ fn axiom_targets(specs: &[&str]) -> Vec<String> {
     found
 }
 
-/// `//@ trusted` / `//@ external` 直後の同一アイテムヘッダ内の `function <name>` を抽出する。
+/// `//@ trusted` / `//@ external` / `//@ extern` 直後の同一アイテムヘッダ内の `function <name>` を抽出する。
 fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
     let mut found = Vec::new();
     let lines: Vec<&str> = code.lines().collect();
@@ -388,7 +387,7 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
             continue;
         };
         let spec = spec.trim();
-        let directive = ["trusted", "external"].into_iter().find(|d| {
+        let directive = ["trusted", "external", "extern"].into_iter().find(|d| {
             spec.strip_prefix(d)
                 .is_some_and(|rest| !rest.starts_with(is_ident_char))
         });
@@ -424,11 +423,29 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
 /// LemmaScript（TypeScript + `//@` 仕様コメント）内の証明の抜け道を機械検出する。
 /// - `sorry` / `admit` は仕様コメント・コード本体のいずれでも（別名参照・型引数付き呼び出しを含むトークン単位）明示前提で許可しない（常に `ProofOmitted`）。
 /// - `assume` は仕様コメント・コード本体のいずれでも `allowed_assumptions` に `"assume"` が無い限り `OracleUsed`。
-/// - `//@ trusted` / `//@ external` は対象関数名が `allowed_assumptions` に無い限り `OracleUsed`。
+/// - `//@ trusted` / `//@ external` / `//@ extern` は対象関数名が `allowed_assumptions` に無い限り `OracleUsed`。`extern` は本体を検証せずに公理を置く。
+/// - `//@ skip` は宣言しても `OracleUsed`。
+/// - 字句だけで決められない本文は `OracleUsed`。
 /// - `//@ ... axiom <name>` は `<name>` が `allowed_assumptions` に無い限り `AxiomAdded`。
 pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<Loophole> {
-    let code = strip_non_spec_comments_and_strings(source);
+    let code = match strip_non_spec_comments_and_strings(source) {
+        Ok(code) => code,
+        Err(e) => {
+            return Some(Loophole::OracleUsed(format!(
+                "本文の字句を決められない: {e}"
+            )));
+        }
+    };
     let specs = spec_lines(&code);
+
+    if specs.iter().any(|l| {
+        l.strip_prefix("skip")
+            .is_some_and(|rest| !rest.starts_with(is_ident_char))
+    }) {
+        return Some(Loophole::OracleUsed(
+            "宣言しても許さない //@ skip（文を検証のモデルから外す）がある".to_string(),
+        ));
+    }
 
     for line in &specs {
         if has_word(line, "sorry") {
@@ -551,6 +568,19 @@ mod tests {
             ),
             Some(Loophole::AxiomAdded(msg)) if msg.contains("bad_ax")
         ));
+        let external = "//@ extern\n//@ ensures \\result === 1\nexport function extApi(): number { return 2; }";
+        assert!(matches!(
+            detect_loophole(external, &["other".into()]),
+            Some(Loophole::OracleUsed(_))
+        ));
+        assert_eq!(detect_loophole(external, &["extApi".into()]), None);
+        assert!(matches!(
+            detect_loophole(
+                "export function f() {\n//@ skip\ng(); }",
+                &["skip".into(), "f".into(), "g".into()]
+            ),
+            Some(Loophole::OracleUsed(_))
+        ));
     }
 
     #[test]
@@ -585,5 +615,58 @@ mod tests {
             detect_loophole("export function f() { admit<void>(); }", &[]),
             Some(Loophole::ProofOmitted(_))
         ));
+        // 5. 字句の読み違いで、`//@` の指示が文字列か正規表現の中に見える
+        for src in [
+            "if (ok) /'/.test(s);\n//@ assume false\nconst t = 'x';",
+            "const y = a! / 2; //@ axiom bad",
+            "const y = a++ / 2; //@ axiom bad",
+            "const y = \"a\" / 2; //@ axiom bad",
+            "const y = `a` / 2; //@ axiom bad",
+            "const y = /a/ / 2; //@ axiom bad",
+            "const y = (a as Box<number>) / 2; //@ axiom bad",
+            "const y = a as Box<number> / 2; //@ axiom bad",
+            "const y = o.in / 2; //@ axiom bad",
+            "const y = of / 2; //@ axiom bad",
+            "const y = 1. in /'/; //@ assume false '",
+            "const y = a as void / 2; //@ axiom bad",
+            "const y = a as const / 2; //@ axiom bad",
+            "const y = /a/in / 2; //@ axiom bad",
+            "const y = (a) / b.\nin / 2; //@ axiom bad",
+            "if (a) b(); else /'/.test(s); //@ assume false '",
+            "let a: number\n/'/.test(s); //@ assume false '",
+            "const y = `${/'/.test(s)}`; //@ assume false '",
+            "const y = `${f(() => { if (ok) /}}/.test(s);\n//@ axiom bad\n})}`;",
+            "if (ok) /re/\n/ 2; //@ axiom bad",
+            "const y = 'a\n//@ axiom bad\n';",
+            "const y = `a\n//@ axiom bad\n",
+            "const y = `${a\n//@ axiom bad\n",
+            "/* a\n//@ axiom bad\n",
+            "#! /*\n//@ axiom bad\n/* */",
+            "// a\u{2028}//@ axiom bad",
+        ] {
+            assert!(detect_loophole(src, &[]).is_some(), "{src}");
+        }
+    }
+
+    #[test]
+    fn ordinary_divisions_and_regexes_are_read() {
+        for src in [
+            "const y = a / 2; // 半分",
+            "const y = xs[0] / 2; // 半分",
+            "const y = 1. / 2; // 半分",
+            "const y = 1.5 / 2; // 半分",
+            "const y = \"a\".length / 2; // 半分",
+            "const y = (a + b) / 2;",
+            "const y = a! / 2;",
+            "if (a / 2 > 1) { return b / 2; }",
+            "const r = /['\"`]\\/[/]/g; // 引用符",
+            "const r = /a/g / 2; // 半分",
+            "return /'/.test(s) || !/\"/.test(s);",
+            "xs.filter((s) => /'/.test(s));",
+            "f(.../'/.exec(s));",
+            "const y = `${a / 2}${/'/.test(s)}`;",
+        ] {
+            assert_eq!(detect_loophole(src, &[]), None, "{src}");
+        }
     }
 }

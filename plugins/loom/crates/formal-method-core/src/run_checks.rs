@@ -1047,7 +1047,7 @@ fn accepted<T>(check: impl FnOnce(&mut Vec<Value>) -> Option<T>) -> Result<T, St
     check(&mut defects).ok_or_else(|| defect_texts(&defects))
 }
 
-/// `query_ref` 1 つだけを読む検査（Alloy・clingo・Verus）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
+/// `query_ref` 1 つだけを読む検査（Alloy・clingo・Verus・LemmaScript）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
 fn sole_query_property<'a>(
     models: &'a Models,
     formalism: &'static str,

@@ -86,7 +86,7 @@ struct Materials {
     tool: &'static str,
     version: String,
     dockerfile: &'static str,
-    /// tools.json の、その道具（版を選べる道具ではその版）の値。
+    /// tools.json の、その道具（版を選べる道具ではその版）の値。lemmascript では、一緒に入れる Lean の値を `lean` に足す。
     source: Value,
     files: &'static [(&'static str, &'static str)],
     /// 作成に要る空き容量。キャッシュの無い build での、公式アーカイブ・builder のキャッシュ・image の合計から。
@@ -122,7 +122,11 @@ impl Materials {
             ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
-            ADAPTER_LEMMASCRIPT => single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 3),
+            ADAPTER_LEMMASCRIPT => {
+                let mut made_of = single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 3)?;
+                made_of.source["lean"] = lean(own_lean_version())?;
+                Some(made_of)
+            }
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -404,9 +408,11 @@ impl Runtime {
 
     /// 材料を一時ディレクトリに書き出して image を作る。作成の経過は標準エラーに出す。
     fn build(&self, made_of: &Materials, image: &str, fingerprint: &str) -> Result<(), String> {
-        let archive: Archive =
-            serde_json::from_value(made_of.source["archives"][arch()].clone())
-                .map_err(|e| format!("tools.json の {} の配布物を読めない: {e}", arch()))?;
+        let archive_of = |source: &Value| -> Result<Archive, String> {
+            serde_json::from_value(source["archives"][arch()].clone())
+                .map_err(|e| format!("tools.json の {} の配布物を読めない: {e}", arch()))
+        };
+        let archive = archive_of(&made_of.source)?;
         let fail = |e: std::io::Error| format!("image の材料を書き出せない: {e}");
         let context = TempDir::create("loom-image").map_err(fail)?;
         let own = context.0.join(made_of.tool);
@@ -430,14 +436,10 @@ impl Runtime {
             cmd.args(["--build-arg", &format!("{key}={value}")]);
         }
         if made_of.tool == ADAPTER_LEMMASCRIPT {
-            let lean = Materials::of(ADAPTER_LEAN, Some(own_lean_version()))
-                .ok_or_else(|| "lemmascript が使う Lean の材料が tools.json に無い".to_string())?;
-            let lean_archive: Archive =
-                serde_json::from_value(lean.source["archives"][arch()].clone())
-                    .map_err(|e| format!("tools.json の Lean {} 配布物を読めない: {e}", arch()))?;
+            let lean = archive_of(&made_of.source["lean"])?;
             for (key, value) in [
-                ("LEAN_URL", lean_archive.url.as_str()),
-                ("LEAN_SHA256", lean_archive.sha256.as_str()),
+                ("LEAN_URL", lean.url.as_str()),
+                ("LEAN_SHA256", lean.sha256.as_str()),
             ] {
                 cmd.args(["--build-arg", &format!("{key}={value}")]);
             }
@@ -1095,6 +1097,18 @@ mod tests {
                 assert_eq!(archive.sha256.len(), 64, "{label}");
             }
         }
+    }
+
+    #[test]
+    fn the_lemmascript_fingerprint_covers_the_bundled_lean() {
+        let mut made_of = Materials::of(ADAPTER_LEMMASCRIPT, None).unwrap();
+        assert_eq!(
+            made_of.source["lean"],
+            tools()[ADAPTER_LEAN][own_lean_version()]
+        );
+        let before = made_of.fingerprint();
+        made_of.source["lean"]["archives"]["amd64"]["sha256"] = json!("0".repeat(64));
+        assert_ne!(made_of.fingerprint(), before);
     }
 
     #[test]
