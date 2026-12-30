@@ -158,7 +158,7 @@ impl Materials {
     }
 }
 
-/// check-evidence をビルドする Lean の版。
+/// check-evidence をビルドする版と、lemmascript の image に入れる版を兼ねる、Lean の版。
 fn own_lean_version() -> &'static str {
     pinned_version(LEAN_TOOLCHAIN).expect("plugins/loom/lean/lean-toolchain は版を固定する")
 }

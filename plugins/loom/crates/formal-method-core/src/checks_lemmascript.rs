@@ -331,7 +331,7 @@ pub fn strip_non_spec_comments_and_strings(src: &str) -> Result<String, String> 
     if !tpl_braces.is_empty() {
         return refuse(chars.len(), "テンプレートの `${` が閉じない");
     }
-    // `lsc` は `extern` と `skip` を生の文字列で探し、コメントやテンプレートの中のものにも従う
+    // ここの読みが TypeScript と食い違うと、`assume`・`axiom`・`trusted` などの指示が、除去した部分に隠れる
     if src.matches("//@").count() != out.matches("//@").count() {
         return Err("`//@` が文字列・テンプレート・正規表現・ほかのコメントの中にある".to_string());
     }
@@ -348,11 +348,23 @@ fn has_word(code: &str, word: &str) -> bool {
     })
 }
 
-/// 行頭だけでなく行中の `//@` 仕様コメントもすべて抽出する。
+/// 生の本文の `//@` の直後に書いた `directive`。`lsc` は `extern` を関数の全文から、`skip` を先頭のコメントの範囲から、どちらも生の文字列で探す。
+/// 従うにはこの並びが本文に要るので、字句を読まずに探せば、`lsc` の読む範囲を全て含む。
+fn has_raw_directive(source: &str, directive: &str) -> bool {
+    source.split("//@").skip(1).any(|rest| {
+        rest.trim_start_matches(|c: char| c.is_whitespace() && c != '\n' && c != '\r')
+            .strip_prefix(directive)
+            .is_some_and(|after| !after.starts_with(is_ident_char))
+    })
+}
+
+/// 1 行の中の全ての `//@` の、次の `//@` か行末までの本文。
+fn specs_in(line: &str) -> impl Iterator<Item = &str> {
+    line.split("//@").skip(1).map(str::trim)
+}
+
 fn spec_lines(code: &str) -> Vec<&str> {
-    code.lines()
-        .filter_map(|line| line.split_once("//@").map(|(_, spec)| spec.trim()))
-        .collect()
+    code.lines().flat_map(specs_in).collect()
 }
 
 /// `//@` 仕様行内の `axiom <name>` を全件抽出する。
@@ -387,13 +399,11 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
     let mut found = Vec::new();
     let lines: Vec<&str> = code.lines().collect();
     for (idx, line) in lines.iter().enumerate() {
-        let Some((_, spec)) = line.split_once("//@") else {
-            continue;
-        };
-        let spec = spec.trim();
         let directive = ["trusted", "external"].into_iter().find(|d| {
-            spec.strip_prefix(d)
-                .is_some_and(|rest| !rest.starts_with(is_ident_char))
+            specs_in(line).any(|spec| {
+                spec.strip_prefix(d)
+                    .is_some_and(|rest| !rest.starts_with(is_ident_char))
+            })
         });
         let Some(directive) = directive else {
             continue;
@@ -428,10 +438,20 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
 /// - `sorry` / `admit` は仕様コメント・コード本体のいずれでも（別名参照・型引数付き呼び出しを含むトークン単位）明示前提で許可しない（常に `ProofOmitted`）。
 /// - `assume` は仕様コメント・コード本体のいずれでも `allowed_assumptions` に `"assume"` が無い限り `OracleUsed`。
 /// - `//@ trusted` / `//@ external` は対象関数名が `allowed_assumptions` に無い限り `OracleUsed`。
-/// - `//@ extern` / `//@ skip` は宣言しても `OracleUsed`。どの関数に掛かるかを `lsc` は字句でなく構文木から決めるので、宣言した名前と照らせない。
+/// - `//@ extern` / `//@ skip` は、宣言しても、コメントや文字列の中にあっても `OracleUsed`。どの関数に掛かるかを `lsc` は字句でなく構文木から決めるので、宣言した名前と照らせない。
 /// - 字句だけで決められない本文は `OracleUsed`。
 /// - `//@ ... axiom <name>` は `<name>` が `allowed_assumptions` に無い限り `AxiomAdded`。
 pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<Loophole> {
+    for (directive, effect) in [
+        ("extern", "本体を検証せずに公理を置く"),
+        ("skip", "文を検証のモデルから外す"),
+    ] {
+        if has_raw_directive(source, directive) {
+            return Some(Loophole::OracleUsed(format!(
+                "宣言しても許さない //@ {directive}（{effect}）がある"
+            )));
+        }
+    }
     let code = match strip_non_spec_comments_and_strings(source) {
         Ok(code) => code,
         Err(e) => {
@@ -441,20 +461,6 @@ pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<L
         }
     };
     let specs = spec_lines(&code);
-
-    for (directive, effect) in [
-        ("extern", "本体を検証せずに公理を置く"),
-        ("skip", "文を検証のモデルから外す"),
-    ] {
-        if specs.iter().any(|l| {
-            l.strip_prefix(directive)
-                .is_some_and(|rest| !rest.starts_with(is_ident_char))
-        }) {
-            return Some(Loophole::OracleUsed(format!(
-                "宣言しても許さない //@ {directive}（{effect}）がある"
-            )));
-        }
-    }
 
     for line in &specs {
         if has_word(line, "sorry") {
@@ -586,9 +592,9 @@ mod tests {
         ));
     }
 
-    /// `lsc` は `extern` と `skip` を、コメントやテンプレートの中も、関数の本体の中も、生の文字列の行頭で探す。
+    /// `<<<<<<<` の行は `lsc` には空白なので、テンプレートとコメントの範囲が字句処理と食い違う。
     #[test]
-    fn extern_and_skip_are_refused_wherever_lsc_finds_them() {
+    fn extern_and_skip_are_refused_wherever_they_are_written() {
         let allowed = ["f", "g", "extern", "skip", "f_spec", "g_spec"].map(String::from);
         for src in [
             "//@ extern\n//@ ensures \\result === 1\nfunction f(): number { return 2; }",
@@ -599,12 +605,43 @@ mod tests {
             "function f(): string { return `\n//@ skip\n`; }",
             "function f(): number {\n//@ extern\nfunction g(): number { return 1; }\nreturn g(); }",
             "<<<<<<< `\n//@ extern\n=======\n>>>>>>> `\nfunction f(): number { return 2; }",
+            "<<<<<<< `\n0;\n/* ` //@ requires x > 0 */ //@ extern\nconst f = (x: number): number => {\n//@ ensures \\result === 99\nreturn x; };",
+            "<<<<<<< `\n0;\n/* ` //@ requires x > 0 */ //@ skip\nfunction f(): number { return 2; }",
+            "//@ requires a //@ extern",
+            "//@ requires a\r//@ extern\rfunction f(): number { return 2; }",
+            "const s = '//@\textern';",
         ] {
             let found = detect_loophole(src, &allowed);
             assert!(
                 matches!(found, Some(Loophole::OracleUsed(_))),
                 "{src}: {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn words_that_only_contain_extern_or_skip_are_not_directives() {
+        for src in [
+            "//@ requires extern_ok",
+            "//@ ensures skipped",
+            "//@ extern_ok",
+            "//@ skipped",
+            "//@ requires extern",
+            "//@\nextern",
+        ] {
+            assert_eq!(detect_loophole(src, &[]), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn every_directive_on_a_line_is_read() {
+        for directive in ["assume false", "trusted", "external", "axiom bad", "sorry"] {
+            for before in ["", "<<<<<<< `\n0;\n/* ` "] {
+                let src = format!(
+                    "{before}//@ requires x > 0 */ //@ {directive}\nfunction f(): number {{ return 2; }}"
+                );
+                assert!(detect_loophole(&src, &[]).is_some(), "{src}");
+            }
         }
     }
 

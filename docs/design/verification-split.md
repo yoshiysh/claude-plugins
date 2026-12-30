@@ -881,7 +881,8 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - `成功` の条件: 終了コード 0 で、error と `sorry` が無く、`entry_symbol` と同じ名前の定理と、それが依存する公理が出力にあり、公理が標準の 3 つと `allowed_assumptions` に収まること。`verify.sh` は定理と公理を調べず、欄も出さない。出力は全体を 1 つの JSON として読み、件数などの欄が欠けるか、知らない欄があれば `no_evidence` にする。
   - 証明の失敗は `proof_failed` で、Verus と同じ理由で `反例` にしない。変換できない構文は `unsupported_syntax`。
   - 前提の検出は入力の `//@` の行と本文の字句だけを見る。本体を検証せずに公理を置く `//@ extern` と、文を検証のモデルから外す `//@ skip` は、宣言しても拒否する。`extern` がどの関数に掛かるかの読みは LemmaScript と食い違いうるうえ、置かれる公理の名前（`<名前>_spec`）が宣言と合わないためである。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
-    - LemmaScript はこの 2 つを生の文字列で探し、コメントやテンプレートの中のものにも従う。`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
+    - LemmaScript は、`extern` を関数の全文から、`skip` を先頭のコメントの範囲から、どちらも生の文字列で探す。そこで実行の判定は、字句を読まずに本文の全ての `//@` を見て、直後の語がこの 2 つなら、コメントや文字列の中にあっても `oracle_used` にする。
+    - ほかの指示（`assume`・`axiom`・`trusted` など）は、コメントと文字列を除いた本文から探す。除いた部分に隠れないように、`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
     - **限界**: `//@ type`・`//@ declare-type` は型を差し替え、`requires` に出ない前提を足しうるが、検出しない。
   - `/` が除算か正規表現かは、構文を解かないと決まらないことがある。読み違えると `//@` の指示が文字列の中に隠れるので、決められない `/`（`)`・`}`・`>`・後置の `!`・`++`・`--` や改行の後ろなど）の行の残りに引用符かコメントがある本文は、`check-model` と実行の両方で拒否する。`(a + b) / 2; // 注` も拒否される。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
