@@ -1762,7 +1762,7 @@
           }
         },
         "allowed_assumptions": {
-          "description": "明示宣言された外部前提の識別子。宣言外の前提は機械的に拒否する。admit / sorry は宣言しても拒否する。verus では assume か、前提にする関数の名前",
+          "description": "明示宣言された外部前提の識別子。宣言外の前提は機械的に拒否する。admit / sorry は宣言しても拒否する。verus では assume か、前提にする関数の名前。verus の関数は path でなく最後の名前で照らすので、同じ名前の関数は全て許される",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
@@ -1928,7 +1928,7 @@
       ]
     },
     "ProofReport": {
-      "description": "証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。z3 の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem・statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
+      "description": "証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。z3 の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem は isabelle・lean・verus だけ（verus は entry_symbol）、statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
       "type": "object",
       "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
       "properties": {
@@ -1939,7 +1939,7 @@
         "statement": { "type": ["string", "null"] },
         "target_digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Digest" }] },
         "tool_version": { "type": ["string", "null"] },
-        "receipt": { "description": "検証器が返した根拠の文。isabelle は検査用の theory が書いた結果、lean は対象が使う公理の文", "type": ["string", "null"] }
+        "receipt": { "description": "検証器が返した根拠の文。isabelle は検査用の theory が書いた結果、lean は対象が使う公理の文、verus はファイル全体の件数（verified と errors）", "type": ["string", "null"] }
       },
       "additionalProperties": false
     },

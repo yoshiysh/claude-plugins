@@ -110,11 +110,15 @@ struct Module {
     function_breakdown: Vec<Function>,
 }
 
-/// SMT に検証条件を渡した関数。`external_body`・`spec fn`・本体の無い宣言は載らない。
+/// SMT に検証条件を渡した関数。`external_body` と本体の無い宣言は載らない。
+/// 再帰する `spec fn` は、停止の検査だけで `spec` として載る。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct Function {
-    def_path: String,
+    def_path: Option<String>,
+    /// 欄の名前の末尾の `:` は、実物の出力のとおり。
+    #[serde(rename = "mode:")]
+    mode: Option<String>,
     success: bool,
 }
 
@@ -127,7 +131,8 @@ impl Report {
             .flat_map(|s| &s.smt_run_module_times);
         let mut own = modules
             .flat_map(|m| &m.function_breakdown)
-            .filter(|f| f.def_path == entry_symbol)
+            .filter(|f| f.def_path.as_deref() == Some(entry_symbol))
+            .filter(|f| matches!(f.mode.as_deref(), Some("exec" | "proof")))
             .peekable();
         own.peek().is_some() && own.all(|f| f.success)
     }

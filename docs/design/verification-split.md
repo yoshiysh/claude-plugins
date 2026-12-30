@@ -864,12 +864,15 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
 - **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。Verus で前提とみなす書き方の正本は `checks_verus.rs` の `detect_loophole`。
-  - 字句の検出は、本文をコンパイルしないので、マクロが組み立てた属性を見落とす。宣言が 1 つも無ければ Verus の `--no-cheating` も付け、Verus 自身にも拒ませる。宣言があるときは付けられず、この見落としが残る。
-- **Verus の判定**: `成功` は、終了コード 0・`success`・`errors` が 0 で、`entry_symbol` の関数の項目が JSON の `function-breakdown` にあり、その全てが成功しているときだけ付ける。ファイル全体の件数だけでは、対象が `verus!` の外にあるときや綴り違いのときに、別の関数の成功を対象の証明と取り違えるためである。
+  - 宣言が 1 つも無ければ Verus の `--no-cheating` も付け、Verus 自身にも拒ませる。宣言があるときは付けられず、`#[verus::trusted]` の付いた前提は `--no-cheating` でも通るので、字句の検出だけで足りるようにする。
+  - 危険な属性を挙げると挙げ漏れが `成功` になるので、Verus の属性は、答えを変えないと実物で確かめた名前（`HARMLESS`）だけを許し、ほかは宣言しても拒否する。`external` で始まる属性は、付いた関数の名前を宣言すれば許す。版を変えたら `make test-verus` で確かめ直す。
+  - 字句の検出は本文を展開しない。マクロは属性の `#` や関数の名前を呼び出し側から受け取れ、前提が何に付くかを字句から決められないので、マクロを定義する本文では Verus の属性と `axiom`・`assume_specification`・`external` 系をどれも許さない。展開後の名前が全て本文の字句にあることを頼りにするので、名前をつなげて作る `${concat(…)}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!` も拒否する。1 行目が `#!` で始まり `#![` でない本文も、rustc が読み飛ばす範囲とコメントの範囲がずれるので拒否する。
+  - **限界**: 宣言と照らすのは関数の path でなく最後の名前なので、`a::fee` のつもりの宣言は `b::fee` の前提も許す。vstd など外の crate が置く前提は見ない（検証しない関数を作る vstd の `exec_spec_unverified!` だけは拒否する）。
+- **Verus の判定**: `成功` は、終了コード 0・`success`・`errors` が 0 で、`entry_symbol` の関数の項目が JSON の `function-breakdown` に `exec` か `proof` としてあり、その全てが成功しているときだけ付ける。ファイル全体の件数だけでは、対象が `verus!` の外にあるときや綴り違いのときに、別の関数の成功を対象の証明と取り違えるためである。再帰する `spec fn` も停止の検査だけで項目に載るが、契約の証明ではないので数えない。
   - `entry_symbol` は、検査するファイルを crate の根とした関数の path（例: ファイルの直下なら `calc_fee`、中の `mod shipping` にあれば `shipping::calc_fee`）。
   - 検証条件を証明できない（`errors` が 1 以上）ときは `実行失敗` の `proof_failed` で、`反例` にしない。Verus が返すのは件数と箇所だけで、反する入力を返さない。正しい性質でも、証明の手掛かりが足りなければ同じ結果になる（再帰関数の展開が要る `f(9) == 9` で `errors` が 1 になった。0.2026.12.27 の実測）。
   - 構文・型の誤りと、Verus が扱えない機能は `unsupported_syntax`。
-  - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止しないことを許す属性（`exec_allows_no_decreases_clause`）の付いた関数の停止は示さない。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
+  - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止を示せない関数は扱えない（それを許す属性 `exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので拒否する）。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。

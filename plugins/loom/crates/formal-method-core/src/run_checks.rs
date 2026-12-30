@@ -212,7 +212,7 @@ pub(crate) struct Models {
     /// `model_id` ごとの、契約ファイルの指紋（名前順）。
     digests: BTreeMap<String, Vec<Value>>,
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
-    /// 手法ごとの性質（tla+・alloy・asp・lean4）。流す入力を、`check-model` と同じ規則で照らし直す正本。
+    /// 手法ごとの性質（tla+・alloy・asp・lean4・verus）。流す入力を、`check-model` と同じ規則で照らし直す正本。
     contracts: BTreeMap<(&'static str, PropertyKey), Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,

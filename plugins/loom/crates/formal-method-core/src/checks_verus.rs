@@ -122,6 +122,15 @@ pub fn check_property<'a>(
     })
 }
 
+/// この後ろの `r` が生の文字列の始まりか。`'r"…"`（ライフタイム）や `1r"…"`（接尾辞）の後ろは、ふつうの文字列である。
+fn starts_literal(before: &[char]) -> bool {
+    let joins = |c: &char| c.is_ascii_alphanumeric() || "_'\"".contains(*c);
+    match before {
+        [head @ .., 'b' | 'c'] => !head.last().is_some_and(joins),
+        _ => !before.last().is_some_and(joins),
+    }
+}
+
 /// Rust ソースからコメント（`//`・ネスト `/* ... */`）と文字列リテラル（`"..."`・`r#"..."#`）を空白へ置換する。
 fn strip_comments_and_strings(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
@@ -150,7 +159,10 @@ fn strip_comments_and_strings(src: &str) -> String {
                 }
             }
             out.push(' ');
-        } else if c == 'r' && (next == Some('"') || next == Some('#')) {
+        } else if c == 'r'
+            && (next == Some('"') || next == Some('#'))
+            && starts_literal(&chars[..i])
+        {
             let mut j = i + 1;
             let mut hashes = 0usize;
             while j < chars.len() && chars[j] == '#' {
@@ -237,48 +249,162 @@ fn bracketed<'t, 's>(tokens: &'t [&'s str]) -> (&'t [&'s str], &'t [&'s str]) {
     (tokens, &[])
 }
 
-/// 属性が付いた関数の名前。`{`・`;` か、関数でない宣言が先に来れば `None`。
+/// `r#name` を、同じ名前の `name` にそろえた字句。
+fn plain_names<'s>(tokens: &[&'s str]) -> Vec<&'s str> {
+    let is_name = |t: &&str| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let marks_raw =
+        |i: usize| tokens[i..].starts_with(&["r", "#"]) && tokens.get(i + 2).is_some_and(is_name);
+    (0..tokens.len())
+        .filter(|&i| !marks_raw(i) && !(i > 0 && marks_raw(i - 1)))
+        .map(|i| tokens[i])
+        .collect()
+}
+
+/// 属性が付いた関数の名前。属性と `fn` の間に、修飾でない字句があれば `None`。
 fn attributed_fn<'s>(mut tokens: &[&'s str]) -> Option<&'s str> {
-    const OTHER_ITEMS: [&str; 7] = ["struct", "enum", "mod", "impl", "trait", "type", "static"];
+    const QUALIFIERS: [&str; 13] = [
+        "pub",
+        "open",
+        "closed",
+        "uninterp",
+        "broadcast",
+        "axiom",
+        "spec",
+        "proof",
+        "exec",
+        "const",
+        "async",
+        "unsafe",
+        "extern",
+    ];
     loop {
         match tokens {
             ["#", "[", rest @ ..] => tokens = bracketed(rest).1,
             ["fn", name, ..] => return Some(name),
-            [] | ["{" | ";", ..] => return None,
-            [word, ..] if OTHER_ITEMS.contains(word) => return None,
-            [_, rest @ ..] => tokens = rest,
+            [word, rest @ ..] if QUALIFIERS.contains(word) => {
+                tokens = match rest {
+                    // `pub(in m)`・`spec(checked)` など
+                    ["(", rest @ ..] => &rest[rest.iter().position(|t| *t == ")")? + 1..],
+                    _ => rest,
+                };
+            }
+            _ => return None,
         }
     }
+}
+
+/// `assume_specification` が仕様を与える関数の名前（`[ ]` の中の最後の字句）。
+fn specified_fn<'s>(after: &[&'s str]) -> Option<&'s str> {
+    let open = after.iter().position(|t| *t == "[")?;
+    // 型引数の中の `[ ]` を、関数の `[ ]` と取り違えない
+    match &after[..open] {
+        [] => {}
+        ["<", .., before, ">"] if *before != "-" => {}
+        _ => return None,
+    }
+    bracketed(&after[open + 1..]).0.last().copied()
+}
+
+/// 属性の中で Verus の指示を表す語。`verus` は `verus!` と、`verus_spec` は仕様の構文と分けて扱う。
+const VERUS_WORDS: [&str; 3] = ["verifier", "verus", "verus_verify"];
+
+/// 付けても、成り立つ性質だけが証明され、成り立たない性質は失敗のままだと、固定した版の実物で確かめた `verifier::` の名前。
+/// 挙げていない名前は拒む。`exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので挙げない。
+const HARMLESS: [&str; 14] = [
+    "allow_complex_invariants",
+    "auto_ext_equal",
+    "ext_equal",
+    "inline",
+    "loop_isolation",
+    "memoize",
+    "nonlinear",
+    "opaque",
+    "reject_recursive_types",
+    "reject_recursive_types_in_ground_variants",
+    "rlimit",
+    "spinoff_prover",
+    "truncate",
+    "type_invariant",
+];
+
+fn is_external(token: &str) -> bool {
+    token.starts_with("external")
+}
+
+/// 属性 1 つが、宣言しても許さないものであれば、その語。
+fn forbidden<'s>(attribute: &[&'s str], inner: bool) -> Option<&'s str> {
+    if attribute.contains(&"$") {
+        return Some("マクロの変数を含む属性");
+    }
+    attribute.iter().enumerate().find_map(|(i, token)| {
+        if inner && is_external(token) {
+            return Some(*token);
+        }
+        if !VERUS_WORDS.contains(token) {
+            return None;
+        }
+        let name = match &attribute[i + 1..] {
+            [":", ":", name, ..] => *name,
+            ["(", name, ")", ..] => *name,
+            _ => return Some(*token),
+        };
+        let accepted =
+            !inner && *token == "verifier" && (HARMLESS.contains(&name) || is_external(name));
+        (!accepted).then_some(name)
+    })
 }
 
 /// 本文にある証明の抜け道のうち、`allowed_assumptions` で宣言していない最初の 1 つ。
 /// - `admit` は、宣言しても許さない。
 /// - `assume` は `assume` を、`axiom fn`・`assume_specification` と、属性の `external` で始まる語（`external_body` など）は、対象の関数の名前を宣言したときだけ許す。
-/// - ファイルや module の全体に掛かる `#![…]` の `external` 系は、対象の名前が無いので許さない。
+/// - Verus の属性は、`HARMLESS` の名前と上の `external` 系だけを許す。ファイルや module の全体に掛かる `#![…]` には、どれも許さない。
+/// - マクロを定義する本文では、属性の `#` や関数の名前を呼び出し側から渡せて、何に掛かるかを字句から決められない。Verus の属性と、名前で宣言する前提をどれも許さない。
+///   展開後の名前は全て本文の字句にあるので、`verifier`・`verus` などの語が無ければ Verus の属性は作れない。`verus! {` は、マクロに渡されていないと分かる、括弧の外のものだけを許す。
 ///
 /// 呼び出しかどうかは見ない。`use … admit as f` のような別名からも使えるためである。
 pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<Loophole> {
+    // rustc が 1 行目を読み飛ばすと、コメントの始まりと終わりの位置がずれる
+    if source.starts_with("#!") && !source.starts_with("#![") {
+        return Some(Loophole::OracleUsed(
+            "`#!` で始まる行（shebang）がある".to_string(),
+        ));
+    }
     let code = strip_comments_and_strings(source);
-    let tokens = tokenize(&code);
-    let allowed =
-        |name: Option<&str>| name.is_some_and(|name| allowed_assumptions.iter().any(|a| a == name));
+    let tokens = plain_names(&tokenize(&code));
+    let defines_macro = tokens.iter().any(|t| ["macro_rules", "macro"].contains(t));
+    let allowed = |name: Option<&str>| {
+        !defines_macro && name.is_some_and(|name| allowed_assumptions.iter().any(|a| a == name))
+    };
     let undeclared = |what: &str, name: Option<&str>| {
+        let place = if defines_macro {
+            "（マクロを定義する本文では、宣言しても許さない）"
+        } else {
+            ""
+        };
         format!(
-            "明示宣言されていない {what} がある: {}",
+            "明示宣言されていない {what} がある: {}{place}",
             name.unwrap_or("無名")
         )
+    };
+    let refused = |what: &str| {
+        Some(Loophole::OracleUsed(format!(
+            "宣言しても許さない書き方がある: {what}"
+        )))
     };
     if tokens.contains(&"admit") {
         return Some(Loophole::ProofOmitted(
             "admit による証明省略が含まれている".to_string(),
         ));
     }
+    let mut depth = 0i32;
     for (i, token) in tokens.iter().enumerate() {
         let after = &tokens[i + 1..];
         match *token {
-            "assume" | "assume_" if !allowed(Some("assume")) => {
+            "assume" | "assume_" if !allowed_assumptions.iter().any(|a| a == "assume") => {
                 return Some(Loophole::OracleUsed(undeclared(token, Some("assume"))));
             }
+            // 検証しない実行関数を生成する vstd のマクロ
+            "exec_spec_unverified" => return refused(token),
             "axiom" => {
                 let name = match after {
                     ["fn", name, ..] => Some(*name),
@@ -289,8 +415,7 @@ pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<L
                 }
             }
             "assume_specification" => {
-                let open = after.iter().position(|t| *t == "[");
-                let name = open.and_then(|o| bracketed(&after[o + 1..]).0.last().copied());
+                let name = specified_fn(after);
                 if !allowed(name) {
                     return Some(Loophole::OracleUsed(undeclared(token, name)));
                 }
@@ -299,17 +424,29 @@ pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<L
                 let (inner, group) = match after {
                     ["!", "[", rest @ ..] => (true, rest),
                     ["[", rest @ ..] => (false, rest),
-                    _ => continue,
+                    _ => return refused("後ろに `[` の無い `#`"),
                 };
                 let (attribute, item) = bracketed(group);
-                let Some(word) = attribute.iter().find(|t| t.starts_with("external")) else {
-                    continue;
-                };
-                let name = if inner { None } else { attributed_fn(item) };
-                if !allowed(name) {
-                    return Some(Loophole::OracleUsed(undeclared(word, name)));
+                if let Some(word) = forbidden(attribute, inner) {
+                    return refused(&format!("属性の {word}"));
+                }
+                if let Some(word) = attribute.iter().find(|t| is_external(t)) {
+                    let name = attributed_fn(item);
+                    if !allowed(name) {
+                        return Some(Loophole::OracleUsed(undeclared(word, name)));
+                    }
                 }
             }
+            word if defines_macro
+                && (is_external(word) || word == "verus_spec" || VERUS_WORDS.contains(&word))
+                && !(word == "verus" && depth == 0 && after.starts_with(&["!", "{"])) =>
+            {
+                return refused(&format!("マクロを定義する本文の {word}"));
+            }
+            // `${concat(…)}` は、本文に無い名前を作る
+            "$" if after.first() == Some(&"{") => return refused("マクロの `${`"),
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
             _ => {}
         }
     }
@@ -412,6 +549,207 @@ mod tests {
                 &["g"],
                 "無し",
             ),
+            // `HARMLESS` に無い Verus の属性は、宣言しても許さない
+            (
+                "#[verifier::assume_termination] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#[verifier::exec_allows_no_decreases_clause] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            ("#[verifier::no_such_name] fn fee() {}", &[], "前提"),
+            (
+                "#[verus::trusted] #[verifier::external_body] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            ("#[verus::trusted] fn fee() {}", &[], "前提"),
+            ("#[r#verus::r#trusted] fn fee() {}", &[], "前提"),
+            (
+                "#[verus_verify(external_body)] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#[cfg_attr(all(), verus::trusted)] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#[cfg_attr(all(), verifier::external_body, verus::trusted)] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#[verifier(external_body, assume_termination)] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#![verifier::loop_isolation(false)] fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            ("#![verus::trusted] fn fee() {}", &["fee"], "前提"),
+            (
+                "exec_spec_unverified! { spec fn g(x: u64) -> bool { x == 3 } }",
+                &["exec_g"],
+                "前提",
+            ),
+            (
+                "#[verifier::rlimit(9)] #[verifier(spinoff_prover)] #[cfg_attr(all(), verifier::opaque)] fn fee() {}",
+                &[],
+                "無し",
+            ),
+            (
+                "#![allow(unused)] #[verus_spec(r => ensures r == 0)] fn f() { g(#[trigger] h(1), |i| #![auto] i) }",
+                &[],
+                "無し",
+            ),
+            // 属性と `fn` の間に、修飾でないものがある
+            (
+                "m! { #[verifier::external_body] } fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "m!(#[verifier::external_body]) fn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "#[verifier::external_body] pub(in a::b) unsafe extern \"C\" fn fee() {}",
+                &["fee"],
+                "無し",
+            ),
+            (
+                "assume_specification<T: P<[fee]>> [m::g] (t: T);",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "assume_specification<T: P<fn() -> [fee]>> [m::g] (t: T);",
+                &["fee"],
+                "前提",
+            ),
+            ("assume_specification<T> [m::g] (t: T);", &["g"], "無し"),
+            // マクロを定義する本文では、付く先を字句から決められない
+            (
+                "macro_rules! m { ($a:ident) => { #[verifier::$a] fn fee() {} } }",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($x:meta) => { #[$x] fn fee() {} } }",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($x:tt) => { # $x fn fee() {} } }",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($($t:tt)*) => { #[verifier::external_body] $($t)* } } m!(fn fee() {}); m!(fn a() {});",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($h:tt $x:tt) => { $h [verus::trusted] fn other() {} } } m!(# [inline]);",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($h:tt $x:tt fn fee() {}) => { $h $x fn other() {} } } m!(#[verifier::external_body] fn fee() {});",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($a:ident fn fee()) => { $a fn other(); } } m!(axiom fn fee());",
+                &["fee"],
+                "公理",
+            ),
+            (
+                "macro_rules! m { ($a:ident [fee]) => { $a [other] (); } } m!(assume_specification [fee]);",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro m($h:tt) { $h [verus::trusted] fn other() {} } m!(#);",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($x:expr) => { $x + 1 } } verus! { #[inline] fn fee() {} }",
+                &[],
+                "無し",
+            ),
+            (
+                "macro_rules! m { () => { verus! { fn fee() {} } } }",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($v:ident ! $h:tt $x:tt) => { $h [$v::exec_allows_no_decreases_clause] fn fee() {} } } m!(verifier ! # [inline]);",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($v:ident ! $h:tt $x:tt) => { $h [$v::exec_allows_no_decreases_clause] fn fee() {} } } m!(verifier ! # [inline]);",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($v:ident ! {} $h:tt $x:tt) => { $h [$v::trusted] fn fee() {} } } m!(verus! {} # [inline]);",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($v:ident ! {} $h:tt $x:tt) => { $h [$v::trusted] fn fee() {} } } m!(verus! {} # [inline]);",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($h:tt $x:tt) => { $h [${concat(ver, us)}::trusted] fn fee() {} } } m!(# [inline]);",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { ($h:tt $x:tt) => { $h [${concat(ver, us)}::trusted] fn fee() {} } } m!(# [inline]);",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "macro_rules! m { () => { ${concat(ad, mit)}() } }",
+                &[],
+                "前提",
+            ),
+            (
+                "macro_rules! m { () => { ${concat(ad, mit)}() } }",
+                &["fee"],
+                "前提",
+            ),
+            // rustc と字句の区切りがずれる書き方
+            (
+                "#!/*\n#[verifier::external_body] fn a() {}\n// */\nfn fee() {}",
+                &["fee"],
+                "前提",
+            ),
+            ("#!/usr/bin/env verus\nfn fee() {}", &[], "前提"),
+            (
+                "m!('r\"\\\" /* \"); #[verifier::external_body] fn a() {} // */",
+                &["fee"],
+                "前提",
+            ),
+            (
+                "m!(1r\"\\\" /* \"); #[verifier::external_body] fn a() {} // */",
+                &["fee"],
+                "前提",
+            ),
+            ("fn f() { g(br\"\\\"); } fn h() { admit(); }", &[], "省略"),
         ];
         for (source, allowed, want) in rows {
             assert_eq!(found(source, allowed), *want, "{source} {allowed:?}");

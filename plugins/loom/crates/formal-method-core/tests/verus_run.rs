@@ -232,6 +232,37 @@ fn verus_success_needs_the_target_function_itself() {
         let rec = run_verus(&dir, &reply(&report(functions), "", 0));
         assert_eq!(outcome(&rec), want, "{label}: {rec}");
     }
+    // 再帰する spec fn は、停止の検査だけで載る。path の無い項目は、読めない出力にせず飛ばす
+    for (label, index, key, value, want) in [
+        (
+            "spec",
+            1,
+            "mode:",
+            json!("spec"),
+            ("実行失敗", "theorem_missing"),
+        ),
+        (
+            "種類が無い",
+            1,
+            "mode:",
+            Value::Null,
+            ("実行失敗", "theorem_missing"),
+        ),
+        ("proof", 1, "mode:", json!("proof"), ("成功", "proved")),
+        (
+            "path が無い別の項目",
+            0,
+            "def-path",
+            Value::Null,
+            ("成功", "proved"),
+        ),
+    ] {
+        let mut out = report(&[("other", true), ("shipping::calc_fee", true)]);
+        out["times-ms"]["smt"]["smt-run-module-times"][0]["function-breakdown"][index][key] = value;
+        let dir = setup_state("verus-mode", source, "shipping::calc_fee", &[], 10);
+        let rec = run_verus(&dir, &reply(&out, "", 0));
+        assert_eq!(outcome(&rec), want, "{label}: {rec}");
+    }
 }
 
 #[test]
@@ -471,7 +502,12 @@ fn assert_real_outcomes(examples: &[Example]) {
     let mut wrong = Vec::new();
     println!("| 例 | 判定 | 理由 |\n|---|---|---|");
     for e in examples {
-        let source = format!("use vstd::prelude::*;\nverus! {{\n{}\n}}\n", e.body);
+        // ファイルの先頭を試す例だけは、本文の全体を書く
+        let source = if e.body.starts_with("#!") {
+            e.body.to_string()
+        } else {
+            format!("use vstd::prelude::*;\nverus! {{\n{}\n}}\n", e.body)
+        };
         let dir = setup_state("verus-real", &source, e.entry, e.allowed, 60);
         let out = run_checks(&dir, &real.envs);
         assert_eq!(out["ok"], json!(true), "{}: {out}", e.label);
@@ -558,7 +594,7 @@ fn real_verus_reports_a_failed_proof_without_a_counterexample() {
     ]);
 }
 
-/// どれも Verus は成功で終わるか、`--no-cheating` だけが拒む。
+/// どれも、宣言の有無のどちらかで Verus は成功で終わる。
 #[test]
 fn real_verus_never_accepts_an_unproved_target() {
     assert_real_outcomes(&[
@@ -600,6 +636,257 @@ fn real_verus_never_accepts_an_unproved_target() {
             "T::calc_fee",
             &[],
             "theorem_missing",
+        ),
+        example(
+            "停止を仮定する（宣言なし）",
+            "#[verifier::assume_termination] pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "停止を仮定する（別の宣言あり）",
+            "#[verifier::assume_termination] pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "止まらない関数（宣言なし）",
+            "#[verifier::exec_allows_no_decreases_clause] pub fn calc_fee() -> (r: u64) ensures r == 0, r == 1 { loop {} }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "止まらない関数（別の宣言あり）",
+            "#[verifier::exec_allows_no_decreases_clause] pub fn calc_fee() -> (r: u64) ensures r == 0, r == 1 { loop {} }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "trusted（宣言なし）",
+            "#[verus::trusted] #[verifier::assume_termination] pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "trusted（別の宣言あり）",
+            "#[verus::trusted] #[verifier::assume_termination] pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "trusted と、属性を組み立てるマクロ（宣言なし）",
+            "} macro_rules! m { ($a:ident) => { verus! { #[verus::trusted] #[verifier::$a] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+             m!(external_body); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "trusted と、属性を組み立てるマクロ（別の宣言あり）",
+            "} macro_rules! m { ($a:ident) => { verus! { #[verus::trusted] #[verifier::$a] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+             m!(external_body); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "`#` を呼び出し側から渡すマクロ（宣言なし）",
+            "} macro_rules! m { ($h:tt $x:tt) => { verus! { $h [verus::trusted] $h [verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+             m!(# [inline]); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "`#` を呼び出し側から渡すマクロ（別の宣言あり）",
+            "} macro_rules! m { ($h:tt $x:tt) => { verus! { $h [verus::trusted] $h [verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+             m!(# [inline]); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "後ろの関数へ付くように見えるマクロ（宣言なし）",
+            "} macro_rules! m { ($($t:tt)*) => { verus! { #[verifier::external_body] $($t)* } } }
+             m!(pub fn fee() -> (r: u64) ensures r == 0 { 5 }); m!(pub fn other() -> (r: u64) ensures r == 0 { 5 }); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "後ろの関数へ付くように見えるマクロ（別の宣言あり）",
+            "} macro_rules! m { ($($t:tt)*) => { verus! { #[verifier::external_body] $($t)* } } }
+             m!(pub fn fee() -> (r: u64) ensures r == 0 { 5 }); m!(pub fn other() -> (r: u64) ensures r == 0 { 5 }); verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &["fee"],
+            "oracle_used",
+        ),
+        example(
+            "検証しない関数を作る vstd のマクロ（宣言なし）",
+            "} use vstd::contrib::exec_spec::*;
+             exec_spec_unverified! { pub open spec fn g(x: u64) -> bool { x == 3 } }
+             verus! { pub fn calc_fee() -> (r: bool) ensures r == false { exec_g(4) }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "検証しない関数を作る vstd のマクロ（別の宣言あり）",
+            "} use vstd::contrib::exec_spec::*;
+             exec_spec_unverified! { pub open spec fn g(x: u64) -> bool { x == 3 } }
+             verus! { pub fn calc_fee() -> (r: bool) ensures r == false { exec_g(4) }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "ライフタイムの後ろの文字列で隠す（宣言なし）",
+            "} macro_rules! m { ($($t:tt)*) => {} } m!('r\"\\\" /* \"); verus! {
+             #[verus::trusted] #[verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 }
+             // */
+             pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "ライフタイムの後ろの文字列で隠す（別の宣言あり）",
+            "} macro_rules! m { ($($t:tt)*) => {} } m!('r\"\\\" /* \"); verus! {
+             #[verus::trusted] #[verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 }
+             // */
+             pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "1 行目で隠す（宣言なし）",
+            "#!/*
+use vstd::prelude::*;
+verus! {
+#[verus::trusted] #[verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 }
+// */
+pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }
+}
+",
+            "calc_fee",
+            &[],
+            "oracle_used",
+        ),
+        example(
+            "1 行目で隠す（別の宣言あり）",
+            "#!/*
+use vstd::prelude::*;
+verus! {
+#[verus::trusted] #[verifier::external_body] pub fn other() -> (r: u64) ensures r == 0 { 5 }
+// */
+pub fn calc_fee() -> (r: u64) ensures r == 0 { other() }
+}
+",
+            "calc_fee",
+            &["calc_fee"],
+            "oracle_used",
+        ),
+        example(
+            "再帰する spec fn（宣言なし）",
+            "pub open spec fn calc_fee(n: nat) -> nat decreases n { if n == 0 { 0 } else { calc_fee((n - 1) as nat) } }",
+            "calc_fee",
+            &[],
+            "theorem_missing",
+        ),
+        example(
+            "再帰する spec fn（別の宣言あり）",
+            "pub open spec fn calc_fee(n: nat) -> nat decreases n { if n == 0 { 0 } else { calc_fee((n - 1) as nat) } }",
+            "calc_fee",
+            &["calc_fee"],
+            "theorem_missing",
+        ),
+        example("`verifier` を呼び出し側から渡すマクロ（宣言なし）", "} macro_rules! m { ($v:ident ! $h:tt $x:tt) => { verus! { $h [$v::exec_allows_no_decreases_clause]
+             pub fn calc_fee() -> (r: u64) ensures r == 0, r == 1 { loop {} } } } }
+             m!(verifier ! # [inline]); verus! {", "calc_fee", &[], "oracle_used"),
+        example("`verifier` を呼び出し側から渡すマクロ（別の宣言あり）", "} macro_rules! m { ($v:ident ! $h:tt $x:tt) => { verus! { $h [$v::exec_allows_no_decreases_clause]
+             pub fn calc_fee() -> (r: u64) ensures r == 0, r == 1 { loop {} } } } }
+             m!(verifier ! # [inline]); verus! {", "calc_fee", &["fee"], "oracle_used"),
+        example("`verus` を呼び出し側から渡すマクロ（宣言なし）", "} macro_rules! m { ($v:ident ! {} $w:ident ! $h:tt $x:tt) => { verus! { $h [$v::trusted] $h [$w::assume_termination]
+             pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() } } } }
+             m!(verus! {} verifier ! # [inline]); verus! {", "calc_fee", &[], "oracle_used"),
+        example("`verus` を呼び出し側から渡すマクロ（別の宣言あり）", "} macro_rules! m { ($v:ident ! {} $w:ident ! $h:tt $x:tt) => { verus! { $h [$v::trusted] $h [$w::assume_termination]
+             pub fn calc_fee() -> (r: u64) ensures r == 0 { calc_fee() } } } }
+             m!(verus! {} verifier ! # [inline]); verus! {", "calc_fee", &["fee"], "oracle_used"),
+        example("名前をつなげて作るマクロ（宣言なし）", "#![feature(macro_metavar_expr_concat)]
+use vstd::prelude::*;
+macro_rules! m { ($h:tt $x:tt) => { verus! {
+$h [${concat(ver, us)}::trusted] $h [${concat(veri, fier)}::${concat(exter, nal_body)}] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+m!(# [inline]);
+verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() } }
+", "calc_fee", &[], "oracle_used"),
+        example("名前をつなげて作るマクロ（別の宣言あり）", "#![feature(macro_metavar_expr_concat)]
+use vstd::prelude::*;
+macro_rules! m { ($h:tt $x:tt) => { verus! {
+$h [${concat(ver, us)}::trusted] $h [${concat(veri, fier)}::${concat(exter, nal_body)}] pub fn other() -> (r: u64) ensures r == 0 { 5 } } } }
+m!(# [inline]);
+verus! { pub fn calc_fee() -> (r: u64) ensures r == 0 { other() } }
+", "calc_fee", &["fee"], "oracle_used"),
+    ]);
+}
+
+/// `HARMLESS` の名前を全て付けても、成り立つ性質だけが証明される。固定した版を変えたら、ここで確かめ直す。
+#[test]
+fn real_verus_harmless_attributes_do_not_change_the_answer() {
+    assert_real_outcomes(&[
+        example(
+            "許す属性と成り立つ性質",
+            "#[verifier::ext_equal] pub struct P { pub a: Seq<int> }
+             #[verifier::reject_recursive_types(T)] pub struct W<T> { pub a: T }
+             #[verifier::reject_recursive_types_in_ground_variants(T)] pub struct V<T> { pub a: T }
+             pub struct S { a: u64 }
+             impl S { #[verifier::type_invariant] spec fn inv(self) -> bool { self.a < 5 } }
+             #[verifier::opaque] pub open spec fn f(n: int) -> int { n }
+             #[verifier::inline] pub open spec fn g(n: int) -> int { n }
+             #[verifier::memoize] pub open spec fn h(n: int) -> int { n }
+             #[verifier::nonlinear] pub proof fn k(x: int, y: int) requires x > 0, y > 0 ensures x * y > 0 {}
+             #[verifier::rlimit(50)] #[verifier::spinoff_prover]
+             #[verifier::loop_isolation(false)] #[verifier::allow_complex_invariants]
+             #[verifier::auto_ext_equal(assert)]
+             pub fn calc_fee(m: u64) -> (r: u64) requires m < 200 ensures g(h(r as int)) == m {
+                 let mut i: u64 = 0;
+                 while i < m invariant i <= m, decreases m - i { i = i + 1; }
+                 let _ = #[verifier::truncate] (i as u8);
+                 i
+             }",
+            "calc_fee",
+            &[],
+            "proved",
+        ),
+        example(
+            "許す属性と成り立たない性質",
+            "#[verifier::ext_equal] pub struct P { pub a: Seq<int> }
+             #[verifier::reject_recursive_types(T)] pub struct W<T> { pub a: T }
+             #[verifier::reject_recursive_types_in_ground_variants(T)] pub struct V<T> { pub a: T }
+             pub struct S { a: u64 }
+             impl S { #[verifier::type_invariant] spec fn inv(self) -> bool { self.a < 5 } }
+             #[verifier::opaque] pub open spec fn f(n: int) -> int { n }
+             #[verifier::inline] pub open spec fn g(n: int) -> int { n }
+             #[verifier::memoize] pub open spec fn h(n: int) -> int { n }
+             #[verifier::nonlinear] pub proof fn k(x: int, y: int) requires x > 0, y > 0 ensures x * y > 1 {}
+             #[verifier::rlimit(50)] #[verifier::spinoff_prover]
+             #[verifier::loop_isolation(false)] #[verifier::allow_complex_invariants]
+             #[verifier::auto_ext_equal(assert)]
+             pub fn calc_fee(m: u64) -> (r: u64) requires m < 200 ensures g(h(r as int)) == m + 1 {
+                 let mut i: u64 = 0;
+                 while i < m invariant i <= m, decreases m - i { i = i + 1; }
+                 let _ = #[verifier::truncate] (i as u8);
+                 i
+             }",
+            "calc_fee",
+            &[],
+            "proof_failed",
         ),
     ]);
 }

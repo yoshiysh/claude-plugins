@@ -68,7 +68,7 @@ user-invocable: false
   - query は手で書かない。`check-model` の出力から `jq -j '.obligations[] | select(.property_id == "<性質 id>") | .query'` で取り出し、`query_ref` のファイルへ直接書き出し、`smt_files` に本文を入れて流し直す。1 文字でも違うと `obligation-query:<性質 id>` になる。`jq -r` は末尾に改行を足し、シェルの `$(...)` は末尾の改行を落とすので、読み戻しには `jq --rawfile` を使う。
   - `obligation-form:<性質 id>` が出たら、示された理由に従ってモデルか候補を直すか、手法を引き直す。
   - 性質の `sanity` に `[{"query_ref": …}]` を書き、`initial_condition` だけを assert した query をそのファイルに置く（`check-model` は見ない。fm-plan が計画に写す）。
-- **拡張手法（`tla+` / `alloy` / `asp` / `isabelle-hol` / `lean4` / `verus`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、範囲の中の関係の構造（依存・所有・権限など）の全てで成り立つ性質は `alloy`、具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質（`rule_derivation`）は `asp`（clingo）、帰納的に定義した集合・データの性質は `isabelle-hol`、ポテンシャルの候補があって対象の形で書ける数量の上界は `smt-lib`（上の「ポテンシャルの候補」）、それ以外の証明の素材がある性質と、SMT で書けないパラメータに対する一般性は `lean4` になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。
+- **拡張手法（`tla+` / `alloy` / `asp` / `isabelle-hol` / `lean4` / `verus`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、範囲の中の関係の構造（依存・所有・権限など）の全てで成り立つ性質は `alloy`、具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質（`rule_derivation`）は `asp`（clingo）、帰納的に定義した集合・データの性質は `isabelle-hol`、ポテンシャルの候補があって対象の形で書ける数量の上界は `smt-lib`（上の「ポテンシャルの候補」）、それ以外の証明の素材がある性質と、SMT で書けないパラメータに対する一般性は `lean4`、Rust の実コードの関数が満たす契約（`code_contract`）は `verus` になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。
   - `tla+` のモデルは、性質ごとに `query_ref`（主の `.tla`。MODULE 名はファイル名と同じ）と `config_ref`（`.cfg`。`SPECIFICATION`（または `INIT`・`NEXT`）と、検査する `INVARIANT` か `PROPERTY`）と `tla_property`（cfg の `INVARIANT` か `PROPERTY` に書く名前 1 つ）を持ち、主の `.tla` と `.cfg` は同じファイル名（拡張子だけ違う）にする（TLC は cfg と同名の `.tla` を主に走らせる）。補助の `.tla` は `extra_refs` として fm-plan が `plan-skeleton` に渡す。`config_ref` は fm-plan がそのまま `plan-skeleton` と `check-plan` に渡し、`check-plan` が検査の `input_refs` との一致を照らす。`check-model` が MODULE 名・終端行・cfg の必須項目・cfg の名前が定義済みか・cfg が検査する名前と `tla_property` の一致を静的に照合する（TLC は走らせない。正本は `formal-method-core` の `checks_tla.rs`）。デッドロックを違反にしないなら cfg に `CHECK_DEADLOCK FALSE` を書く。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
     - cfg が検査する名前は `tla_property` の 1 つだけにし、cfg の `CONSTANT` でその名前を置き換えない。ほかの名前を並べるとその違反がこの性質の反例になり、置き換えると別の式を検査して `成功` になる。
     - cfg では日本語をコメントの中だけに書く。TLC が読めない文字の後ろの性質は検査されないまま `成功` になるので、`check-model` が `tla-cfg-text` で止める。出たら、示された行の文字をコメントに移すか、受ける書き方に直す（受ける文字の正本は `checks_tla.rs`）。
@@ -92,7 +92,13 @@ user-invocable: false
   - `verus` のモデルは、性質ごとに `query_ref`（検査する `.rs` 1 つ。対象の実コードを変えずに state dir へ写したもの）と `code_target`（`$defs/CodeTarget`）を持つ。受ける形の正本は `formal-method-core` の `checks_verus.rs` で、外れれば `check-model` が欠陥で返す。
     - `source_files` は `query_ref` の 1 つだけにし、`digest` は写した本文の `sha256:<16 進>` にする。`spec_files` は使えない。
     - `entry_symbol` は、そのファイルを crate の根とした関数の path にする（ファイルの直下なら `calc_fee`、中の `mod shipping` にあれば `shipping::calc_fee`）。
-    - `allowed_assumptions` には、証明せずに置く前提だけを書く（`assume` か、`external_body` などを付けた関数の名前）。`admit` は宣言しても `成功` にならない。
+    - `allowed_assumptions` には、証明せずに置く前提だけを書く（`assume` か、`external_body` などを付けた関数の名前）。関数は path でなく最後の名前で照らすので、同じ名前の関数は全て前提になる。
+    - 次の本文は、宣言しても `成功` にならない。対象の実コードを書き換えて避けず、そのまま渡して `run-checks` の理由を報告する。正本は `checks_verus.rs` の `detect_loophole`。
+      - `admit` という名前（証明の省略でない、同じ名前の関数も）。
+      - `struct`・`impl`・`mod` など関数でないものに付けた `external` 系の属性と、本文の全体に掛かる `#![…]` の Verus の属性。
+      - `#[verus::trusted]`・`assume_termination` など、答えを変えないと確かめていない Verus の属性。
+      - マクロを定義する本文の中の、Verus の属性・`axiom`・`assume_specification`・`${…}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!`。
+      - `#!` で始まる 1 行目（`#![` は除く）。
     - 仕様注釈と証明は書かない（`implement` の役）。コメントと文字列の外に ASCII でない文字があるコードは、固定した版の Verus が異常終了するので受けない。
 
 ## 手順
