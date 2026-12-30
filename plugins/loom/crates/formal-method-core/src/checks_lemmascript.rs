@@ -331,6 +331,10 @@ pub fn strip_non_spec_comments_and_strings(src: &str) -> Result<String, String> 
     if !tpl_braces.is_empty() {
         return refuse(chars.len(), "テンプレートの `${` が閉じない");
     }
+    // `lsc` は `extern` と `skip` を生の文字列で探し、コメントやテンプレートの中のものにも従う
+    if src.matches("//@").count() != out.matches("//@").count() {
+        return Err("`//@` が文字列・テンプレート・正規表現・ほかのコメントの中にある".to_string());
+    }
     Ok(out)
 }
 
@@ -378,7 +382,7 @@ fn axiom_targets(specs: &[&str]) -> Vec<String> {
     found
 }
 
-/// `//@ trusted` / `//@ external` / `//@ extern` 直後の同一アイテムヘッダ内の `function <name>` を抽出する。
+/// `//@ trusted` / `//@ external` 直後の同一アイテムヘッダ内の `function <name>` を抽出する。
 fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
     let mut found = Vec::new();
     let lines: Vec<&str> = code.lines().collect();
@@ -387,7 +391,7 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
             continue;
         };
         let spec = spec.trim();
-        let directive = ["trusted", "external", "extern"].into_iter().find(|d| {
+        let directive = ["trusted", "external"].into_iter().find(|d| {
             spec.strip_prefix(d)
                 .is_some_and(|rest| !rest.starts_with(is_ident_char))
         });
@@ -423,8 +427,8 @@ fn trusted_targets(code: &str) -> Vec<(String, Option<String>)> {
 /// LemmaScript（TypeScript + `//@` 仕様コメント）内の証明の抜け道を機械検出する。
 /// - `sorry` / `admit` は仕様コメント・コード本体のいずれでも（別名参照・型引数付き呼び出しを含むトークン単位）明示前提で許可しない（常に `ProofOmitted`）。
 /// - `assume` は仕様コメント・コード本体のいずれでも `allowed_assumptions` に `"assume"` が無い限り `OracleUsed`。
-/// - `//@ trusted` / `//@ external` / `//@ extern` は対象関数名が `allowed_assumptions` に無い限り `OracleUsed`。`extern` は本体を検証せずに公理を置く。
-/// - `//@ skip` は宣言しても `OracleUsed`。
+/// - `//@ trusted` / `//@ external` は対象関数名が `allowed_assumptions` に無い限り `OracleUsed`。
+/// - `//@ extern` / `//@ skip` は宣言しても `OracleUsed`。どの関数に掛かるかを `lsc` は字句でなく構文木から決めるので、宣言した名前と照らせない。
 /// - 字句だけで決められない本文は `OracleUsed`。
 /// - `//@ ... axiom <name>` は `<name>` が `allowed_assumptions` に無い限り `AxiomAdded`。
 pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<Loophole> {
@@ -438,13 +442,18 @@ pub fn detect_loophole(source: &str, allowed_assumptions: &[String]) -> Option<L
     };
     let specs = spec_lines(&code);
 
-    if specs.iter().any(|l| {
-        l.strip_prefix("skip")
-            .is_some_and(|rest| !rest.starts_with(is_ident_char))
-    }) {
-        return Some(Loophole::OracleUsed(
-            "宣言しても許さない //@ skip（文を検証のモデルから外す）がある".to_string(),
-        ));
+    for (directive, effect) in [
+        ("extern", "本体を検証せずに公理を置く"),
+        ("skip", "文を検証のモデルから外す"),
+    ] {
+        if specs.iter().any(|l| {
+            l.strip_prefix(directive)
+                .is_some_and(|rest| !rest.starts_with(is_ident_char))
+        }) {
+            return Some(Loophole::OracleUsed(format!(
+                "宣言しても許さない //@ {directive}（{effect}）がある"
+            )));
+        }
     }
 
     for line in &specs {
@@ -516,13 +525,13 @@ mod tests {
     fn ignores_non_spec_comments_and_strings() {
         let src = r#"
             // sorry admit assume(false)
-            /* //@ sorry */
+            /* sorry */
             //@ requires total >= 0
             //@ ensures result == 0 || result == 5
             export function calcFee(total: number): number {
-                const msg = "sorry assume(false) //@ sorry";
+                const msg = "sorry assume(false)";
                 const single = 'admit()';
-                const tmpl = `//@ axiom bad`;
+                const tmpl = `axiom bad`;
                 return total >= 50 ? 0 : 5;
             }
         "#;
@@ -568,12 +577,6 @@ mod tests {
             ),
             Some(Loophole::AxiomAdded(msg)) if msg.contains("bad_ax")
         ));
-        let external = "//@ extern\n//@ ensures \\result === 1\nexport function extApi(): number { return 2; }";
-        assert!(matches!(
-            detect_loophole(external, &["other".into()]),
-            Some(Loophole::OracleUsed(_))
-        ));
-        assert_eq!(detect_loophole(external, &["extApi".into()]), None);
         assert!(matches!(
             detect_loophole(
                 "export function f() {\n//@ skip\ng(); }",
@@ -581,6 +584,48 @@ mod tests {
             ),
             Some(Loophole::OracleUsed(_))
         ));
+    }
+
+    /// `lsc` は `extern` と `skip` を、コメントやテンプレートの中も、関数の本体の中も、生の文字列の行頭で探す。
+    #[test]
+    fn extern_and_skip_are_refused_wherever_lsc_finds_them() {
+        let allowed = ["f", "g", "extern", "skip", "f_spec", "g_spec"].map(String::from);
+        for src in [
+            "//@ extern\n//@ ensures \\result === 1\nfunction f(): number { return 2; }",
+            "//@ extern g\nfunction f(): number { return 2; }",
+            "/*\n//@ extern\n*/\nfunction f(): number { return 2; }",
+            "/*\n//@ skip\n*/\nfunction f(): number { return 2; }",
+            "function f(): string { return `\n//@ extern\n`; }",
+            "function f(): string { return `\n//@ skip\n`; }",
+            "function f(): number {\n//@ extern\nfunction g(): number { return 1; }\nreturn g(); }",
+            "<<<<<<< `\n//@ extern\n=======\n>>>>>>> `\nfunction f(): number { return 2; }",
+        ] {
+            let found = detect_loophole(src, &allowed);
+            assert!(
+                matches!(found, Some(Loophole::OracleUsed(_))),
+                "{src}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_directive_inside_a_removed_part_is_refused() {
+        for src in [
+            "/* //@ x */",
+            "// a //@ x",
+            "const y = 'a //@ x';",
+            "const y = `a //@ x`;",
+            "const y = `${a}//@ x`;",
+            "const y = /[//@]/;",
+        ] {
+            let read = strip_non_spec_comments_and_strings(src);
+            assert!(read.is_err(), "{src}: {read:?}");
+        }
+        let kept = "//@ requires a //@ ensures b";
+        assert_eq!(
+            strip_non_spec_comments_and_strings(kept).as_deref(),
+            Ok(kept)
+        );
     }
 
     #[test]

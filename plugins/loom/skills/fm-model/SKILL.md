@@ -102,8 +102,9 @@ user-invocable: false
     - 仕様注釈と証明は書かない（`implement` の役）。コメントと文字列の外に ASCII でない文字があるコードは、固定した版の Verus が異常終了するので受けない。
   - `lemmascript` のモデルは、性質ごとに `query_ref`（検査する `.ts` か `.mts` 1 つ。対象の実コードを変えずに state dir へ写したもの）と `code_target` を持つ。`source_files`・`digest`・`spec_files` の決まりと、仕様注釈・証明を書かないことは `verus` と同じ。受ける形の正本は `formal-method-core` の `checks_lemmascript.rs` で、外れれば `check-model` が欠陥で返す。今の image では `成功` に届かない（[LemmaScript の判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)）。
     - `entry_symbol` は、対象の関数の名前にする（`function`・`const`・`let` の宣言が本文に要る）。
-    - `allowed_assumptions` には、証明せずに置く前提だけを書く（`assume` か、`//@ extern` などを付けた関数の名前か、公理の名前）。`sorry`・`admit`・`//@ skip` は、宣言しても `成功` にならない。
-    - 字句だけでは指示とリテラルを見分けられない本文は、`lemmascript-form` で返る（`(a + b) / 2; // 注` など）。対象の実コードを書き換えて避けず、理由を報告する。
+    - `allowed_assumptions` には、証明せずに置く前提だけを書く（`assume` か、`//@ trusted`・`//@ external` を付けた関数の名前か、公理の名前）。`sorry`・`admit`・`//@ extern`・`//@ skip` は、宣言しても `成功` にならない。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
+    - コメントと文字列の外に ASCII でない文字がある本文は受けない。`//@` の行はコメントでも、この決まりの対象になる。
+    - 字句だけでは指示とリテラルを見分けられない本文は、`lemmascript-form` で返る（`(a + b) / 2; // 注` や、文字列・`//@` でないコメントの中の `//@` など）。対象の実コードを書き換えて避けず、理由を報告する。
 
 ## 手順
 

@@ -254,7 +254,7 @@ fn output_contract_everything_else_is_a_failure_without_a_counterexample() {
         (
             "ライブラリが無い",
             reply(&report(json!({ "missing_library": true })), 1),
-            "no_evidence",
+            "library_missing",
         ),
         (
             "終了コード",
@@ -292,7 +292,7 @@ fn lemmascript_rejects_loopholes_even_when_tool_reports_success() {
         (
             "extern",
             "//@ extern\nfunction p(): number { return 1; }",
-            &["q"],
+            &["p", "p_spec"],
             "oracle_used",
         ),
         ("skip", "//@ skip\np();", &["skip", "p"], "oracle_used"),
@@ -307,7 +307,7 @@ fn lemmascript_rejects_loopholes_even_when_tool_reports_success() {
 
 // ---- image の verify.sh ----
 
-/// Dockerfile の `verify.sh` を、`/opt` を `dir` に替えて流す本文。`node` は `lsc gen` に `gen`、JSON の出力に `json` を行う。
+/// Dockerfile の `verify.sh` を、`/opt` を `dir` に替えて流す本文。`node` は、`lsc gen` では `gen_step` を行う。
 fn verify_script(dir: &Path, gen_step: &str) -> String {
     let dockerfile = include_str!("../../../containers/lemmascript/Dockerfile");
     let (_, rest) = dockerfile
@@ -342,14 +342,14 @@ fn verify_script_never_starts_lean_without_the_lemmascript_library() {
             "今の image",
             "touch \"$dir/target.def.lean\"",
             false,
-            "no_evidence",
+            "library_missing",
             "ライブラリ",
         ),
         (
             "名前を変えた生成物",
             "touch \"$dir/other.def.lean\"",
             false,
-            "no_evidence",
+            "library_missing",
             "ライブラリ",
         ),
         (
@@ -382,6 +382,33 @@ fn verify_script_never_starts_lean_without_the_lemmascript_library() {
         assert!(detail.contains(says), "{label}: {detail}");
         assert!(!trap.exists(), "{label}: Lean を起動した");
     }
+}
+
+#[test]
+fn a_missing_library_is_reported_without_asking_for_a_rerun() {
+    let dir = setup_state("ls-library-report", FEE, "calcFee", &[], 10);
+    let rec = run_ls(&dir, &verify_script(&dir, "touch \"$dir/target.def.lean\""));
+    let checks = json!([{ "id": "c-ls", "kind": "property", "end": rec["end"], "proof": rec["proof"],
+                          "evidence_paths": rec["evidence_paths"] }]);
+    let det = call(
+        "check-det",
+        &json!({ "checks": checks, "inventories": [], "partitions_adopted": false, "judgments": [],
+                 "models": [] }),
+    );
+    assert_conforms(&det, "CheckDetOutput");
+    let check = &det["checks"][0];
+    assert_eq!(check["verdict"], json!("実行失敗"));
+    assert_eq!(check["proof_result"], json!("library_missing"));
+    assert_eq!(check["return_to"], Value::Null);
+    let rendered = call(
+        "render",
+        &json!({ "result": { "status": "停止", "properties": [], "checks": det["checks"] } }),
+    );
+    let markdown = rendered["markdown"].as_str().unwrap();
+    let line = "- c-ls（property）: 実行失敗（library_missing）";
+    assert!(markdown.contains(line), "{markdown}");
+    assert!(!markdown.contains("直す段"), "{markdown}");
+    assert!(!markdown.contains("流し直す"), "{markdown}");
 }
 
 #[test]

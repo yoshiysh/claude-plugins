@@ -78,7 +78,7 @@ console.log(JSON.stringify({errors,unsupported_syntax:false,missing_library:fals
 ' "$LEAN_OUT"
 exit "$LEAN_CODE"
 SH
-RUN chmod 0755 /opt/lemmascript/verify.sh && /opt/lemmascript/verify.sh --version
+RUN chmod 0755 /opt/lemmascript/verify.sh && /opt/lemmascript/verify.sh --version && node /opt/lemmascript/tools/dist/lsc.js version
 COPY --chmod=0755 entry.sh /opt/loom/entry.sh
 ENV LOOM_TOOL=/opt/lemmascript/verify.sh
 ENTRYPOINT ["/bin/sh", "/opt/loom/entry.sh"]

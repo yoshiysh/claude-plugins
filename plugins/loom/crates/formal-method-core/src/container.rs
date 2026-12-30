@@ -123,7 +123,7 @@ impl Materials {
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
             ADAPTER_LEMMASCRIPT => {
-                let mut made_of = single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 3)?;
+                let mut made_of = single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 14)?;
                 made_of.source["lean"] = lean(own_lean_version())?;
                 Some(made_of)
             }

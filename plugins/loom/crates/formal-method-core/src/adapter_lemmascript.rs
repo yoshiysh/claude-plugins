@@ -128,7 +128,7 @@ fn judge(
     };
     if report.missing_library {
         let detail = "証明に要る Lean のライブラリ（LemmaScript）が image に無く、Lean を起動していない。流し直しても変わらない";
-        return (ProofResult::NoEvidence, detail.to_string());
+        return (ProofResult::LibraryMissing, detail.to_string());
     }
     if report.unsupported_syntax {
         return (

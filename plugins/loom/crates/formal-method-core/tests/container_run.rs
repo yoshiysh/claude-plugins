@@ -760,6 +760,10 @@ fn every_tool_has_its_own_image() {
     assert_eq!(builds.len(), made.len(), "{builds:?}");
     for (call, image) in builds.iter().zip(&made) {
         assert!(call.contains(image.as_str()), "{image}: {call}");
+        if image.starts_with("loom-lemmascript:") {
+            let args = ["LEAN_URL=https://", "LEAN_SHA256="];
+            assert!(args.iter().all(|a| call.contains(a)), "{call}");
+        }
     }
     assert_eq!(rt.violations(), "");
 }

@@ -472,7 +472,7 @@ Prolog 系の他の処理系は選ばなかった（2026-12-27 に確認）。
 | 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の、判定が `未実行` でない記録を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
-- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。image に証明用のライブラリが無い `library_missing` は、どの段を直しても流し直しても変わらないので段を付けない。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
 - **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: 時間の上限では、名前を指定してコンテナごと止める（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
@@ -717,7 +717,7 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 - **TLC の Java の module**: image は 44.8 MB になった（圧縮された layer の合計。実測）。`tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。この組を入れる。
 - **Lean で外すもの**: `.a`・`.ilean`・clang・LLVM など、証明の確認に要らないもの。実測では、4.36.0 の配布物（圧縮 609 MB、展開後 3.2 GB）が、圧縮された layer の合計で 732 MB の image になった。`.ir`・`.sig` は、外すと `run_cmd` のコンパイルが失敗し、`.olean.server`・`.olean.private` は、無いと読み込めないので残す（どちらも macOS 版で確認）。
 - **Lean の速さとメモリ**: 起動込みの実測で、`omega`・`simp` は 1.4 秒・最大 0.62 GB、`import Lean` での `run_cmd` と `grind` は 3.8 秒・2.4 GB、`bv_decide` は 1.7 秒・0.87 GB。どれもメモリの上限に収まる。`bv_decide` は動くが、許す公理の外に依存するので、`run-checks` では `axiom_added` になる。
-- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をどの版でビルドするかは、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
+- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をビルドする版と、lemmascript の image に入れる Lean の版は、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
 - **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
 - **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
 - **z3 で写すもの**: 実行体と、`ldd` が挙げる共有ライブラリだけ。image は 22.6 MB になった（圧縮された layer の合計。実測）。
@@ -875,12 +875,14 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - 検証条件を証明できない（`errors` が 1 以上）ときは `実行失敗` の `proof_failed` で、`反例` にしない。Verus が返すのは件数と箇所だけで、反する入力を返さない。正しい性質でも、証明の手掛かりが足りなければ同じ結果になる（再帰関数の展開が要る `f(9) == 9` で `errors` が 1 になった。0.2026.12.27 の実測）。
   - 構文・型の誤りと、Verus が扱えない機能は `unsupported_syntax`。
   - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止を示せない関数は扱えない（それを許す属性 `exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので拒否する）。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
-- **LemmaScript の判定**: 今の image では、どの入力も `成功` にならない。変換できた本文は `実行失敗` の `no_evidence` になる。
+- **LemmaScript の判定**: 今の image では、どの入力も `成功` にならない。抜け道が無く、変換できた本文は `実行失敗` の `library_missing` になる。流し直しても変わらないので、直す段は付かない。
   - 理由: 変換器が作る `.def.lean` は LemmaScript の Lean ライブラリを import するが、npm の配布物にも image にもそのライブラリが無い。証明は、生成物とは別に利用者が書く `.proof.lean` に置くもので、入力契約はそれを受けない（`spec_files` を使えない）。固定した版（0.6.26）の配布物を読んで確かめたことで、LemmaScript も Lean も実行していない。
   - ライブラリが無ければ、`verify.sh` は Lean を起動しない。起動すると import の失敗が出て、利用者のコードの証明の失敗と見分けられないためである。
   - `成功` の条件: 終了コード 0 で、error と `sorry` が無く、`entry_symbol` と同じ名前の定理と、それが依存する公理が出力にあり、公理が標準の 3 つと `allowed_assumptions` に収まること。`verify.sh` は定理と公理を調べず、欄も出さない。出力は全体を 1 つの JSON として読み、件数などの欄が欠けるか、知らない欄があれば `no_evidence` にする。
   - 証明の失敗は `proof_failed` で、Verus と同じ理由で `反例` にしない。変換できない構文は `unsupported_syntax`。
-  - 前提の検出は入力の `//@` の行と本文の字句だけを見る。本体を検証せずに公理を置く `//@ extern` は、対象の関数の名前を宣言すれば許す。文を検証のモデルから外す `//@ skip` は、宣言しても拒否する。
+  - 前提の検出は入力の `//@` の行と本文の字句だけを見る。本体を検証せずに公理を置く `//@ extern` と、文を検証のモデルから外す `//@ skip` は、宣言しても拒否する。`extern` がどの関数に掛かるかの読みは LemmaScript と食い違いうるうえ、置かれる公理の名前（`<名前>_spec`）が宣言と合わないためである。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
+    - LemmaScript はこの 2 つを生の文字列で探し、コメントやテンプレートの中のものにも従う。`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
+    - **限界**: `//@ type`・`//@ declare-type` は型を差し替え、`requires` に出ない前提を足しうるが、検出しない。
   - `/` が除算か正規表現かは、構文を解かないと決まらないことがある。読み違えると `//@` の指示が文字列の中に隠れるので、決められない `/`（`)`・`}`・`>`・後置の `!`・`++`・`--` や改行の後ろなど）の行の残りに引用符かコメントがある本文は、`check-model` と実行の両方で拒否する。`(a + b) / 2; // 注` も拒否される。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。

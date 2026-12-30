@@ -46,6 +46,8 @@ pub enum ProofResult {
     ProofFailed,
     /// 前提が決して成り立たず、何も示していない義務・補題（z3 だけ）。
     VacuousPremise,
+    /// image に証明用のライブラリが無く、証明の道具を起動していない（LemmaScript だけ）。
+    LibraryMissing,
     NoEvidence,
     Timeout,
     NotFinished,
@@ -79,11 +81,12 @@ impl ProofResult {
     /// 直す段。証明の失敗は命題が偽であることを示さないので、どの理由も対象の欠陥（反例）へは送らない。
     /// 対象の本文が原因になりうる理由はモデル、時間の上限は上限を決めた側（依頼元なら依頼、他は計画）、今回の実行の根拠が無いものは実行へ戻す。
     /// 検証器が決められないと答えたものは、流し直しても変わらないのでモデルへ戻す。
+    /// image に証明用のライブラリが無いことは、どの段を直しても流し直しても変わらないので段を付けない。
     /// 反例のある失敗は対象が性質を満たさないこともあり、原因は fm-diagnose が決めるので段を付けない。
     pub fn return_to(self, end: &End) -> Option<ReturnTo> {
         use ProofResult::*;
         match self {
-            Proved => None,
+            Proved | LibraryMissing => None,
             ProofFailed if end.tool_result == "反する" => None,
             NoEvidence if end.tool_result == "判定できない" && end.time_limit_hit.is_none() => {
                 Some(FIX_MODEL)
@@ -117,7 +120,7 @@ impl Rejection {
     }
 }
 
-/// `$defs/ProofReport`。証明する検査（Isabelle・Lean・Verus、ポテンシャルの候補と補題の z3）の記録に残す、対象と結果の対応。
+/// `$defs/ProofReport`。証明する検査（Isabelle・Lean・Verus・LemmaScript、ポテンシャルの候補と補題の z3）の記録に残す、対象と結果の対応。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProofReport {
     pub result: ProofResult,

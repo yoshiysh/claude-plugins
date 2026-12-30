@@ -1753,7 +1753,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        // TLC・Alloy・clingo・Lean・Isabelle・Verus は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
+        // TLC・Alloy・clingo・Lean・Isabelle・Verus・LemmaScript は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
         let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
         work_dirs.push(dir.clone());
         let image = match &admission {
