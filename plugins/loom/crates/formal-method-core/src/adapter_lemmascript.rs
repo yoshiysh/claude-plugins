@@ -5,9 +5,7 @@
 //! `成功` は検査の返答だけから決め、elaborate の返答は失敗の理由にだけ使う。
 //! 証明の失敗は、手掛かりが足りないだけの正しい性質でも起きるので `反例` にしない。
 
-use crate::adapter_isabelle::{
-    DETAIL_MAX_CHARS, ProofReport, ProofResult, ended, unfinished, unproved_end,
-};
+use crate::adapter_isabelle::{ProofReport, ProofResult, ended, unfinished, unproved_end};
 use crate::checks_lemmascript::Target;
 use crate::methods::ADAPTER_LEMMASCRIPT;
 use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter, ToolJob, fresh_work_dir};
@@ -22,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 const STANDARD_LEAN_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 const SORRY_AXIOM: &str = "sorryAx";
+/// 記録に残す説明の長さ。`verify.sh` が付ける書き換え方の案内の後ろに、Lean の説明も残る長さにする。
+const SAID_MAX_CHARS: usize = 1000;
 /// 検査に渡す証明の olean の大きさの上限。
 const OLEAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -231,7 +231,7 @@ fn said(detail: Option<&str>, outcome: &ExecutionOutcome, otherwise: &str) -> St
         .into_iter()
         .find(|text| !text.is_empty());
     let text = found.unwrap_or(otherwise);
-    text.chars().take(DETAIL_MAX_CHARS).collect()
+    text.chars().take(SAID_MAX_CHARS).collect()
 }
 
 /// 終わった起動の返答。読めないか、終了コードが `succeeded` の見立てと合わなければ `Err`。

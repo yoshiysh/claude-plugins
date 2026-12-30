@@ -1486,7 +1486,7 @@
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、alloy の .als、asp の .lp、lean4 の .lean と同じディレクトリの lean-toolchain、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
+      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、alloy の .als、asp の .lp、lean4 の .lean と同じディレクトリの lean-toolchain、isabelle-hol の .thy と ROOT、verus の .rs、lemmascript の .ts か .mts と同じディレクトリの .proof.lean も入れる", "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {

@@ -1,1 +1,1 @@
-{"entry": "abs", "file": "abs.ts", "result": "unsupported_syntax", "detail": "関数の名前を変える"}
+{"entry": "abs", "file": "abs.ts", "result": "unsupported_syntax", "detail": "Lean の説明:\nabs.def.lean:9:7: error: `abs` has already been declared\nabs.def.lean:9:0: error(lean.synthInstanceFailed): failed to synthesize instance"}

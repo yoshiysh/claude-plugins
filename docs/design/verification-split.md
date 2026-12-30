@@ -797,7 +797,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 - Lean がメモリの上限を超えた検査は、次の `run-checks` で流し直される。入力が原因なら同じ結果になるので、モデルか計画の検査を分ける。
 - GitHub の `main` には、必須の検査の設定が無い（2026-12-26 に確認）。設定するまでは、CI の job が落ちても、GitHub は merge を止めない。
 - 指紋が同じでも、別の PC で作った image は、ビルド時に取る OS の package の版と、digest で固定していないベースの image の中身だけ違いうる。
-- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。LemmaScript では、Lean のライブラリをソースから作るので、4 CPU の amd64 で 713 秒掛かり（Lean の取得は cache 済み）、disk は Lean の取得を含めて約 17 GB 増え、image は 4.61 GB になった（実測）。
+- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。LemmaScript では、Lean のライブラリをソースから作るので、4 CPU の amd64 で 713 秒掛かり（Lean の取得は cache 済み）、disk は Lean の取得を含めて約 17 GB 増え、image は 4.61 GB になった（実測）。CI では、image の作成から 65 例のテストまでの `make test-lemmascript` が 20〜22 分で、disk は約 16 GB 増えた（開始時の空きは 85 GB。CI の実測）。GitHub の文書に載る runner の storage（14 GB）では足りないので、空きが減れば、この job は build の前に止まる。
 - image は x86-64 と arm64 の Linux だけに作る。
 
 ## 事前診断（#409）
