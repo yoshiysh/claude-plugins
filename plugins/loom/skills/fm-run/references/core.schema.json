@@ -954,7 +954,9 @@
             "checks": { "type": "array", "items": {} },
             "sanity": { "type": "array", "items": {} },
             "mutations": { "type": "array", "items": {} },
-            "unavailable": { "type": "array", "items": {} }
+            "unavailable": { "type": "array", "items": {} },
+            "review_policy": { "$ref": "#/$defs/ReviewPolicy" },
+            "approval_gate": { "$ref": "#/$defs/ApprovalGate" }
           },
           "additionalProperties": false
         }
@@ -1025,6 +1027,8 @@
           "properties": {
             "aspect": { "type": "string", "minLength": 1 },
             "reviewer_model": { "type": "string", "minLength": 1 },
+            "model_family": { "type": "string", "minLength": 1 },
+            "review_stage": { "$ref": "#/$defs/ReviewStage" },
             "passed_inputs": { "type": "array", "items": { "$ref": "#/$defs/InputDigest" } },
             "items": { "type": "array", "items": { "$ref": "#/$defs/ReviewItem" } },
             "findings": { "type": "array", "items": {} },
@@ -1097,7 +1101,9 @@
             "records": { "type": "object" },
             "stop_report": { "type": ["object", "null"] },
             "performance": { "type": "object" },
-            "verifiability": { "description": "aggregate の出力の verifiability", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] }
+            "verifiability": { "description": "aggregate の出力の verifiability", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] },
+            "report_quadrants": { "$ref": "#/$defs/ReportQuadrants" },
+            "assurance_level": { "$ref": "#/$defs/ProofAssuranceLevel" }
           },
           "additionalProperties": false
         }
@@ -1389,7 +1395,8 @@
             "kind": { "$ref": "#/$defs/PropertyKind" },
             "state_space": { "$ref": "#/$defs/StateSpaceSize" },
             "certificate": { "$ref": "#/$defs/Certificate" },
-            "smt_expressible": { "type": "boolean" }
+            "smt_expressible": { "type": "boolean" },
+            "target_language": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         }
@@ -1664,8 +1671,8 @@
       "additionalProperties": false
     },
     "Formalism": {
-      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、alloy→alloy、asp→clingo、lean4→lean、isabelle-hol→isabelle）",
-      "enum": ["smt-lib", "tla+", "alloy", "asp", "lean4", "isabelle-hol"]
+      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、alloy→alloy、asp→clingo、lean4→lean、isabelle-hol→isabelle、verus→verus、lemmascript→lemmascript）",
+      "enum": ["smt-lib", "tla+", "alloy", "asp", "lean4", "isabelle-hol", "verus", "lemmascript"]
     },
     "PotentialProof": {
       "description": "smt-lib のモデルの性質が持つ、数量の上界のポテンシャルの候補。状態ごとの不変条件は「inequality の左辺 + offset <= 右辺」と non_negative の変数が 0 以上であることの連言。式は SMT-LIB の文字列で、受ける形は docs/design/verification-split.md の「ポテンシャルの義務」",
@@ -1713,15 +1720,101 @@
       },
       "additionalProperties": false
     },
-    "AdapterId": { "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle"] },
+    "AdapterId": { "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle", "verus", "lemmascript"] },
     "ImageTool": {
       "description": "コンテナの image で動かす道具。check-evidence は goal の引用の検証器で、計画の検査の adapter ではない",
-      "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle", "check-evidence"]
+      "enum": ["z3", "tlc", "alloy", "clingo", "lean", "isabelle", "verus", "lemmascript", "check-evidence"]
     },
     "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
     "PropertyKind": {
-      "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質、relational_structure は範囲の中のありうる関係の構造（依存・所有・権限など）の全てで成り立つ性質、rule_derivation は具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質",
-      "enum": ["safety", "liveness", "quantity_bound", "parametric_generality", "inductive_property", "relational_structure", "rule_derivation"]
+      "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質、relational_structure は範囲の中のありうる関係の構造（依存・所有・権限など）の全てで成り立つ性質、rule_derivation は具体的な事実の一覧と規則から、起きてはいけないことが導かれない性質、code_contract は実コードに直接記述した事前・事後条件と不変条件を実コード上で証明する性質",
+      "enum": ["safety", "liveness", "quantity_bound", "parametric_generality", "inductive_property", "relational_structure", "rule_derivation", "code_contract"]
+    },
+    "CodeLanguage": {
+      "description": "実コード直接検証（code_contract）で対応するプログラミング言語の閉集合",
+      "enum": ["rust", "typescript"]
+    },
+    "CodeTarget": {
+      "description": "実コード直接検証の対象仕様。fm-run は対象ファイルを変更せず、仕様注釈・証明コードの執筆は実装段が担う",
+      "type": "object",
+      "required": ["language", "source_files", "entry_symbol", "allowed_assumptions"],
+      "properties": {
+        "language": { "$ref": "#/$defs/CodeLanguage" },
+        "source_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["ref", "digest"],
+            "properties": { "ref": { "$ref": "#/$defs/Ref" }, "digest": { "$ref": "#/$defs/Digest" } },
+            "additionalProperties": false
+          }
+        },
+        "entry_symbol": { "type": "string", "minLength": 1 },
+        "spec_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ref", "digest"],
+            "properties": { "ref": { "$ref": "#/$defs/Ref" }, "digest": { "$ref": "#/$defs/Digest" } },
+            "additionalProperties": false
+          }
+        },
+        "allowed_assumptions": {
+          "description": "明示宣言された外部前提の識別子。宣言外の admit / assume / sorry / external_body は機械的に拒否する",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ci_command": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "ReviewAspect": {
+      "description": "独立確認（fm-review）の標準観点。callsite は関数単体が仕様を満たしていても呼び出し元が前提外の値を渡す仕様抜けを検査する",
+      "enum": ["extraction", "fidelity", "composition", "nonformal", "callsite"]
+    },
+    "ReviewStage": {
+      "description": "2 段階独立レビューの段階。pre_plan は計画承認前の仕様・具体例レビュー、post_proof は証明後の仕様・実コード・証明レビュー",
+      "enum": ["pre_plan", "post_proof"]
+    },
+    "ReviewPolicy": {
+      "description": "計画・証明に対する独立レビューの方針。lightweight_unreviewed が true の簡易証明は、独立レビュー済み証明と契約・報告上で厳格に区別する",
+      "type": "object",
+      "required": ["stages", "min_distinct_model_families", "require_callsite_check", "lightweight_unreviewed"],
+      "properties": {
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/ReviewStage" } },
+        "min_distinct_model_families": { "type": "integer", "minimum": 1 },
+        "require_callsite_check": { "type": "boolean" },
+        "lightweight_unreviewed": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ApprovalGate": {
+      "description": "実コード検証の計画承認ゲート。draft は仕様整理中、ready_to_prove は計画レビュー完了後の承認待ち、approved は利用者承認済み",
+      "type": "object",
+      "required": ["status", "spec_annotated_only"],
+      "properties": {
+        "status": { "enum": ["draft", "ready_to_prove", "approved"] },
+        "spec_annotated_only": { "type": "boolean" },
+        "approved_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "ProofAssuranceLevel": {
+      "description": "証明・確認の保証水準。unreviewed_tool_proof（軽量パス）は independently_reviewed_proof（独立レビュー済み証明）と明確に区別する",
+      "enum": ["independently_reviewed_proof", "unreviewed_tool_proof", "tested_only", "unverified"]
+    },
+    "ReportQuadrants": {
+      "description": "4 区分レポート（数学的に証明できた範囲 / テスト・E2E で確認した範囲 / 証明の前提 / 仕様の範囲外）",
+      "type": "object",
+      "required": ["proved", "tested", "assumptions", "out_of_scope"],
+      "properties": {
+        "proved": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tested": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "assumptions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "out_of_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
     },
     "StateSpaceSize": {
       "description": "有限化した状態空間の見積り。small は時間内に列挙できる、large は有限だが列挙が重い、unbounded は有限化できない",
@@ -1744,6 +1837,9 @@
         "bound-small-smt",
         "finite-tlc",
         "finite-smt",
+        "code-verus",
+        "code-lemmascript",
+        "unsupported-code-language",
         "bound-needs-certificate",
         "unbounded-needs-certificate"
       ]
@@ -1872,7 +1968,8 @@
             "kind": { "$ref": "#/$defs/PropertyKind" },
             "state_space": { "$ref": "#/$defs/StateSpaceSize" },
             "certificate": { "$ref": "#/$defs/Certificate" },
-            "smt_expressible": { "type": "boolean" }
+            "smt_expressible": { "type": "boolean" },
+            "target_language": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         }
@@ -1905,7 +2002,8 @@
               "kind": { "$ref": "#/$defs/PropertyKind" },
               "state_space": { "$ref": "#/$defs/StateSpaceSize" },
               "certificate": { "$ref": "#/$defs/Certificate" },
-              "smt_expressible": { "type": "boolean" }
+              "smt_expressible": { "type": "boolean" },
+              "target_language": { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           }

@@ -481,3 +481,58 @@ pub struct CompleteReturnOutput {
     pub ret: Map<String, Value>,
     pub problems: Vec<String>,
 }
+
+// ---- 実コード直接検証・2 段階レビュー・4 区分レポート（#572 / P1） ----
+
+/// `$defs/CodeTarget` のファイル参照。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeFileRef {
+    #[serde(rename = "ref")]
+    pub path: String,
+    pub digest: String,
+}
+
+/// `$defs/CodeTarget`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeTarget {
+    pub language: String,
+    pub source_files: Vec<CodeFileRef>,
+    pub entry_symbol: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spec_files: Vec<CodeFileRef>,
+    pub allowed_assumptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_command: Option<String>,
+}
+
+/// `$defs/ReviewPolicy`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPolicy {
+    pub stages: Vec<String>,
+    pub min_distinct_model_families: u64,
+    pub require_callsite_check: bool,
+    pub lightweight_unreviewed: bool,
+}
+
+/// `$defs/ApprovalGate`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalGate {
+    pub status: String,
+    pub spec_annotated_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+}
+
+/// `$defs/ReportQuadrants`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportQuadrants {
+    pub proved: Vec<String>,
+    pub tested: Vec<String>,
+    pub assumptions: Vec<String>,
+    pub out_of_scope: Vec<String>,
+}

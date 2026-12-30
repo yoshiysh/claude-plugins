@@ -28,7 +28,7 @@
 
 ## 機能仕様
 
-欠番: SP-FORMALMETHOD-002、SP-FORMALMETHOD-016
+欠番: SP-FORMALMETHOD-002
 
 ### 依頼と結果
 
@@ -242,6 +242,16 @@ formal-method は、次の全てが成り立つならば結果の状態を `完�
 - 保存できなかった記録
 
 formal-method は、停止までに得た判定を結果から除いてはならない。依頼範囲を超えた保証、及び利用者の意図への適合又は対象の実装との一致を、結果に示してはならない。
+
+#### SP-FORMALMETHOD-016 実コード直接検証・2 段階独立確認・4 区分報告
+
+実コードに直接記述した仕様（`kind: "code_contract"`）を検証する場合、formal-method は以下を満たさなければならない。
+
+1. **手法と検証器の選定**: 対象言語（`target_language`）が `rust` のときは `verus`、`typescript` のときは `lemmascript` を選定し、保証を `無界の証明` とする。未対応言語は入力エラーで落とさず、`reason_code: "unsupported-code-language"`（`formalism: null`, `adapter: null`）として `未実行` にする。
+2. **対象不変と隔離実行**: formal-method は対象ファイルを変更してはならない。検証器は隔離環境で実行し、ローカルの検証器を起動しない。
+3. **抜け道の機械的拒否**: `CodeTarget.allowed_assumptions` に明示宣言されていない `admit`・`assume`・`sorry`・`external_body`・未許可公理が検出された検査を `成功` としてはならない（`ProofResult` の `proof_omitted`・`oracle_used`・`axiom_added` として記録する）。
+4. **2 段階・異系統独立確認と呼び出し元観点**: `ReviewPolicy` に従い、計画承認前（`pre_plan`）と証明後（`post_proof`）の段階、および必要な異なるモデル系統数（`min_distinct_model_families`）と呼び出し元観点（`callsite`）の確認結果を契約に記録する。必要な独立確認が揃わない証明を `independently_reviewed_proof` としてはならない。
+5. **4 区分報告と軽量パスの区別**: 結果契約には、数学的証明（`proved`）・テスト確認（`tested`）・前提（`assumptions`）・範囲外（`out_of_scope`）の 4 区分（`report_quadrants`）と保証水準（`assurance_level`）を記録でき、独立レビュー未経由の簡易実行（`unreviewed_tool_proof`）を独立レビュー済み証明（`independently_reviewed_proof`）と区別しなければならない。
 
 ## エラー処理と異常系
 

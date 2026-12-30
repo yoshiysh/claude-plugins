@@ -47,6 +47,8 @@ struct MethodFacts {
     state_space: String,
     certificate: String,
     smt_expressible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_language: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,6 +243,7 @@ fn facts_problem(gap: &Gap) -> Option<(&'static str, String)> {
         &facts.state_space,
         &facts.certificate,
         facts.smt_expressible,
+        facts.target_language.as_deref(),
     );
     match (method_of(reason), gap.handling.kind.as_str()) {
         (Some((formalism, _)), BLOCKED) => Some((

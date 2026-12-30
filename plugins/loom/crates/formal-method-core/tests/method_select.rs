@@ -452,6 +452,15 @@ fn bad_inputs_are_rejected() {
     assert_input_error_value(SUB, &dup);
     dup["properties"] = json!([prop("bad id", "safety", "small", "none", false)]);
     assert_input_error_value(SUB, &dup);
+    dup["properties"] = json!([{
+        "id": "p.empty_lang",
+        "kind": "code_contract",
+        "state_space": "unbounded",
+        "certificate": "none",
+        "smt_expressible": false,
+        "target_language": ""
+    }]);
+    assert_input_error_value(SUB, &dup);
 }
 
 #[test]
@@ -464,5 +473,91 @@ fn every_formalism_in_the_schema_maps_to_an_adapter() {
             formal_method_core::methods::adapter_for_formalism(f).is_some(),
             "{f} に adapter の写像が無い"
         );
+    }
+}
+
+#[test]
+fn code_contract_selects_verus_for_rust_lemmascript_for_typescript_and_unrunnable_for_others() {
+    let input = json!({
+        "properties": [
+            {
+                "id": "p.rust",
+                "kind": "code_contract",
+                "state_space": "unbounded",
+                "certificate": "none",
+                "smt_expressible": true,
+                "target_language": "rust"
+            },
+            {
+                "id": "p.ts",
+                "kind": "code_contract",
+                "state_space": "unbounded",
+                "certificate": "none",
+                "smt_expressible": false,
+                "target_language": "typescript"
+            },
+            {
+                "id": "p.py",
+                "kind": "code_contract",
+                "state_space": "unbounded",
+                "certificate": "none",
+                "smt_expressible": false,
+                "target_language": "python"
+            },
+            {
+                "id": "p.nolang",
+                "kind": "code_contract",
+                "state_space": "unbounded",
+                "certificate": "none",
+                "smt_expressible": false
+            }
+        ]
+    });
+    let out = call(SUB, &input);
+    assert_conforms(&out, "SelectMethodOutput");
+    let sels = out["selections"].as_array().unwrap();
+    assert_eq!(sels.len(), 4);
+
+    assert_eq!(sels[0]["formalism"], json!("verus"));
+    assert_eq!(sels[0]["adapter"], json!("verus"));
+    assert_eq!(sels[0]["guarantee"], json!("無界の証明"));
+    assert_eq!(sels[0]["reason_code"], json!("code-verus"));
+    assert_eq!(sels[0]["advice"], json!([]));
+    assert_eq!(sels[0]["not_chosen"], json!([]));
+
+    assert_eq!(sels[1]["formalism"], json!("lemmascript"));
+    assert_eq!(sels[1]["adapter"], json!("lemmascript"));
+    assert_eq!(sels[1]["guarantee"], json!("無界の証明"));
+    assert_eq!(sels[1]["reason_code"], json!("code-lemmascript"));
+    assert_eq!(sels[1]["advice"], json!([]));
+    assert_eq!(sels[1]["not_chosen"], json!([]));
+
+    for idx in [2, 3] {
+        assert_eq!(sels[idx]["formalism"], Value::Null);
+        assert_eq!(sels[idx]["adapter"], Value::Null);
+        assert_eq!(sels[idx]["guarantee"], Value::Null);
+        assert_eq!(sels[idx]["reason_code"], json!("unsupported-code-language"));
+        assert_eq!(sels[idx]["advice"], json!([]));
+        assert_eq!(sels[idx]["not_chosen"], json!([]));
+    }
+
+    // 境界: state_space / certificate / smt_expressible の値によらず対象言語で決定される
+    for (lang, expected_code) in [("rust", "code-verus"), ("typescript", "code-lemmascript")] {
+        for &size in &SIZES {
+            for &cert in &CERTS {
+                for smt in [false, true] {
+                    assert_eq!(
+                        formal_method_core::methods::reason_for(
+                            "code_contract",
+                            size,
+                            cert,
+                            smt,
+                            Some(lang),
+                        ),
+                        expected_code
+                    );
+                }
+            }
+        }
     }
 }

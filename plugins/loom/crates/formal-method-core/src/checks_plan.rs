@@ -211,7 +211,8 @@ fn selection_facts_defects(pid: &str, s: &Value, chosen: &Value, out: &mut Vec<V
         ));
         return;
     }
-    let code = methods::reason_for(kind, space, cert, smt);
+    let target_language = f.get("target_language").and_then(Value::as_str);
+    let code = methods::reason_for(kind, space, cert, smt, target_language);
     if chosen.get("reason_code").and_then(Value::as_str) != Some(code) {
         out.push(bad(
             "selection-facts-mismatch",
