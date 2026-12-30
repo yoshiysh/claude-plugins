@@ -885,6 +885,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - `allowed_assumptions` は空でなければ `check-model` が欠陥にする。`.spec.lean` は、契約の Lean より先に読まれて意味を変えられるので受けない。補題は証明ファイルに書く。
   - **限界**:
     - 検査するのは `query_ref` の 1 ファイルだけで、受ける範囲の外にある多くの実コードは `unsupported_syntax` になる。
+    - 受ける範囲の書き方でも、変換器が生成した Lean が通らず `unsupported_syntax` になるものがある。Lean・Mathlib と重なる関数の名前、変数に入れたオブジェクトの直値、変数の宣言の直後に `-` で始まる `return` と、停止を示すのに `requires` が要る再帰、相互再帰である。書き換え方の案内の正本は、[verify.sh](../../plugins/loom/containers/lemmascript/verify.sh) が検査の `detail` に出す表示。
     - LemmaScript が TypeScript の意味を正しく Lean に写すことは信頼する。`number` は任意の大きさの整数として扱うので、小数の入力と 2^53 を超える計算は証明の外にある。
     - 配列の範囲外の読みは、TypeScript では `undefined` だが、Lean では、負の添字なら要素 0、長さ以上の添字なら既定値（数なら 0）になる。検査はこれを拒まないので、誤った契約も `成功` になりうる（`b[-1]` を返す本文に `\result === b[0]` を付けると、実物で証明できた）。本文と契約が読む全ての添字が範囲内であることを、`requires`・`ensures` とループの `invariant` で示す必要があり、示してあるかは `fidelity` 観点が見る。
     - 停止は契約の一部として検査する（止まらない `while` は `proof_failed`、止まらない再帰は `unsupported_syntax`）。示すのは、`requires` を満たす入力での、整数として扱った Lean の意味での停止である。

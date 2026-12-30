@@ -22,10 +22,10 @@ def attempt {α : Type} (result what : String) (act : IO α) : Check α := do
   | .ok value => return value
   | .error e => refuse result s!"{what}: {e}"
 
-/-- 区切りや `..` を含む名前は、探索パスの外のファイルを指せる。 -/
+/-- 区切りや `..` を含む名前は、探索パスの外のファイルを指せるので、区切りの文字と `.` 始まりを受けない。 -/
 def isPlainModule : Name → Bool
   | .anonymous => true
-  | .str parent s => isPlainModule parent && s.front.isAlphanum &&
+  | .str parent s => isPlainModule parent && (s.front.isAlphanum || s.front == '_') &&
       s.all fun c => c.isAlphanum || c == '_' || c == '.' || c == '-'
   | .num .. => false
 

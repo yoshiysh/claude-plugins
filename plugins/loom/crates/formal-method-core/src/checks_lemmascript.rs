@@ -40,7 +40,7 @@ pub fn inputs_match(query_ref: &str, input_refs: &[&str]) -> bool {
 /// 引数と生成物の名前に、そのまま使えるか。
 fn is_plain_stem(stem: &str) -> bool {
     !stem.is_empty()
-        && !stem.starts_with('-')
+        && !stem.starts_with(['-', '.'])
         && stem
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
@@ -83,7 +83,7 @@ pub fn check_property<'a>(
         bad(
             "other",
             "lemmascript-file-name",
-            format!("ファイル名 {file_name:?} が、英数字と _ . - だけ（先頭は - 以外）でない"),
+            format!("ファイル名 {file_name:?} が、英数字と _ . - だけ（先頭は - と . 以外）でない"),
         );
     }
 

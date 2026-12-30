@@ -101,7 +101,7 @@ user-invocable: false
       - `#!` で始まる 1 行目（`#![` は除く）。
     - 仕様注釈と証明は書かない（`implement` の役）。コメントと文字列の外に ASCII でない文字があるコードは、固定した版の Verus が異常終了するので受けない。
   - `lemmascript` のモデルは、性質ごとに `query_ref`（検査する `.ts` か `.mts` 1 つ。対象の実コードを変えずに state dir へ写したもの）と `code_target` を持ち、`query_ref` と同じディレクトリに証明ファイルを置く。受ける形の正本は `formal-method-core` の `checks_lemmascript.rs` で、外れれば `check-model` が欠陥で返す。
-    - 証明ファイルの名前は、`query_ref` の `.ts` を落として `.proof.lean` を付けたもの（`fee.ts` なら `fee.proof.lean`、`fee.mts` なら `fee.mts.proof.lean`）。実コードと一緒にある証明を変えずに写す。無ければこの性質を検査できないので、その理由を報告する。ファイル名は英数字と `_`・`.`・`-` だけで、`-` から始めない。
+    - 証明ファイルの名前は、`query_ref` の `.ts` を落として `.proof.lean` を付けたもの（`fee.ts` なら `fee.proof.lean`、`fee.mts` なら `fee.mts.proof.lean`）。実コードと一緒にある証明を変えずに写す。無ければこの性質を検査できないので、その理由を報告する。ファイル名は英数字と `_`・`.`・`-` だけで、`-` と `.` から始めない。
     - `source_files` は `query_ref` の 1 つ、`spec_files` は証明ファイルの 1 つだけにし、どちらも `digest` は写した本文の `sha256:<16 進>` にする。`check-model` には両方の本文を渡す。
     - `entry_symbol` は、対象の関数の名前にする。`//@ ensures` の無い関数は検査できない。
     - `allowed_assumptions` は空にする。標準の公理のほかに依存する証明は `成功` にならない。

@@ -833,6 +833,16 @@ fn check_model_rejects_invalid_lemmascript_property() {
             "lemmascript-file-name",
         ),
         (
+            ". で始まるファイル名",
+            renamed("src/.fee.ts"),
+            "lemmascript-file-name",
+        ),
+        (
+            ".. で始まるファイル名",
+            renamed("src/..fee.ts"),
+            "lemmascript-file-name",
+        ),
+        (
             "名前の無いファイル",
             renamed("src/.ts"),
             "lemmascript-file-name",
@@ -875,7 +885,7 @@ fn check_model_rejects_invalid_lemmascript_property() {
 
 // ---- 実物の image ----
 
-/// `fixtures/lemmascript/<case>/case.json` の `result` は、公理の合否まで決めた最後の値。
+/// `fixtures/lemmascript/<case>/case.json` の `result` は、公理の合否まで決めた最後の値。`detail` は、理由の説明に入る語（省ける）。
 #[test]
 fn real_lemmascript_fixtures_have_the_expected_results() {
     let Some(real) = real_image("lemmascript") else {
@@ -925,6 +935,10 @@ fn real_lemmascript_fixtures_have_the_expected_results() {
         proved += usize::from(want == "proved");
         if got != (verdict, want) {
             wrong.push(format!("{label}: {want} でない: {}", rec["proof"]));
+        }
+        let detail = rec["proof"]["detail"].as_str().unwrap_or_default();
+        if !detail.contains(spec["detail"].as_str().unwrap_or_default()) {
+            wrong.push(format!("{label}: 説明が違う: {detail}"));
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));

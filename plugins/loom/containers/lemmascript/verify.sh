@@ -20,15 +20,24 @@ trap 'rm -rf "$dir"' EXIT
 gen=$dir/gen log=$dir/log
 mkdir "$gen"
 
-# finish <result> [<detail のファイル>]
+# 受ける範囲の TypeScript なのに、変換器が生成した Lean が通らないときに、detail の先頭に付ける。
+GENERATED='受ける範囲の TypeScript だが、生成した Lean が通らない。よくある原因と書き換え方:
+- 関数の名前が Lean か Mathlib の名前と重なる（abs・max など）: 関数の名前を変える
+- オブジェクトの直値を変数に入れている: 直値を直接 return するか、関数の引数に直接渡す
+- 変数の宣言の直後の return が - で始まる（括弧で括っても同じ）: 式を変数に入れてから返す
+Lean の説明:
+'
+hint=
+
+# finish <result> [<detail のファイル>]。hint を detail の先頭に付ける。
 finish() {
   node -e '
-    const [mode, result, file] = process.argv.slice(1);
-    const text = file ? require("fs").readFileSync(file, "utf8").trim() : "";
+    const [hint, mode, result, file] = process.argv.slice(1);
+    const text = file ? hint + require("fs").readFileSync(file, "utf8").trim() : "";
     const report = { result, detail: text ? text.slice(0, 4000) : null };
     if (mode === "--check") report.theorem = null;
     console.log(JSON.stringify(report));
-  ' -- "$mode" "$@"
+  ' -- "$hint" "$mode" "$@"
   [ "$1" = ok ] || exit 1
   exit 0
 }
@@ -59,10 +68,12 @@ generate() {
   echo '{"unread-annotations": "error"}' >lemmascript.json
   step unsupported_syntax refused_subset node "$HERE/subset.mjs" "$file" "$@"
   step unsupported_syntax refused_lsc node "$HERE/tools/dist/lsc.js" gen --backend=lean --config=lemmascript.json "$file"
+  hint=$GENERATED
   for part in types def; do
     [ "$part" = types ] && [ ! -e "$stem.types.lean" ] && continue
     step unsupported_syntax refused_lean lean -o "$gen/$stem.$part.olean" "$stem.$part.lean"
   done
+  hint=
 }
 
 mode=${1:-}

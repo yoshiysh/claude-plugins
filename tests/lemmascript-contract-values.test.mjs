@@ -38,6 +38,7 @@ const INPUTS = {
   mts: {
     shippingCost: pairs([0, 1, 999, 1000, 2500], [true, false]).map(([grams, express]) => [{ grams, express }]),
   },
+  'underscore-file-name': { clamp: pairs(range(-3, 6), [[0, 0], [-2, 4], [3, 5]]).map(([x, bounds]) => [x, ...bounds]) },
   records: {
     movePoint: pairs([{ x: 1, y: 2, visible: true }, { x: -3, y: 0, visible: false }], range(-3, 3)),
     firstX: [[{ points: [{ x: -2, y: 5, visible: true }, { x: 4, y: 0, visible: false }], name: '' }]],
