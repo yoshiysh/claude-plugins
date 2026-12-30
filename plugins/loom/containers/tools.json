@@ -77,5 +77,18 @@
         "sha256": "28778784f8f4e8d842a027ceabc8afd3493d0ce49494c8a7dfe960a7556be0e9"
       }
     }
+  },
+  "verus": {
+    "version": "0.2026.12.27.fb52791",
+    "archives": {
+      "arm64": {
+        "url": "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.27.fb52791/verus-0.2026.12.27.fb52791-arm64-linux.zip",
+        "sha256": "ddbe77ddad5d4b790c0cad567b45a1445baab3bc12335178791467f7e223f7a2"
+      },
+      "amd64": {
+        "url": "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.27.fb52791/verus-0.2026.12.27.fb52791-x86-linux.zip",
+        "sha256": "5ba9497f2f90cf652b3aced4b5cb259cac6345b69f47c4c704c6a8702e78ac75"
+      }
+    }
   }
 }

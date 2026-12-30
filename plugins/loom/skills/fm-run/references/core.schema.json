@@ -285,6 +285,7 @@
                     "config_ref": { "$ref": "#/$defs/Ref" },
                     "extra_refs": { "type": "array", "items": { "$ref": "#/$defs/Ref" } },
                     "isabelle": { "$ref": "#/$defs/IsabelleTarget" },
+                    "code_target": { "$ref": "#/$defs/CodeTarget" },
                     "sanity": {
                       "type": "array",
                       "items": {

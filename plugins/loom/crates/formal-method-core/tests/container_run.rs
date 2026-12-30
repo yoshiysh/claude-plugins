@@ -703,17 +703,17 @@ fn an_image_is_built_only_when_it_is_absent() {
 #[test]
 fn every_tool_has_its_own_image() {
     let lean = json!({ "adapter": "lean" });
-    let [z3, tlc, alloy, clingo] =
-        ["z3", "tlc", "alloy", "clingo"].map(|id| json!({ "adapter": id }));
+    let [z3, tlc, alloy, clingo, verus] =
+        ["z3", "tlc", "alloy", "clingo", "verus"].map(|id| json!({ "adapter": id }));
     let pinned = json!({ "adapter": "lean", "version": version_of("lean") });
     let evidence = json!({ "adapter": "check-evidence" });
     assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
-    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc, &alloy, &clingo]
+    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc, &alloy, &clingo, &verus]
         .map(fingerprint_of)
         .into_iter()
         .chain([fingerprint().to_string()])
         .collect();
-    assert_eq!(prints.len(), 7, "{prints:?}");
+    assert_eq!(prints.len(), 8, "{prints:?}");
 
     let dir = temp_path("prepare-each");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "")
@@ -728,6 +728,7 @@ fn every_tool_has_its_own_image() {
         (&tlc, true),
         (&alloy, true),
         (&clingo, true),
+        (&verus, true),
     ] {
         for built in [first, false] {
             let out = prepare(input, &rt.envs());
@@ -769,6 +770,7 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         ("tlc", version_of("tlc"), &[]),
         ("alloy", version_of("alloy"), &[]),
         ("clingo", version_of("clingo"), &[]),
+        ("verus", version_of("verus"), &[]),
     ] {
         let input = json!({ "adapter": adapter, "version": version }).to_string();
         let o = run_with(&["prepare-image"], &input, &rt.envs());
@@ -778,7 +780,8 @@ fn prepare_image_refuses_a_version_it_has_no_image_for() {
         }
         assert_eq!(rt.calls(), [""; 0], "{input}");
     }
-    for adapter in ["verus", "lemmascript"] {
+    {
+        let adapter = "lemmascript";
         let input = json!({ "adapter": adapter }).to_string();
         let o = run_with(&["prepare-image"], &input, &rt.envs());
         assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);

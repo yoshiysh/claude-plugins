@@ -7,6 +7,7 @@ use crate::adapter_alloy::{AlloyAdapter, AlloyJob};
 use crate::adapter_clingo::{ClingoAdapter, ClingoJob};
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_lean::{LeanAdapter, LeanJob};
+use crate::adapter_verus::{VerusAdapter, VerusJob};
 use crate::adapter_z3::Z3Adapter;
 use crate::container::ContainerRun;
 use crate::verdict::End;
@@ -47,6 +48,7 @@ pub enum ToolJob {
     Clingo(ClingoJob),
     Lean(LeanJob),
     Isabelle(IsabelleJob),
+    Verus(VerusJob),
 }
 
 impl ToolJob {
@@ -57,6 +59,7 @@ impl ToolJob {
             Self::Clingo(j) => &j.work_dir,
             Self::Lean(j) => &j.work_dir,
             Self::Isabelle(j) => &j.work_dir,
+            Self::Verus(j) => &j.work_dir,
         }
     }
 }
@@ -279,6 +282,7 @@ impl AdapterRegistry {
         reg.register(Arc::new(ClingoAdapter));
         reg.register(Arc::new(LeanAdapter));
         reg.register(Arc::new(IsabelleAdapter));
+        reg.register(Arc::new(VerusAdapter));
         reg
     }
 

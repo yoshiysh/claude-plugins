@@ -5,7 +5,8 @@
 use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
 use crate::methods::{
-    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3,
+    ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_VERUS,
+    ADAPTER_Z3,
 };
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
@@ -39,6 +40,7 @@ const TLC_DOCKERFILE: &str = include_str!("../../../containers/tlc/Dockerfile");
 const ALLOY_DOCKERFILE: &str = include_str!("../../../containers/alloy/Dockerfile");
 const CLINGO_DOCKERFILE: &str = include_str!("../../../containers/clingo/Dockerfile");
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
+const VERUS_DOCKERFILE: &str = include_str!("../../../containers/verus/Dockerfile");
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
 /// check-evidence のソース。build の context の `check-evidence/src` に置く。
@@ -118,6 +120,7 @@ impl Materials {
             ADAPTER_ALLOY => single(ADAPTER_ALLOY, ALLOY_DOCKERFILE, 3),
             ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
+            ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -1058,6 +1061,7 @@ mod tests {
             ADAPTER_ALLOY,
             ADAPTER_CLINGO,
             ADAPTER_ISABELLE,
+            ADAPTER_VERUS,
             CHECK_EVIDENCE,
         ]
         .map(|tool| Materials::of(tool, None));

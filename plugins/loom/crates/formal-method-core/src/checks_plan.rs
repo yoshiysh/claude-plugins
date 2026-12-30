@@ -671,7 +671,12 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 }
             }
         }
-        if [methods::ADAPTER_ALLOY, methods::ADAPTER_CLINGO].contains(&adapter)
+        if [
+            methods::ADAPTER_ALLOY,
+            methods::ADAPTER_CLINGO,
+            methods::ADAPTER_VERUS,
+        ]
+        .contains(&adapter)
             && let Some(mp) = mps.get(tid)
             && sole_input_ref(c) != Some(mp.query_ref.as_str())
         {

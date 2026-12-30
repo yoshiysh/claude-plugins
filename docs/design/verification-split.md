@@ -861,9 +861,9 @@ image の入口の script は、道具を始める直前に「始めた」記録
 ### 契約と不変条件（`core.schema.json`）
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
-- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言された外部前提を除き、`admit` / `assume` / `sorry` / `#[verifier::external_body]` / 未許可公理の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。証明の失敗（`proof_failed`）は反例と区別する。
+- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言された外部前提を除き、`admit` / `assume` / `sorry` / `#[verifier::external_body]` / 未許可公理の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。Verus の検証条件違反（`errors > 0`）は `proof_failed` かつ `反例` として記録し、VIR 変換エラー（`unsupported_syntax`）や証明省略・未宣言仮定の `実行失敗` と区別する。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
-- **`CodeTarget` の配置**: `$defs/CodeTarget` をどの契約ファイルに載せるか（`ContractModel` の性質への埋め込みか独立欄か）は、最初のアダプタ実装である P2（#574）で確定する。
+- **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
 ### 段階別の実現範囲（P1〜P6）
@@ -873,7 +873,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 段階 | 実現する範囲 |
 |---|---|
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
-| P2（#574） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の契約上の配置確定 |
+| P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
 | P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
