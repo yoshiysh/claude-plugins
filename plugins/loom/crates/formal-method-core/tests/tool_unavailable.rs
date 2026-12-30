@@ -289,7 +289,7 @@ fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
 
 #[cfg(unix)]
 #[test]
-fn verus_and_lemmascript_checks_are_recorded_as_not_run_until_images_exist() {
+fn verus_and_lemmascript_checks_are_recorded_as_not_run_without_an_image() {
     let dir = temp_dir("code-adapters");
     write_plan(
         &dir,

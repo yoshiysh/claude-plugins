@@ -239,6 +239,9 @@ pub struct SkeletonProperty {
     /// isabelle-hol の対象定理と入力版。`files` を検査の `input_refs` に写す。
     #[serde(default)]
     pub isabelle: Option<IsabelleTarget>,
+    /// 実コード直接検証（verus / lemmascript）の対象仕様。
+    #[serde(default)]
+    pub code_target: Option<CodeTarget>,
     pub sanity: Vec<SanityQuery>,
 }
 

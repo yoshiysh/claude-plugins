@@ -1,4 +1,4 @@
-//! #340: `probe-tools`。検証器（z3・TLC・Alloy・clingo・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
+//! #340: `probe-tools`。検証器（z3・TLC・Alloy・clingo・Lean・Isabelle・Verus）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
 //! 環境（PATH・HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行環境で全経路を確かめる。
 //! どの検証器も image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
 #![cfg(unix)]

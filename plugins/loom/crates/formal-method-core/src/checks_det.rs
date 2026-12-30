@@ -24,7 +24,7 @@ struct CheckEndItem {
     id: String,
     kind: String,
     end: End,
-    /// 証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
+    /// 証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
     #[serde(default)]
     proof: Option<ProofIn>,
     #[serde(default)]

@@ -285,6 +285,7 @@
                     "config_ref": { "$ref": "#/$defs/Ref" },
                     "extra_refs": { "type": "array", "items": { "$ref": "#/$defs/Ref" } },
                     "isabelle": { "$ref": "#/$defs/IsabelleTarget" },
+                    "code_target": { "$ref": "#/$defs/CodeTarget" },
                     "sanity": {
                       "type": "array",
                       "items": {
@@ -1592,7 +1593,7 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "description": "検査ごとに id・kind・end。証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved と、反例のある proof_failed では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved と、反例のある proof_failed では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },
@@ -1750,7 +1751,7 @@
             "additionalProperties": false
           }
         },
-        "entry_symbol": { "type": "string", "minLength": 1 },
+        "entry_symbol": { "description": "検証する関数。verus では、検査するファイルを crate の根とした path（ファイルの直下なら calc_fee、中の mod shipping にあれば shipping::calc_fee）", "type": "string", "minLength": 1 },
         "spec_files": {
           "type": "array",
           "items": {
@@ -1761,7 +1762,7 @@
           }
         },
         "allowed_assumptions": {
-          "description": "明示宣言された外部前提の識別子。宣言外の admit / assume / sorry / external_body は機械的に拒否する",
+          "description": "明示宣言された外部前提の識別子。宣言外の前提は機械的に拒否する。admit / sorry は宣言しても拒否する。verus では assume か、前提にする関数の名前。verus の関数は path でなく最後の名前で照らすので、同じ名前の関数は全て許される",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
@@ -1919,7 +1920,7 @@
       "additionalProperties": false
     },
     "ProofResult": {
-      "description": "証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、proof_failed は証明の失敗（補題では、反例があること）、vacuous_premise は前提が決して成り立たず何も示していないこと（z3 だけ）、no_evidence は証明の根拠が無いか読めないこと",
+      "description": "証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、proof_failed は証明の失敗（補題では、反例があること）、vacuous_premise は前提が決して成り立たず何も示していないこと（z3 だけ）、no_evidence は証明の根拠が無いか読めないこと",
       "enum": [
         "proved", "theorem_missing", "statement_mismatch", "proof_omitted", "oracle_used", "axiom_added",
         "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "vacuous_premise",
@@ -1927,7 +1928,7 @@
       ]
     },
     "ProofReport": {
-      "description": "証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。z3 の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem・statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
+      "description": "証明する検査（isabelle・lean・verus、ポテンシャルの候補と補題の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。z3 の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem は isabelle・lean・verus だけ（verus は entry_symbol）、statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
       "type": "object",
       "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
       "properties": {
@@ -1938,7 +1939,7 @@
         "statement": { "type": ["string", "null"] },
         "target_digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Digest" }] },
         "tool_version": { "type": ["string", "null"] },
-        "receipt": { "description": "検証器が返した根拠の文。isabelle は検査用の theory が書いた結果、lean は対象が使う公理の文", "type": ["string", "null"] }
+        "receipt": { "description": "検証器が返した根拠の文。isabelle は検査用の theory が書いた結果、lean は対象が使う公理の文、verus はファイル全体の件数（verified と errors）", "type": ["string", "null"] }
       },
       "additionalProperties": false
     },

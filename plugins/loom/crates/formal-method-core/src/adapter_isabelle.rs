@@ -117,7 +117,7 @@ impl Rejection {
     }
 }
 
-/// `$defs/ProofReport`。証明する検査（Isabelle・Lean、ポテンシャルの候補と補題の z3）の記録に残す、対象と結果の対応。
+/// `$defs/ProofReport`。証明する検査（Isabelle・Lean・Verus、ポテンシャルの候補と補題の z3）の記録に残す、対象と結果の対応。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProofReport {
     pub result: ProofResult,

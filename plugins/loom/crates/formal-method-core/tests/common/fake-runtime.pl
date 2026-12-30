@@ -118,7 +118,7 @@ sub build {
 # image の（道具, 指紋, 版）。無ければ空。
 sub image_of {
     my ($name) = @_;
-    my ($tool, $tag) = $name =~ /^loom-(z3|tlc|alloy|clingo|isabelle|lean|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
+    my ($tool, $tag) = $name =~ /^loom-(z3|tlc|alloy|clingo|isabelle|lean|verus|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
     my $table = conf('images');
     unless (defined $table) {
         my ($version) = conf('versions', '') =~ /^\Q$tool\E (\S+)$/m or bad("conf/versions に $tool の版が無い");

@@ -26,6 +26,7 @@ user-invocable: false
 | 入力（許可） | alloy の `.als`（`out/plan.json` の検査の `input_refs` が参照するもの） | Alloy が読むモデル（`fidelity` 観点） |
 | 入力（許可） | asp の `.lp`（`out/plan.json` の検査の `input_refs` が参照するもの） | clingo が読む事実と規則（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
+| 入力（許可） | verus の `.rs`（`out/plan.json` の検査の `input_refs` が参照するもの） | Verus が読む実コードと仕様注釈（`fidelity` 観点） |
 | 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
@@ -45,7 +46,7 @@ user-invocable: false
 | `aspect` | 主な入力契約 | 確認する点 |
 |---|---|---|
 | `extraction` | `request`, `manifest`, `inventory`, 対象ファイル | 要求・目標・状態・制約の洗い出し漏れ（`omission`）・過剰追加（`addition`）・行範囲不一致・`formalizable: false` の妥当性・書かれている遷移や条件を問いに変えた箇所。下の診断と前の run の点 |
-| `fidelity` | `request`, `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`.als`、`.lp`、`ROOT`・`.thy`、`.lean`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
+| `fidelity` | `request`, `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`.als`、`.lp`、`ROOT`・`.thy`、`.lean`、`.rs`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
 | `composition` | `request`, `models`, `partitions`, `checks`, query（`.smt2`） | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
 | `nonformal` | `request`, `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
 
@@ -64,6 +65,7 @@ user-invocable: false
 - **smt-lib のポテンシャルの候補**（性質が `potential` を持つもの）: `state_machine` に出典の遷移の漏れが無く（外した遷移は、対応表の `範囲外` の理由が妥当か）、`initial_condition` と `potential.bound` が出典の初期状態と上界に合うこと（義務はモデルから機械が作るので、モデルに無い遷移や違う上界は検査に現れないため）。
 - **isabelle-hol**: 定理の `statement` の前提と結論が出典の条項に対応し、出典に無い前提・両立しない前提（空虚な仮定）が無いこと（isabelle の検査には sanity が無く、空虚な前提でも `成功` になるため）。
 - **lean4**: 対象定理の命題（Lean が読んだ形は検査の記録の `proof.statement`）と、命題が使う `.lean` の定義が出典の条項に対応し、出典に無い前提・両立しない前提が無いこと（lean の検査にも sanity が無いため）。
+- **verus**: 対象の関数の `requires`・`ensures` が出典の条項に対応し、出典に無い前提・両立しない前提が無く、`ensures` が弱すぎないこと。`allowed_assumptions` の前提が妥当で、検査した `.rs` が対象の実コードと同じであること（verus の検査にも sanity が無く、仕様が空でも `成功` になるため）。
 - **alloy**: `alloy_check` の `assert` と `alloy_premise` の `pred` が出典の性質とその前提を写し、`sig`・多重度・`fact` が出典に無い形で構造を狭めていないこと（式の意味は機械が照らさず、変異も無いため）。
 - **asp**: `.lp` の事実の一覧（漏れと余分）・規則・`clingo_example` の違反の例が出典と合い、例が、違反に至る経路のうち書き誤りの起きやすいもの（繰り返したどる規則など）を通ること（機械が確かめるのは、例の通る 1 つの経路で違反が起きることだけのため）。
 - **tla+**: 次の点を見る。どれが外れても、TLC は出典と違うものを検査して `成功` になりうる。`tla_property` と cfg の名前の対応は `check-model` が照らすので、ここでは見ない。

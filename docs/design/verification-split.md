@@ -685,6 +685,7 @@ fm-run ─→ formal-method-core ─┬─→ z3
                               ├─→ clingo
                               ├─→ Lean（版ごとに image を分ける）
                               ├─→ Isabelle
+                              ├─→ Verus
 goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 ```
 
@@ -708,6 +709,7 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 | Lean | `debian:trixie-slim` | 公式の Linux の配布物から、証明の確認に要らないものを外す | 公式の対応環境は [glibc 2.26 以上（x86-64）・2.27 以上（aarch64）](https://lean-lang.org/doc/reference/latest/platforms/)。musl 版は [提供しない判断](https://github.com/leanprover/lean4/issues/2931)。`debian:trixie-slim` の glibc は 2.41（実測） |
 | check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
+| Verus | `rust:1.100.1-slim-trixie` | 公式の [Linux のアーカイブ](https://github.com/verus-lang/verus/releases) を展開する | Verus は、ビルドに使った版の Rust の toolchain（`librustc_driver` と rustup）が無いと動かない。固定した Verus の `version.json` が示す版が 1.100.1 なので、ベースの版は Verus の版と一緒に変える |
 
 - **ベースより中身を削る**: `debian:trixie-slim` は圧縮後で約 29 MB（amd64）。Lean と Isabelle は展開後に GB の単位になるので、ベースを Alpine に替えても差は小さい。
 - **TLC の Java の module**: image は 44.8 MB になった（圧縮された layer の合計。実測）。`tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。この組を入れる。
@@ -778,7 +780,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | [Alloy](#alloy-の実行) と [clingo](#clingo-の実行) を足す | 実物の Alloy と clingo で、正しいモデルが `成功`、反例のあるモデルが `反例` になり、前提の矛盾・構文の誤りが `成功` にならない |
 
-検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
+検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo`・`make test-verus` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
 
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 
@@ -861,19 +863,28 @@ image の入口の script は、道具を始める直前に「始めた」記録
 ### 契約と不変条件（`core.schema.json`）
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
-- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言された外部前提を除き、`admit` / `assume` / `sorry` / `#[verifier::external_body]` / 未許可公理の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。証明の失敗（`proof_failed`）は反例と区別する。
+- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。Verus で前提とみなす書き方の正本は `checks_verus.rs` の `detect_loophole`。
+  - 宣言が 1 つも無ければ Verus の `--no-cheating` も付け、Verus 自身にも拒ませる。宣言があるときは付けられず、`#[verus::trusted]` の付いた前提は `--no-cheating` でも通るので、字句の検出だけで足りるようにする。
+  - 危険な属性を挙げると挙げ漏れが `成功` になるので、Verus の属性は、答えを変えないと実物で確かめた名前（`HARMLESS`）だけを許し、ほかは宣言しても拒否する。`external` で始まる属性は、付いた関数の名前を宣言すれば許す。版を変えたら `make test-verus` で確かめ直す。
+  - 字句の検出は本文を展開しない。マクロは属性の `#` や関数の名前を呼び出し側から受け取れ、前提が何に付くかを字句から決められないので、マクロを定義する本文では Verus の属性と `axiom`・`assume_specification`・`external` 系をどれも許さない。展開後の名前が全て本文の字句にあることを頼りにするので、名前をつなげて作る `${concat(…)}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!` も拒否する。1 行目が `#!` で始まり `#![` でない本文も、rustc が読み飛ばす範囲とコメントの範囲がずれるので拒否する。
+  - **限界**: 宣言と照らすのは関数の path でなく最後の名前なので、`a::fee` のつもりの宣言は `b::fee` の前提も許す。vstd など外の crate が置く前提は見ない（検証しない関数を作る vstd の `exec_spec_unverified!` だけは拒否する）。
+- **Verus の判定**: `成功` は、終了コード 0・`success`・`errors` が 0 で、`entry_symbol` の関数の項目が JSON の `function-breakdown` に `exec` か `proof` としてあり、その全てが成功しているときだけ付ける。ファイル全体の件数だけでは、対象が `verus!` の外にあるときや綴り違いのときに、別の関数の成功を対象の証明と取り違えるためである。再帰する `spec fn` も停止の検査だけで項目に載るが、契約の証明ではないので数えない。
+  - `entry_symbol` は、検査するファイルを crate の根とした関数の path（例: ファイルの直下なら `calc_fee`、中の `mod shipping` にあれば `shipping::calc_fee`）。
+  - 検証条件を証明できない（`errors` が 1 以上）ときは `実行失敗` の `proof_failed` で、`反例` にしない。Verus が返すのは件数と箇所だけで、反する入力を返さない。正しい性質でも、証明の手掛かりが足りなければ同じ結果になる（再帰関数の展開が要る `f(9) == 9` で `errors` が 1 になった。0.2026.12.27 の実測）。
+  - 構文・型の誤りと、Verus が扱えない機能は `unsupported_syntax`。
+  - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止を示せない関数は扱えない（それを許す属性 `exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので拒否する）。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
-- **`CodeTarget` の配置**: `$defs/CodeTarget` をどの契約ファイルに載せるか（`ContractModel` の性質への埋め込みか独立欄か）は、最初のアダプタ実装である P2（#574）で確定する。
+- **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
 ### 段階別の実現範囲（P1〜P6）
 
-本節の目標設計は親 Issue #572 の段階に沿って実装する。P1 完了時点では、`verus`・`lemmascript` は `tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
+本節の目標設計は親 Issue #572 の段階に沿って実装する。image の無い段階の `lemmascript` は、`tools::ALL` に含まれるため `probe-tools` / `run-checks` で理由付き `未実行` になり、`prepare-image` は image 未実装エラーを返す。
 
 | 段階 | 実現する範囲 |
 |---|---|
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
-| P2（#574） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の契約上の配置確定 |
+| P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575） | LemmaScript → Lean 4 コンテナと `adapter_lemmascript.rs` / `checks_lemmascript.rs` |
 | P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
