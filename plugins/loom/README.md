@@ -278,20 +278,20 @@ impl の設計（`out/design/design.json`）を test の段より先に作って
 | 周の終わり | `next` が処理する | `begin` が `round_end_pending` を返したら `next --advance-only` |
 | 子の質問 | `next` が `stop: needs_input` と `halted_skill` を返す | `begin`・`resume`・`record` が `class: question` と同じ `halted_skill` を返す |
 | 回答の後 | `next` が同じ手を返す。子が complete なら確定して次の手を返す | `record` で同じ手を確定する |
-| 文書の段の保存 | prd・spec の段が合格するたびに、次へ進む前に create.md の「通し」の 6（保存・事後報告・`open_tbd` の控え） | 段が合格するたびに `finalize`。忘れて次の手を `begin` すると `needs_finalize` で拒否する（最後の段では run が終わるので、この拒否は出ない） |
+| 文書の段の保存 | prd・spec の段が合格するたびに、次へ進む前に create.md の「通し」の 6（保存・事後報告・`open_tbd` の控え） | 段が合格するたびに `finalize`。忘れて次の手を `begin` すると `needs_finalize` で拒否する（最後の段が合格して run が完了した後は、この拒否は出ない） |
 | 手の間の版の変更 | `record-hand` は記録時の版で受ける。`next` は変わった版で手を選び直す（test の手 2 の間に仕様が変わると、手 1 を開き直す） | 開始時の版に結ぶ。`resume`・`record` は `stale`。`begin` は、今決まる手が開始した手と同じなら `stale`、別の手なら `conflict`。元に戻せば同じ手を確定できる |
 
 #### 通常の口との比較の範囲
 
 同じ run を両方の口で同じ固定の応答で流し、指摘・手・周・差し戻し先・証拠・起動数・停止が一致することを確かめています。対象は次のとおりです。
-- create: 通し、反例、境界値の欠落、implement の質問の再開、手の間の版の変更、prd の差し戻し
+- create: test・impl の段の通し、反例、境界値の欠落、implement の質問の再開、手の間の版の変更と、prd・spec の段の通し（prd の差し戻しを含む）
 - fix: analyze の段
 - review: check の段
 
 確かめていない範囲:
 
 - 応答は固定です。実モデルの役の判断の質、問いの文の適否、起動数・費用・時間は測っていません。#365 の実モデルでの実測とは別です。
-- spec の段の差し戻しは、両方の口で比べていません。
+- create の prd から impl までを 1 つの run で続けた場合と、spec の段の差し戻しは、両方の口で比べていません。
 - fix は analyze の段まで、review は `--no-exec` の LLM の手だけです。probe の手は `single-hand` が流さないので比べていません。
 - 質問は implement の試行上限の問いだけです。flow や triage の検査の直しの上限による `needs_input` は問いを持たないので、どちらの口も質問として返しません。この停止の扱いは比べていません。
 - 担い手の分離は `--actor` の識別子の比較だけです。

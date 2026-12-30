@@ -307,11 +307,11 @@ function reviewBoard(t) {
   return s
 }
 const SPEC_DEFECT = { id: 'F1', severity: 'high', layer: 'spec', claim: '仕様が PRD より多い返金を許す', path: 'docs/specifications/refund.md', quote: 'SPEC-1: 返金は 1 件の注文につき 2 回まで行う。' }
-const reviewWork = (s, h, { findings }) => handWork(s, h, { findings })
+const checkWork = (s, h, { findings }) => handWork(s, h, { findings })
 
 test('レビュー（review の check）: 両方の口で同じ層つきの指摘を報告し、直さずに 1 周で complete になる', async (t) => {
   const findingsOf = (h) => (h.method === 'llm' ? [SPEC_DEFECT] : [])
-  const { ta } = await compare(t, { board: reviewBoard, work: reviewWork, opts: { findingsOf } })
+  const { ta } = await compare(t, { board: reviewBoard, work: checkWork, opts: { findingsOf } })
   assert.equal(ta.stop, 'complete')
   assert.deepEqual(ta.visits, ['check:e1:r1'])
   assert.deepEqual(ta.rounds, { check: 1 })
