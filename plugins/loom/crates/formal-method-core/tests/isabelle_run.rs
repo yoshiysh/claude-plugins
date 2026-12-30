@@ -552,7 +552,6 @@ fn the_proof_results_are_the_ones_in_the_schema() {
         UnsupportedSyntax,
         ProofFailed,
         VacuousPremise,
-        LibraryMissing,
         NoEvidence,
         Timeout,
         NotFinished,

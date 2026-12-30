@@ -1,32 +1,39 @@
 //! LemmaScript（TypeScript → Lean 4 実コード直接検証）の adapter（P3 #575）。
 //!
-//! 1 つの `.ts` を image の `verify.sh` に検査させ、終了コード・JSON の出力・抜け道の検出（`checks_lemmascript`）から判定する。
+//! 証明ファイルは、elaborate の中で任意の処理を実行でき、olean も標準出力も偽造できる。そこで、証明を olean にする起動と、
+//! その olean を検査する起動を、コンテナと作業ディレクトリごと分ける（続けて流すのは `lemmascript_run`）。
+//! `成功` は検査の返答だけから決め、elaborate の返答は失敗の理由にだけ使う。
 //! 証明の失敗は、手掛かりが足りないだけの正しい性質でも起きるので `反例` にしない。
-//! 成功には、対象の関数の定理の名前と、それが依存する公理の返答を求める。今の `verify.sh` はそれを出さないので、`成功` にならない。
 
 use crate::adapter_isabelle::{
     DETAIL_MAX_CHARS, ProofReport, ProofResult, ended, unfinished, unproved_end,
 };
-use crate::checks_lemmascript::{Loophole, Target, detect_loophole};
+use crate::checks_lemmascript::Target;
 use crate::methods::ADAPTER_LEMMASCRIPT;
 use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter, ToolJob, fresh_work_dir};
 use crate::storage::sha256_bytes;
 use crate::verdict::End;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const STANDARD_LEAN_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 const SORRY_AXIOM: &str = "sorryAx";
+/// 検査に渡す証明の olean の大きさの上限。
+const OLEAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 実行してよいと確かめた対象。
 #[derive(Debug, Clone)]
 pub struct Admitted {
-    pub entry_symbol: String,
-    pub source: String,
-    pub allowed_assumptions: Vec<String>,
-    pub target_digest: String,
+    entry_symbol: String,
+    stem: String,
+    file_name: String,
+    source: String,
+    proof: String,
+    target_digest: String,
 }
 
 impl Admitted {
@@ -34,136 +41,282 @@ impl Admitted {
         let key = json!([
             model_id,
             property,
+            target.file_name,
             target.source,
-            target.allowed_assumptions
+            target.proof
         ])
         .to_string();
         Self {
             entry_symbol: target.entry_symbol.to_string(),
+            stem: target.stem.to_string(),
+            file_name: target.file_name.to_string(),
             source: target.source.to_string(),
-            allowed_assumptions: target.allowed_assumptions.clone(),
+            proof: target.proof.to_string(),
             target_digest: sha256_bytes(key.as_bytes()),
         }
     }
+
+    pub fn target_digest(&self) -> &str {
+        &self.target_digest
+    }
+
+    fn olean(&self) -> String {
+        format!("{}.proof.olean", self.stem)
+    }
 }
 
-/// 1 回の LemmaScript 実行の入力。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Elaborate,
+    Check,
+}
+
+/// 1 回の起動の入力。
 #[derive(Debug, Clone)]
 pub struct LemmaScriptJob {
+    /// この起動だけに見せる場所。もう一方の起動の場所とは親だけを共有する。
     pub work_dir: PathBuf,
-    file: PathBuf,
+    step: Step,
     tool_version: String,
     admitted: Admitted,
 }
 
-/// 新しい作業ディレクトリに検証対象の `.ts` ファイルを配置する。
-pub fn stage(
-    work_dir: &Path,
-    admitted: Admitted,
-    tool_version: &str,
-) -> Result<LemmaScriptJob, String> {
-    let fail = |e: std::io::Error| format!("LemmaScript の作業ディレクトリを作れない: {e}");
-    let work_dir = fresh_work_dir(work_dir).map_err(fail)?;
-    let file = work_dir.join("target.ts");
-    fs::write(&file, &admitted.source).map_err(fail)?;
+fn unwritable(e: std::io::Error) -> String {
+    format!("LemmaScript の作業ディレクトリを作れない: {e}")
+}
+
+/// `dir` の下に、証明を olean にする起動の場所を作り、`.ts` と証明ファイルを置く。
+pub fn stage(dir: &Path, admitted: Admitted, tool_version: &str) -> Result<LemmaScriptJob, String> {
+    let dir = fresh_work_dir(dir).map_err(unwritable)?;
+    let work_dir = fresh_work_dir(&dir.join("elaborate")).map_err(unwritable)?;
+    fs::write(work_dir.join(&admitted.file_name), &admitted.source).map_err(unwritable)?;
+    let proof = format!("{}.proof.lean", admitted.stem);
+    fs::write(work_dir.join(proof), &admitted.proof).map_err(unwritable)?;
     Ok(LemmaScriptJob {
         work_dir,
-        file,
+        step: Step::Elaborate,
         tool_version: tool_version.to_string(),
         admitted,
     })
 }
 
+impl LemmaScriptJob {
+    /// 証明の側が作った olean の中身。通常ファイルでないか、上限より大きければ、その理由。
+    pub(crate) fn read_olean(&self) -> Result<Vec<u8>, String> {
+        let name = self.admitted.olean();
+        let path = self.work_dir.join(&name);
+        let unread = |e: std::io::Error| format!("証明の {name} を読めない: {e}");
+        // symlink を辿らず、FIFO を開いて待たないよう、開く前に種類を見る
+        let meta = fs::symlink_metadata(&path).map_err(unread)?;
+        if !meta.is_file() {
+            return Err(format!("証明の {name} が通常ファイルでない"));
+        }
+        let mut olean = Vec::new();
+        fs::File::open(&path)
+            .and_then(|f| f.take(OLEAN_MAX_BYTES + 1).read_to_end(&mut olean))
+            .map_err(unread)?;
+        if olean.len() as u64 > OLEAN_MAX_BYTES {
+            return Err(format!(
+                "証明の {name} が上限の {OLEAN_MAX_BYTES} bytes より大きい"
+            ));
+        }
+        Ok(olean)
+    }
+
+    /// 検査する起動の場所を新しく作る。証明の側から渡すのは `olean` だけで、`.ts` は承認した本文を置き直す。
+    pub(crate) fn stage_check(&self, olean: &[u8]) -> Result<Self, String> {
+        let work_dir =
+            fresh_work_dir(&self.work_dir.with_file_name("check")).map_err(unwritable)?;
+        let admitted = &self.admitted;
+        fs::write(work_dir.join(&admitted.file_name), &admitted.source).map_err(unwritable)?;
+        fs::write(work_dir.join(admitted.olean()), olean).map_err(unwritable)?;
+        Ok(Self {
+            work_dir,
+            step: Step::Check,
+            ..self.clone()
+        })
+    }
+
+    pub(crate) fn report(&self, judged: Judged) -> ProofReport {
+        ProofReport {
+            result: judged.result,
+            detail: judged.detail,
+            session: None,
+            theorem: Some(self.admitted.entry_symbol.clone()),
+            statement: judged.theorem.as_ref().map(|t| t.statement.clone()),
+            target_digest: Some(self.admitted.target_digest.clone()),
+            tool_version: Some(self.tool_version.clone()),
+            receipt: judged
+                .theorem
+                .map(|t| format!("theorem={}, axioms=[{}]", t.name, t.axioms.join(", "))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Elaboration {
+    Ok,
+    UnsupportedSyntax,
+    ProofFailed,
+}
+
+/// `verify.sh --elaborate` の標準出力（JSON 1 つ）。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElaborateReport {
+    result: Elaboration,
+    /// `deserialize_with` は、欄が欠けた出力を拒むため。
+    #[serde(deserialize_with = "Option::deserialize")]
+    detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckResult {
+    /// 命題が契約と一致し、kernel が証明を受けた。公理の合否は含まない。
+    Checked,
+    UnsupportedSyntax,
+    InvalidTarget,
+    TheoremMissing,
+    StatementMismatch,
+    ProofFailed,
+    NoEvidence,
+}
+
 /// `verify.sh --check` の標準出力（JSON 1 つ）。
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Report {
-    errors: u64,
-    unsupported_syntax: bool,
-    /// 生成された Lean が import するライブラリが image に無く、Lean を起動していない。
-    missing_library: bool,
-    has_sorry: bool,
-    error_message: Option<String>,
-    /// 証明された対象の定理。調べていなければ無い。
+struct CheckReport {
+    result: CheckResult,
+    #[serde(deserialize_with = "Option::deserialize")]
+    detail: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     theorem: Option<Theorem>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Theorem {
+pub(crate) struct Theorem {
     name: String,
+    statement: String,
     axioms: Vec<String>,
 }
 
-/// 起動した実行の結果と理由。条件は順に当て、最初に合ったものが結果になる。`report` は読めなければ `None`。
-fn judge(
-    outcome: &ExecutionOutcome,
-    report: Option<&Report>,
-    job: &LemmaScriptJob,
-) -> (ProofResult, String) {
-    if let Some(r) = unfinished(outcome) {
-        return r;
+/// 1 回の起動から決めた結果。
+pub(crate) struct Judged {
+    result: ProofResult,
+    detail: String,
+    theorem: Option<Theorem>,
+}
+
+impl Judged {
+    pub(crate) fn new(result: ProofResult, detail: impl Into<String>) -> Self {
+        Self {
+            result,
+            detail: detail.into(),
+            theorem: None,
+        }
     }
-    let admitted = &job.admitted;
-    match detect_loophole(&admitted.source, &admitted.allowed_assumptions) {
-        Some(Loophole::ProofOmitted(d)) => return (ProofResult::ProofOmitted, d),
-        Some(Loophole::OracleUsed(d)) => return (ProofResult::OracleUsed, d),
-        Some(Loophole::AxiomAdded(d)) => return (ProofResult::AxiomAdded, d),
-        None => {}
+
+    pub(crate) fn unfinished(outcome: &ExecutionOutcome) -> Option<Self> {
+        unfinished(outcome).map(|(result, detail)| Self::new(result, detail))
     }
+}
+
+/// 道具の説明、標準エラー、`otherwise` のうち、最初の空でないもの。
+fn said(detail: Option<&str>, outcome: &ExecutionOutcome, otherwise: &str) -> String {
     let stderr = String::from_utf8_lossy(&outcome.stderr);
-    let said = |otherwise: &str| {
-        let message = report.and_then(|r| r.error_message.as_deref());
-        [message.unwrap_or_default().trim(), stderr.trim(), otherwise]
-            .into_iter()
-            .find(|text| !text.is_empty())
-            .map(|text| text.chars().take(DETAIL_MAX_CHARS).collect())
-            .unwrap_or_default()
-    };
-    let Some(report) = report else {
-        return (
-            ProofResult::NoEvidence,
-            said("lemmascript の構造化出力を読めない"),
-        );
-    };
-    if report.missing_library {
-        let detail = "証明に要る Lean のライブラリ（LemmaScript）が image に無く、Lean を起動していない。流し直しても変わらない";
-        return (ProofResult::LibraryMissing, detail.to_string());
+    let found = [detail.unwrap_or_default().trim(), stderr.trim()]
+        .into_iter()
+        .find(|text| !text.is_empty());
+    let text = found.unwrap_or(otherwise);
+    text.chars().take(DETAIL_MAX_CHARS).collect()
+}
+
+/// 終わった起動の返答。読めないか、終了コードが `succeeded` の見立てと合わなければ `Err`。
+fn read_report<T: DeserializeOwned>(
+    outcome: &ExecutionOutcome,
+    succeeded: impl Fn(&T) -> bool,
+) -> Result<T, Judged> {
+    if let Some(judged) = Judged::unfinished(outcome) {
+        return Err(judged);
     }
-    if report.unsupported_syntax {
-        return (
+    let no_evidence = |why: &str| Judged::new(ProofResult::NoEvidence, said(None, outcome, why));
+    let report: T = serde_json::from_slice(&outcome.stdout)
+        .map_err(|_| no_evidence("lemmascript の構造化出力を読めない"))?;
+    let expected = if succeeded(&report) { 0 } else { 1 };
+    if outcome.exit_code != Some(expected) {
+        return Err(no_evidence("lemmascript の終了コードが返答と合わない"));
+    }
+    Ok(report)
+}
+
+/// 証明を olean にした起動が、検査へ進めるか。進めないときだけ、結果が決まる。
+pub(crate) fn judge_elaborate(outcome: &ExecutionOutcome) -> Result<(), Judged> {
+    let report: ElaborateReport =
+        read_report(outcome, |r: &ElaborateReport| r.result == Elaboration::Ok)?;
+    let (result, otherwise) = match report.result {
+        Elaboration::Ok => return Ok(()),
+        Elaboration::UnsupportedSyntax => (
             ProofResult::UnsupportedSyntax,
-            said("LemmaScript が本文を Lean に直せない"),
-        );
+            "LemmaScript が本文を Lean に直せない",
+        ),
+        Elaboration::ProofFailed => (ProofResult::ProofFailed, "証明できない定理がある"),
+    };
+    let detail = said(report.detail.as_deref(), outcome, otherwise);
+    Err(Judged::new(result, detail))
+}
+
+/// 検査した起動の結果。条件は順に当て、最初に合ったものが結果になる。
+fn judge_check(outcome: &ExecutionOutcome, entry_symbol: &str) -> Judged {
+    let report = match read_report(outcome, |r: &CheckReport| r.result == CheckResult::Checked) {
+        Ok(report) => report,
+        Err(judged) => return judged,
+    };
+    let refused = match report.result {
+        CheckResult::Checked => None,
+        CheckResult::UnsupportedSyntax => Some((
+            ProofResult::UnsupportedSyntax,
+            "LemmaScript が本文を Lean に直せない",
+        )),
+        CheckResult::InvalidTarget => Some((ProofResult::InvalidTarget, "対象の契約が無い")),
+        CheckResult::TheoremMissing => Some((ProofResult::TheoremMissing, "対象の定理が無い")),
+        CheckResult::StatementMismatch => Some((
+            ProofResult::StatementMismatch,
+            "定理の命題が対象の契約と違う",
+        )),
+        CheckResult::ProofFailed => Some((ProofResult::ProofFailed, "kernel が証明を受けない")),
+        CheckResult::NoEvidence => Some((ProofResult::NoEvidence, "証明を検査できない")),
+    };
+    if let Some((result, otherwise)) = refused {
+        return Judged {
+            theorem: report.theorem,
+            ..Judged::new(result, said(report.detail.as_deref(), outcome, otherwise))
+        };
     }
-    let axioms = report.theorem.iter().flat_map(|t| &t.axioms);
-    if report.has_sorry || axioms.clone().any(|a| a == SORRY_AXIOM) {
-        return (ProofResult::ProofOmitted, "sorry を使っている".to_string());
-    }
-    if report.errors > 0 {
-        return (ProofResult::ProofFailed, said("証明できない定理がある"));
-    }
-    if outcome.exit_code != Some(0) {
-        return (
-            ProofResult::NoEvidence,
-            said("lemmascript が成功で終了しなかった"),
-        );
-    }
-    if report.theorem.as_ref().map(|t| &t.name) != Some(&admitted.entry_symbol) {
-        let detail = format!("{} を証明した記録が無い", admitted.entry_symbol);
-        return (ProofResult::TheoremMissing, detail);
-    }
-    let added: Vec<&str> = axioms
+    let wanted = format!("{entry_symbol}.spec");
+    let Some(theorem) = report.theorem.filter(|t| t.name == wanted) else {
+        let detail = format!("{wanted} を検査した記録が無い");
+        return Judged::new(ProofResult::NoEvidence, detail);
+    };
+    let added: Vec<&str> = theorem
+        .axioms
+        .iter()
         .map(String::as_str)
-        .filter(|a| {
-            !STANDARD_LEAN_AXIOMS.contains(a)
-                && !admitted.allowed_assumptions.iter().any(|ok| ok == a)
-        })
+        .filter(|a| !STANDARD_LEAN_AXIOMS.contains(a))
         .collect();
-    if !added.is_empty() {
-        return (ProofResult::AxiomAdded, added.join(", "));
+    let (result, detail) = if added.contains(&SORRY_AXIOM) {
+        (ProofResult::ProofOmitted, "sorry を使っている".to_string())
+    } else if !added.is_empty() {
+        (ProofResult::AxiomAdded, added.join(", "))
+    } else {
+        (ProofResult::Proved, String::new())
+    };
+    Judged {
+        theorem: Some(theorem),
+        ..Judged::new(result, detail)
     }
-    (ProofResult::Proved, String::new())
 }
 
 pub struct LemmaScriptAdapter;
@@ -177,11 +330,16 @@ impl SolverAdapter for LemmaScriptAdapter {
         let Some(ToolJob::LemmaScript(job)) = &spec.job else {
             return Vec::new();
         };
-        vec![
-            "--check".to_string(),
-            job.file.display().to_string(),
-            job.admitted.entry_symbol.clone(),
-        ]
+        let file = job.work_dir.join(&job.admitted.file_name);
+        let file = file.display().to_string();
+        match job.step {
+            Step::Elaborate => vec!["--elaborate".to_string(), file],
+            Step::Check => vec![
+                "--check".to_string(),
+                file,
+                job.admitted.entry_symbol.clone(),
+            ],
+        }
     }
 
     fn decode_end(
@@ -194,29 +352,23 @@ impl SolverAdapter for LemmaScriptAdapter {
         unproved_end(exit_code, 0)
     }
 
+    /// `満たす` にするのは、検査した起動の返答だけ。
     fn settle(&self, spec: &ExecutionSpec, outcome: &mut ExecutionOutcome) {
         let Some(ToolJob::LemmaScript(job)) = &spec.job else {
             return;
         };
-        let report: Option<Report> = serde_json::from_slice(&outcome.stdout).ok();
-        let (result, detail) = judge(outcome, report.as_ref(), job);
-        match result {
+        let judged = match job.step {
+            Step::Elaborate => judge_elaborate(outcome).err().unwrap_or_else(|| {
+                Judged::new(ProofResult::NoEvidence, "証明をまだ検査していない")
+            }),
+            Step::Check => judge_check(outcome, &job.admitted.entry_symbol),
+        };
+        match judged.result {
             ProofResult::Proved => outcome.end = ended("満たす"),
             ProofResult::Timeout | ProofResult::NotFinished | ProofResult::NoEvidence => {}
             _ => outcome.end = ended("判定以外のエラー"),
         }
-        outcome.proof = Some(ProofReport {
-            result,
-            detail,
-            session: None,
-            theorem: Some(job.admitted.entry_symbol.clone()),
-            statement: None,
-            target_digest: Some(job.admitted.target_digest.clone()),
-            tool_version: Some(job.tool_version.clone()),
-            receipt: report
-                .and_then(|r| r.theorem)
-                .map(|t| format!("theorem={}, axioms=[{}]", t.name, t.axioms.join(", "))),
-        });
+        outcome.proof = Some(job.report(judged));
     }
 
     fn enforces_tool_limit(&self) -> bool {

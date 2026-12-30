@@ -27,7 +27,7 @@ user-invocable: false
 | 入力（許可） | asp の `.lp`（`out/plan.json` の検査の `input_refs` が参照するもの） | clingo が読む事実と規則（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
 | 入力（許可） | verus の `.rs`（`out/plan.json` の検査の `input_refs` が参照するもの） | Verus が読む実コードと仕様注釈（`fidelity` 観点） |
-| 入力（許可） | lemmascript の `.ts`・`.mts`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈（`fidelity` 観点） |
+| 入力（許可） | lemmascript の `.ts`・`.mts` と `.proof.lean`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈、Lean の証明（`fidelity` 観点） |
 | 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
@@ -67,7 +67,7 @@ user-invocable: false
 - **isabelle-hol**: 定理の `statement` の前提と結論が出典の条項に対応し、出典に無い前提・両立しない前提（空虚な仮定）が無いこと（isabelle の検査には sanity が無く、空虚な前提でも `成功` になるため）。
 - **lean4**: 対象定理の命題（Lean が読んだ形は検査の記録の `proof.statement`）と、命題が使う `.lean` の定義が出典の条項に対応し、出典に無い前提・両立しない前提が無いこと（lean の検査にも sanity が無いため）。
 - **verus**: 対象の関数の `requires`・`ensures` が出典の条項に対応し、出典に無い前提・両立しない前提が無く、`ensures` が弱すぎないこと。`allowed_assumptions` の前提が妥当で、検査した `.rs` が対象の実コードと同じであること（verus の検査にも sanity が無く、仕様が空でも `成功` になるため）。
-- **lemmascript**: 対象の関数の `//@ requires`・`//@ ensures` と `allowed_assumptions`、検査した本文と対象の実コードの一致を、verus と同じ点で見ること。
+- **lemmascript**: 対象の関数の `//@ requires`・`//@ ensures` と、検査した本文と対象の実コードの一致を、verus と同じ点で見ること。引数の `//@ type <名前> nat` も、0 以上という前提として読む。配列の範囲外の読みと、小数・2^53 を超える数は、検査では実際の動きと違う（[限界](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)）ので、契約がその場合を除いているかを見る。
 - **alloy**: `alloy_check` の `assert` と `alloy_premise` の `pred` が出典の性質とその前提を写し、`sig`・多重度・`fact` が出典に無い形で構造を狭めていないこと（式の意味は機械が照らさず、変異も無いため）。
 - **asp**: `.lp` の事実の一覧（漏れと余分）・規則・`clingo_example` の違反の例が出典と合い、例が、違反に至る経路のうち書き誤りの起きやすいもの（繰り返したどる規則など）を通ること（機械が確かめるのは、例の通る 1 つの経路で違反が起きることだけのため）。
 - **tla+**: 次の点を見る。どれが外れても、TLC は出典と違うものを検査して `成功` になりうる。`tla_property` と cfg の名前の対応は `check-model` が照らすので、ここでは見ない。

@@ -42,6 +42,21 @@ const CLINGO_DOCKERFILE: &str = include_str!("../../../containers/clingo/Dockerf
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
 const VERUS_DOCKERFILE: &str = include_str!("../../../containers/verus/Dockerfile");
 const LEMMASCRIPT_DOCKERFILE: &str = include_str!("../../../containers/lemmascript/Dockerfile");
+/// 検証の手順・受ける TypeScript の検査・証明の検査器。build の context の `lemmascript/src` に置く。
+const LEMMASCRIPT_SOURCES: [(&str, &str); 3] = [
+    (
+        "verify.sh",
+        include_str!("../../../containers/lemmascript/verify.sh"),
+    ),
+    (
+        "Check.lean",
+        include_str!("../../../containers/lemmascript/Check.lean"),
+    ),
+    (
+        "subset.mjs",
+        include_str!("../../../containers/lemmascript/subset.mjs"),
+    ),
+];
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
 /// check-evidence のソース。build の context の `check-evidence/src` に置く。
@@ -64,6 +79,8 @@ const QUERY_LIMIT: Duration = Duration::from_secs(10);
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
+/// 実行環境の失敗で流し直す検査の `rerun`。
+const RUNTIME_FAILURE: &str = "runtime_failure";
 const GIB: u64 = 1024 * 1024 * 1024;
 
 #[cfg(unix)]
@@ -86,7 +103,7 @@ struct Materials {
     tool: &'static str,
     version: String,
     dockerfile: &'static str,
-    /// tools.json の、その道具（版を選べる道具ではその版）の値。lemmascript では、一緒に入れる Lean の値を `lean` に足す。
+    /// tools.json の、その道具（版を選べる道具ではその版）の値。
     source: Value,
     files: &'static [(&'static str, &'static str)],
     /// 作成に要る空き容量。キャッシュの無い build での、公式アーカイブ・builder のキャッシュ・image の合計から。
@@ -122,11 +139,10 @@ impl Materials {
             ADAPTER_CLINGO => single(ADAPTER_CLINGO, CLINGO_DOCKERFILE, 2),
             ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
-            ADAPTER_LEMMASCRIPT => {
-                let mut made_of = single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 14)?;
-                made_of.source["lean"] = lean(own_lean_version())?;
-                Some(made_of)
-            }
+            ADAPTER_LEMMASCRIPT => Some(Self {
+                files: &LEMMASCRIPT_SOURCES,
+                ..single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 14)?
+            }),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -158,7 +174,7 @@ impl Materials {
     }
 }
 
-/// check-evidence をビルドする版と、lemmascript の image に入れる版を兼ねる、Lean の版。
+/// check-evidence をビルドする Lean の版。
 fn own_lean_version() -> &'static str {
     pinned_version(LEAN_TOOLCHAIN).expect("plugins/loom/lean/lean-toolchain は版を固定する")
 }
@@ -437,9 +453,15 @@ impl Runtime {
         }
         if made_of.tool == ADAPTER_LEMMASCRIPT {
             let lean = archive_of(&made_of.source["lean"])?;
+            let commit = |name: &str| {
+                let commit = made_of.source["library"][name]["commit"].as_str();
+                commit.ok_or_else(|| format!("tools.json の {name} の commit を読めない"))
+            };
             for (key, value) in [
                 ("LEAN_URL", lean.url.as_str()),
                 ("LEAN_SHA256", lean.sha256.as_str()),
+                ("LEMMASCRIPT_COMMIT", commit("lemmascript")?),
+                ("VELVET_COMMIT", commit("velvet")?),
             ] {
                 cmd.args(["--build-arg", &format!("{key}={value}")]);
             }
@@ -640,6 +662,12 @@ impl ContainerRun {
         if self.leftover.is_none() {
             self.leftover.clone_from(&next.leftover);
         }
+    }
+
+    /// 続きの起動の準備が、入力によらない理由で失敗した。
+    pub(crate) fn fail(&mut self, failure: String) {
+        self.rerun.get_or_insert(RUNTIME_FAILURE);
+        self.failure.get_or_insert(failure);
     }
 }
 
@@ -869,7 +897,7 @@ impl PreparedImage {
             digest: self.digest.clone(),
             startup_ms: startup.map_or_else(|| json!("取得できず"), |d| json!(millis(d))),
             leftover,
-            rerun: failure.as_ref().map(|_| "runtime_failure"),
+            rerun: failure.as_ref().map(|_| RUNTIME_FAILURE),
             failure,
         }
     }
@@ -1099,16 +1127,34 @@ mod tests {
         }
     }
 
+    /// 版・commit・検査の手順のどれを変えても、前の image を使わない。
     #[test]
-    fn the_lemmascript_fingerprint_covers_the_bundled_lean() {
-        let mut made_of = Materials::of(ADAPTER_LEMMASCRIPT, None).unwrap();
-        assert_eq!(
-            made_of.source["lean"],
-            tools()[ADAPTER_LEAN][own_lean_version()]
-        );
-        let before = made_of.fingerprint();
-        made_of.source["lean"]["archives"]["amd64"]["sha256"] = json!("0".repeat(64));
-        assert_ne!(made_of.fingerprint(), before);
+    fn the_lemmascript_fingerprint_covers_everything_in_the_image() {
+        let current = || Materials::of(ADAPTER_LEMMASCRIPT, None).unwrap();
+        let before = current().fingerprint();
+        for at in [
+            "/version",
+            "/archives/amd64/sha256",
+            "/lean/version",
+            "/lean/archives/arm64/sha256",
+            "/library/lemmascript/commit",
+            "/library/velvet/commit",
+        ] {
+            let mut made_of = current();
+            *made_of.source.pointer_mut(at).expect(at) = json!("0".repeat(64));
+            assert_ne!(made_of.fingerprint(), before, "{at}");
+        }
+        let names: Vec<&str> = current().files.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["verify.sh", "Check.lean", "subset.mjs"]);
+        for i in 0..names.len() {
+            let mut files = current().files.to_vec();
+            files[i].1 = "changed";
+            let made_of = Materials {
+                files: files.leak(),
+                ..current()
+            };
+            assert_ne!(made_of.fingerprint(), before, "{}", names[i]);
+        }
     }
 
     #[test]

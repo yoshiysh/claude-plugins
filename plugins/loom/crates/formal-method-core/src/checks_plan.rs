@@ -1,6 +1,8 @@
 //! 計画の単体照合（`scripts/lib/checks/plan.mjs` の Rust 移植、`check-plan` サブコマンド）。
 
-use crate::checks_common::{cycle_nodes, defect, expected_answer, sole_input_ref};
+use crate::checks_common::{
+    cycle_nodes, defect, exact_input_refs, expected_answer, sole_input_ref,
+};
 use crate::checks_tla::mutated_input;
 use crate::error::InputError;
 use crate::methods;
@@ -24,7 +26,7 @@ struct ModelPropSummary {
     model_id: String,
     inventory_property_ids: Vec<String>,
     query_ref: String,
-    /// query のほかに検査が要る入力（補助の `.tla`、lean4 の `lean-toolchain`）。
+    /// query のほかに検査が要る入力（補助の `.tla`、lean4 の `lean-toolchain`、lemmascript の `.proof.lean`）。
     #[serde(default)]
     extra_refs: Vec<String>,
     /// モデルの性質の `config_ref`（tla+）。検査の `.cfg` はこれと一致する。
@@ -675,7 +677,6 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             methods::ADAPTER_ALLOY,
             methods::ADAPTER_CLINGO,
             methods::ADAPTER_VERUS,
-            methods::ADAPTER_LEMMASCRIPT,
         ]
         .contains(&adapter)
             && let Some(mp) = mps.get(tid)
@@ -700,6 +701,23 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                     format!("lean-input:{cid}"),
                     format!(
                         "検査 {cid} の input_refs が、性質 {tid} の query_ref と同じディレクトリの lean-toolchain の 2 つちょうどでない"
+                    ),
+                    Some(cid),
+                    None,
+                ));
+            }
+        }
+        if adapter == methods::ADAPTER_LEMMASCRIPT {
+            let given = exact_input_refs(c).unwrap_or_default();
+            if !mps
+                .get(tid)
+                .is_some_and(|mp| crate::checks_lemmascript::inputs_match(&mp.query_ref, &given))
+            {
+                out.push(defect(
+                    "reference",
+                    format!("lemmascript-input:{cid}"),
+                    format!(
+                        "検査 {cid} の input_refs が、性質 {tid} の query_ref と同じディレクトリの .proof.lean の 2 つちょうどでない"
                     ),
                     Some(cid),
                     None,

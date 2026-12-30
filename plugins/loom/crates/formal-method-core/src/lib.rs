@@ -31,6 +31,7 @@ pub mod intake;
 pub mod isabelle_source;
 pub mod ledger;
 pub mod lemma;
+mod lemmascript_run;
 pub mod methods;
 pub mod obligation_run;
 pub mod obligations;

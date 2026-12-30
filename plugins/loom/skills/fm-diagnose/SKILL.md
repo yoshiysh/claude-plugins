@@ -26,7 +26,7 @@ user-invocable: false
 | 入力（許可） | asp の `.lp`（`out/plan.json` の検査の `input_refs` が参照するもの） | clingo が読む事実と規則 |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版 |
 | 入力（許可） | verus の `.rs`（`out/plan.json` の検査の `input_refs` が参照するもの） | Verus が読む実コードと仕様注釈 |
-| 入力（許可） | lemmascript の `.ts`・`.mts`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈 |
+| 入力（許可） | lemmascript の `.ts`・`.mts` と `.proof.lean`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈、Lean の証明 |
 | 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
 
@@ -38,7 +38,7 @@ user-invocable: false
 
 ## 5 つの原因区分
 
-主題の種類（`counterexample` / `combination` / `question` / `proof`）と原因は別の軸として扱う。判定が `反例` の補題（z3）は、記録が `proof` を持っていても `counterexample` にし、`対象が性質を満たさない` も選べる。`proof` はそれを除き、isabelle・lean・verus・lemmascript の検査と、ポテンシャルの候補・補題の検査（z3）のうち、記録が `proof` を持ち `成功` でないもの（記録の `proof.result`）で、根拠に出典の条項とモデルの箇所を挙げる。`成功` した検査は主題にしない（空虚な前提など、定理と出典の対応の誤りは `fidelity` の指摘として報告に出る）。変異（`out/plan.json` の `mutations[]`）の記録の `反例` は、検査が違反を見つけられなかったことで、性質に反する例ではないので主題にしない。証明の失敗は命題が偽であることを示さない（候補が落ちても上界が偽とは限らない。落ちた義務の名前は `proof.detail` にある）ので、`proof` を `対象が性質を満たさない` にしない。出典に照らしてモデルの欠落（遷移条件の落とし・出典に無い前提など）を示せれば `形式モデルの欠陥`、証明の不足か命題の偽かを決められなければ `原因未確認` にする。`library_missing` は道具の側の理由（image に証明用のライブラリが無い）で、直す段が無く、対象やモデルの欠陥を示さないので `原因未確認` にする。
+主題の種類（`counterexample` / `combination` / `question` / `proof`）と原因は別の軸として扱う。判定が `反例` の補題（z3）は、記録が `proof` を持っていても `counterexample` にし、`対象が性質を満たさない` も選べる。`proof` はそれを除き、isabelle・lean・verus・lemmascript の検査と、ポテンシャルの候補・補題の検査（z3）のうち、記録が `proof` を持ち `成功` でないもの（記録の `proof.result`）で、根拠に出典の条項とモデルの箇所を挙げる。`成功` した検査は主題にしない（空虚な前提など、定理と出典の対応の誤りは `fidelity` の指摘として報告に出る）。変異（`out/plan.json` の `mutations[]`）の記録の `反例` は、検査が違反を見つけられなかったことで、性質に反する例ではないので主題にしない。証明の失敗は命題が偽であることを示さない（候補が落ちても上界が偽とは限らない。落ちた義務の名前は `proof.detail` にある）ので、`proof` を `対象が性質を満たさない` にしない。出典に照らしてモデルの欠落（遷移条件の落とし・出典に無い前提など）を示せれば `形式モデルの欠陥`、証明の不足か命題の偽かを決められなければ `原因未確認` にする。
 
 | 原因 | 選ぶ根拠 |
 |---|---|
