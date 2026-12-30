@@ -92,7 +92,7 @@ echo '{"adapter":"lemmascript"}' | formal-method-core prepare-image
 | `lean` | fm-run の `lean4` のモデル | 約 0.6 GB（`check-evidence` を作った後は、builder のキャッシュを使う） | 約 13 GB |
 | `isabelle` | fm-run の `isabelle-hol` のモデル | 約 1.4 GB | 約 10 GB |
 | `verus` | fm-run の `verus` のモデル | 測っていない（Verus の配布物は圧縮で約 40 MB。ほかに Rust の image を取得する） | 約 4 GB |
-| `lemmascript` | fm-run の `lemmascript` のモデル | 測っていない（Lean の配布物が約 0.6 GB。ほかに Node の image、npm の依存、Mathlib などのソースを取得する。Lean のライブラリをソースから作り、4 CPU の amd64 で約 13 分） | 測っていない（`prepare-image` は約 14 GB の空きを求める） |
+| `lemmascript` | fm-run の `lemmascript` のモデル | 測っていない（Lean の配布物が約 0.6 GB。ほかに Node の image、npm の依存、Mathlib などのソースを取得する。image は 4.61 GB。Lean のライブラリをソースから作り、4 CPU の amd64 で、Lean の取得を除いて約 12 分） | 約 21 GB |
 
 実行環境は、PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。plugin の更新で材料が変わると、前の image は使われないので作り直してください。
 

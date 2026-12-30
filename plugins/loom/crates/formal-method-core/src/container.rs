@@ -141,7 +141,7 @@ impl Materials {
             ADAPTER_VERUS => single(ADAPTER_VERUS, VERUS_DOCKERFILE, 4),
             ADAPTER_LEMMASCRIPT => Some(Self {
                 files: &LEMMASCRIPT_SOURCES,
-                ..single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 14)?
+                ..single(ADAPTER_LEMMASCRIPT, LEMMASCRIPT_DOCKERFILE, 21)?
             }),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,

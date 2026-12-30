@@ -223,7 +223,7 @@ pub(crate) struct Models {
     /// `model_id` ごとの、契約ファイルの指紋（名前順）。
     digests: BTreeMap<String, Vec<Value>>,
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
-    /// 手法ごとの性質（tla+・alloy・asp・lean4・verus）。流す入力を、`check-model` と同じ規則で照らし直す正本。
+    /// 手法ごとの性質。SMT は `properties`、isabelle-hol は `isabelle_targets` に持つ。流す入力を、`check-model` と同じ規則で照らし直す正本。
     contracts: BTreeMap<(&'static str, PropertyKey), Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
@@ -630,7 +630,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Alloy・clingo・Lean・Verus・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
+    /// 入力がモデルの契約と食い違う（Isabelle を除く）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }

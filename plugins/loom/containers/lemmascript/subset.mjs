@@ -1,6 +1,6 @@
-// lsc に渡してよい TypeScript かを、構文木で決める。使い方: node subset.mjs <file.ts> [<entry_symbol>]
+// lsc に渡してよい TypeScript かを、構文木で決める。使い方: node subset.mjs <file> [<entry_symbol>]
 // lsc は、読まない文・指示・型の合わない名前を黙って捨てるか、別の意味の Lean に写す。受け入れるものだけをここに書き、ほかは全て拒む。
-// 終了コード: 受け入れれば 0、拒めば 1（標準出力に「行: 理由」）。
+// 終了コード: 受け入れれば 0、拒めば 3（標準出力に「行: 理由」）。この検査の側の故障は、node の異常終了の 1 になる。
 // 項目を足すときは、tests/fixtures/lemmascript に、node と Lean の値が一致する例も足す。
 import fs from "node:fs";
 import path from "node:path";
@@ -431,6 +431,8 @@ class Subset {
       const code = `export function $spec${this.specs.length}(${parameters}): ${isMeasure ? NUMBER : BOOLEAN} { return ${toTypeScript(parsed)}; }`;
       this.specs.push({ line, env, code, kind: isMeasure ? NUMBER : BOOLEAN });
     } catch (error) {
+      // parseExpr は、読めない式を素の Error で返す
+      if (!(error instanceof Refusal) && error.constructor !== Error) throw error;
       throw new Refusal(`${line}: //@ の式を受けない: ${error.message}`);
     }
   }
@@ -469,6 +471,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const why = refusal(fs.readFileSync(file, "utf8"), entry);
   if (why) {
     console.log(why);
-    process.exitCode = 1;
+    process.exitCode = 3;
   }
 }

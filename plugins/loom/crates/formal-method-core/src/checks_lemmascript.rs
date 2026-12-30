@@ -46,15 +46,10 @@ fn is_plain_stem(stem: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// 識別子を `.` でつないだもの。関数の有無は見ない。
-fn is_symbol(name: &str) -> bool {
-    name.split('.').all(|part| {
-        !part.is_empty()
-            && !part.starts_with(|c: char| c.is_numeric())
-            && part
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
-    })
+/// 最上位の関数の名前になりうる 1 語。受ける名前の細かい決まりは image の中の検査が持つ。
+fn is_function_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// 1 つの性質の `lemmascript` モデルを照合する。欠陥が無ければ実行に使う値を返す。
@@ -107,11 +102,11 @@ pub fn check_property<'a>(
         &mut bad,
     )?;
     let entry_symbol = target["entry_symbol"].as_str()?;
-    if !is_symbol(entry_symbol) {
+    if !is_function_name(entry_symbol) {
         bad(
             "reference",
             "lemmascript-entry-symbol",
-            format!("code_target.entry_symbol（{entry_symbol:?}）が関数の名前でない"),
+            format!("code_target.entry_symbol（{entry_symbol:?}）が最上位の関数の名前でない"),
         );
     }
     if target["allowed_assumptions"] != serde_json::json!([]) {

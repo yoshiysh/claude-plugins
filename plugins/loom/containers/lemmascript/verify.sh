@@ -1,8 +1,9 @@
 #!/bin/sh
 # 使い方:
-#   verify.sh --elaborate <file.ts>               <stem>.proof.lean を <stem>.proof.olean にする
-#   verify.sh --check <file.ts> <entry_symbol>    <stem>.proof.olean を検査する
+#   verify.sh --elaborate <file>               <stem>.proof.lean を <stem>.proof.olean にする
+#   verify.sh --check <file> <entry_symbol>    <stem>.proof.olean を検査する
 #   verify.sh --version
+# <file> は .ts か .mts。<stem> は、lsc と同じく .ts だけを落とした名前（fee.ts → fee、fee.mts → fee.mts）。
 # 標準出力は JSON 1 つ。終了コードは、result が ok・checked のとき 0、ほかは 1、使い方の誤りは 2。
 #   --elaborate: {"result":"ok|unsupported_syntax|proof_failed","detail":文字列か null}
 #   --check:     {"result":"checked|unsupported_syntax|invalid_target|theorem_missing|statement_mismatch|proof_failed|no_evidence",
@@ -32,29 +33,35 @@ finish() {
   exit 0
 }
 
-# step <失敗のときの result> <command…>。終了コード 1 だけを、道具が拒んだと読む。
+# 終了コードと log から、道具が入力を拒んだのか、道具の側が壊れたのかを分ける。
+refused_subset() { [ "$1" -eq 3 ]; }
+# lsc は、拒否も自分の例外も「ERROR: 」と 1 で終える。分けられるのは、node の異常終了とファイルの読み書きの失敗だけ。
+refused_lsc() { [ "$1" -eq 1 ] && ! grep -Eq '^(Node\.js v|ERROR: E[A-Z]+: )' "$log"; }
+# lean が本文を拒むときは、必ずその位置を書く。
+refused_lean() { [ "$1" -eq 1 ] && grep -Eq '^[^:]+:[0-9]+:[0-9]+: error' "$log"; }
+
+# step <拒まれたときの result> <拒否かを見る関数> <command…>
 step() {
-  failed=$1
-  shift
+  result=$1 refused=$2
+  shift 2
   code=0
   "$@" >"$log" 2>&1 || code=$?
-  case $code in
-    0) ;;
-    1) finish "$failed" "$log" ;;
-    *) cat "$log" >&2; exit 1 ;;
-  esac
+  [ "$code" -ne 0 ] || return 0
+  if "$refused" "$code"; then finish "$result" "$log"; fi
+  cat "$log" >&2
+  exit 1
 }
 
-# 承認した .ts だけから、types と def の olean を作る。gen の中で流し、道具の説明に一時的な path を出さない。
+# 承認した TypeScript だけから、types と def の olean を作る。gen の中で流し、道具の説明に一時的な path を出さない。
 generate() {
-  cp "$work/$stem.ts" "$gen/"
+  cp "$work/$file" "$gen/"
   cd "$gen"
   echo '{"unread-annotations": "error"}' >lemmascript.json
-  step unsupported_syntax node "$HERE/subset.mjs" "$stem.ts" "$@"
-  step unsupported_syntax node "$HERE/tools/dist/lsc.js" gen --backend=lean --config=lemmascript.json "$stem.ts"
+  step unsupported_syntax refused_subset node "$HERE/subset.mjs" "$file" "$@"
+  step unsupported_syntax refused_lsc node "$HERE/tools/dist/lsc.js" gen --backend=lean --config=lemmascript.json "$file"
   for part in types def; do
     [ "$part" = types ] && [ ! -e "$stem.types.lean" ] && continue
-    step unsupported_syntax lean -o "$gen/$stem.$part.olean" "$stem.$part.lean"
+    step unsupported_syntax refused_lean lean -o "$gen/$stem.$part.olean" "$stem.$part.lean"
   done
 }
 
@@ -65,16 +72,17 @@ case $mode/$# in
     exec lean --version
     ;;
   --elaborate/2 | --check/3) ;;
-  *) echo "Usage: verify.sh --elaborate <file.ts> | --check <file.ts> <entry_symbol>" >&2; exit 2 ;;
+  *) echo "Usage: verify.sh --elaborate <file> | --check <file> <entry_symbol>" >&2; exit 2 ;;
 esac
-stem=$(basename "$2" .ts)
+file=$(basename "$2")
+stem=${file%.ts}
 work=$(cd "$(dirname "$2")" && pwd)
 
 if [ "$mode" = --elaborate ]; then
   export LEAN_PATH="$gen:$LIBRARY"
   generate
   cp "$work/$stem.proof.lean" .
-  step proof_failed lean -o "$gen/$stem.proof.olean" "$stem.proof.lean"
+  step proof_failed refused_lean lean -o "$gen/$stem.proof.olean" "$stem.proof.lean"
   cp "$stem.proof.olean" "$work/"
   finish ok
 fi

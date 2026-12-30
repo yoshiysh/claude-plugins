@@ -743,7 +743,7 @@ fn check_model_accepts_ordinary_typescript() {
             "mid",
             "// 中点\nexport function mid(a: number, b: number): number { return (a + b) / 2; // 注\n}\n",
         ),
-        (QUERY, "Fee.calc", "/* `${` */ const 送料 = /a\\/b/;"),
+        (QUERY, "calcFee", "/* `${` */ const 送料 = /a\\/b/;"),
     ] {
         let input = Input {
             source,
@@ -823,16 +823,6 @@ fn check_model_rejects_invalid_lemmascript_property() {
             "lemmascript-assumptions",
         ),
         (
-            "対象が引数",
-            edit("/code_target/entry_symbol", json!("--elaborate")),
-            "lemmascript-entry-symbol",
-        ),
-        (
-            "対象が空の名前",
-            edit("/code_target/entry_symbol", json!("a..b")),
-            "lemmascript-entry-symbol",
-        ),
-        (
             "引数に見えるファイル名",
             renamed("src/-x.ts"),
             "lemmascript-file-name",
@@ -850,6 +840,19 @@ fn check_model_rejects_invalid_lemmascript_property() {
     ] {
         let found = model_defects(&p, FEE, Some(FEE_PROOF));
         assert!(found.iter().any(|k| k == want), "{label}: {found:?}");
+    }
+    for entry in [
+        "--elaborate",
+        "a..b",
+        "Fee.calc",
+        "$fee",
+        "送料",
+        "2nd",
+        "a b",
+    ] {
+        let p = edit("/code_target/entry_symbol", json!(entry));
+        let found = model_defects(&p, FEE, Some(FEE_PROOF));
+        assert_eq!(found, ["lemmascript-entry-symbol"], "{entry}");
     }
     for (label, source, proof, want) in [
         (
