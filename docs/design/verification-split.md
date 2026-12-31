@@ -918,7 +918,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | P3（#575、実装済み） | LemmaScript・Lean・Lean のライブラリのコンテナと、`adapter_lemmascript.rs` / `lemmascript_run.rs` / `checks_lemmascript.rs`（証明ファイルを受ける入力契約、証明を作る起動と検査する起動の分離、命題と公理の照合）。残る限界は上の「LemmaScript の判定」 |
 | P4（#576、実装済み） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
 | P5（#577、実装済み） | 依頼の `code_verification` と `run-checks`・`approve-plan` による照合、計画の指紋に結んだ承認、`aggregate` の 4 区分の導出と `render` の出力、`implement` の `--annotate-only`、`loom` router・`implement`・`fm-plan`・`fm-run` への承認と軽量パスの統合、loom の報告（`out/loom/status.json` の `report`）の 4 区分・保証水準・CI の候補 |
-| P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
+| P6（#578、実装済み） | Rust（Verus）/ TypeScript（LemmaScript）固定サンプル（送料計算の境界誤り・呼び出し元クーポン値引き抜け・CI 回帰ブロック・4 区分報告）の通し検証テスト（`p6_code_verification_e2e.rs`・`tests/loom-p6-code-verification.test.mjs`）と、`plugins/loom/README.md`・設計文書の最終同期 |
 
 ## 移行順序と並存戦略
 
