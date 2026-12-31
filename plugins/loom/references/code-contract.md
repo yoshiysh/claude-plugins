@@ -13,7 +13,7 @@
 
 ## 依頼の条件
 
-- 条件は `intake` の `request` の `code_verification`（`$defs/CodeVerification`）に書く。言語・許す前提・レビューの方針のうち、利用者が述べたものだけを書き、述べていない欄は省く。
+- 条件は `intake` の `request` の `code_verification`（`$defs/CodeVerification`）に書く。言語・許す前提・レビューの方針のうち、利用者が述べたものだけを書き、述べていない欄は省く。1 つも述べていなければ `{}` を書く（実コードの検証だと、モデルを作る前から分かるように）。
 - 書いた条件は変えない。モデルと計画が条件と違えば、`run-checks` と `approve-plan` が拒む。省いたレビューの方針の欄には、`$defs/CodeVerification` が定める標準の値を求める。
 
 ## 軽量パス
@@ -31,9 +31,14 @@
 
 ## loom の run の中の順
 
-`impl` の段の手 3 の中で、次の順に流す。承認の要らない計画になる依頼（軽量パスなど）なら、4 から始める（implement の台帳がまだ無ければ、`--annotate-only` を付けずに `init` する）。
+手 1 の design には、次のものも単位の `paths` に入れるよう `hint` で渡す。担当は受け持ちの外を書けないので、後からは足せない。
 
-1. implement を `--annotate-only true`（`init` か `config`）にして `blocked`（`cause: "annotate_only"`）まで回す。担当は注釈と具体例だけを書き、在る関数の本体を変えない。TypeScript では、証明ファイル（`<名前>.proof.lean`）も設計の単位の `paths` に入れ、この時点では中身の無い置き場だけを作る。無いと fm-model がモデルを確定できない。
+- TypeScript の証明ファイル（`<名前>.proof.lean`）。
+- goal が求めるときの CI の設定（[CI への組み込み](#ci-への組み込み)）。
+
+続けて手 3 の中で、次の順に流す。承認の要らない計画になる依頼（軽量パスなど）なら、4 から始める（implement の台帳がまだ無ければ、`--annotate-only` を付けずに `init` する）。
+
+1. implement を `--annotate-only true`（`init` か `config`）にして `blocked`（`cause: "annotate_only"`）まで回す。担当は注釈と具体例だけを書き、在る関数の本体を変えない。証明ファイルは、この時点では中身の無い置き場だけを作る。無いと fm-model がモデルを確定できない。
 2. fm-run を、loom の stateDir の `out/fm-run/<run_id>` を `state_dir` にして、[計画の承認](#計画の承認)の 1 まで流す。同じ対象の前の run が黒板にあれば（段の 2 周目など）、`previous_state_dir` に渡す。注釈の誤りでレビューが `成り立たない` か、利用者が承認しなければ、implement を注釈だけの設定のまま `rework` し、新しい `run_id` でこの手順をやり直す。
 3. 承認を待つ間は、loom の `next` も `record-hand` も呼ばずに利用者へ返す。`--hold` は使わない（事項を保留にするだけで、`next` は次の手を返す）。承認を得たら `approve-plan` を呼ぶ。
 4. implement を `config --annotate-only false` にして `complete` まで回し、本体を書く。

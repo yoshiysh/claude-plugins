@@ -128,7 +128,7 @@ export function noLinkPath(root, rel, what = '添付') {
   for (let i = 0; i < parts.length; i++) {
     p = path.join(p, parts[i])
     let st = null
-    try { st = lstatSync(p) } catch (e) { if (e.code !== 'ENOENT') throw e }
+    try { st = lstatSync(p) } catch (e) { if (e.code !== 'ENOENT') throw new LedgerError(`${what}を確認できない: ${e.message}`) }
     if (!st) break
     if (st.isSymbolicLink()) throw new LedgerError(`${what}の path が symlink を通る: ${p}`)
     if (i < parts.length - 1 && !st.isDirectory()) throw new LedgerError(`${what}の途中がディレクトリでない: ${p}`)

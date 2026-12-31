@@ -142,7 +142,7 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 依存と分離のテスト（`out/implement/status.json` の `boundary_test`）は `full` が流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないなら `node --test <path>` を CI に足すと伝える。
 
-実コードの証明（`verus`・`lemmascript`）を求める run は、`impl` の手 3 を [実コードの検証の進め方](../../references/code-contract.md#loom-の-run-の中の順)のとおり流す。計画の承認を待つ間は `CLI next` を流さない。CI の設定は loom が変えず、`disclosures` の候補の行をそのまま伝える。
+実コードの証明（`verus`・`lemmascript`）を求める run は、`impl` の手 1 と手 3 を [実コードの検証の進め方](../../references/code-contract.md#loom-の-run-の中の順)のとおり流す。計画の承認を待つ間は `CLI next` を流さない。CI の設定は loom が変えず、`disclosures` の候補の行をそのまま伝える。
 
 最後の段の手 4 の最後の `goal_coverage` は、goal の項目が満たされたかを loom が計算する。次のとおり流す。
 
