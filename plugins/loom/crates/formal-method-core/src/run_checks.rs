@@ -13,7 +13,7 @@ use crate::adapter_lemmascript;
 use crate::adapter_verus;
 use crate::checks_alloy;
 use crate::checks_clingo;
-use crate::checks_common::{expected_answer, sole_input_ref};
+use crate::checks_common::{exact_input_refs, expected_answer};
 use crate::checks_lean;
 use crate::checks_lemmascript;
 use crate::checks_tla::{self, mutated_input};
@@ -22,6 +22,7 @@ use crate::container::{self, ContainerRun, PreparedImage};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::lemma::{Lemma, is_lemma};
+use crate::lemmascript_run;
 use crate::methods::{
     ADAPTER_ALLOY, ADAPTER_CLINGO, ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_LEMMASCRIPT,
     ADAPTER_TLC, ADAPTER_VERUS, FORMALISM_ALLOY, FORMALISM_ASP, FORMALISM_LEAN,
@@ -97,8 +98,8 @@ pub(crate) struct PlannedCheck {
     /// 計画に書いた、この検査が確かめる inventory の性質。読めなければ `None`。
     pub(crate) inventory_property_ids: Option<BTreeSet<String>>,
     input_refs: Vec<String>,
-    /// 計画の `checks[]` だけ、`sole_input_ref` の値。`input_refs` は文字列でない要素を除いてあり、1 つちょうどかを照らせない。
-    sole_input_ref: Option<String>,
+    /// 計画の `checks[]` だけ、`exact_input_refs` の値。`input_refs` は文字列でない要素を除いてあり、数を照らせない。
+    exact_input_refs: Option<Vec<String>>,
     /// 変異のときだけ、違反を見つけるべき検査。
     pub(crate) detector_check_id: Option<String>,
     /// TLC の変異の（置き換えた検出器の入力, 変異の入力）。置き換え先が決まらなければ `None` で、流す前に拒む。
@@ -106,6 +107,13 @@ pub(crate) struct PlannedCheck {
 }
 
 impl PlannedCheck {
+    fn sole_input_ref(&self) -> Option<&str> {
+        match self.exact_input_refs.as_deref()? {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
     pub(crate) fn property_key(&self) -> PropertyKey {
         (
             self.model_id.clone().unwrap_or_default(),
@@ -215,7 +223,7 @@ pub(crate) struct Models {
     /// `model_id` ごとの、契約ファイルの指紋（名前順）。
     digests: BTreeMap<String, Vec<Value>>,
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
-    /// 手法ごとの性質（tla+・alloy・asp・lean4・verus）。流す入力を、`check-model` と同じ規則で照らし直す正本。
+    /// 手法ごとの性質。SMT は `properties`、isabelle-hol は `isabelle_targets` に持つ。流す入力を、`check-model` と同じ規則で照らし直す正本。
     contracts: BTreeMap<(&'static str, PropertyKey), Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
@@ -283,7 +291,7 @@ impl Models {
             .properties_of(item)
             .iter()
             .map(|p| p.property["query_ref"].as_str())
-            .find(|q| q.is_none() || *q != item.sole_input_ref.as_deref())?;
+            .find(|q| q.is_none() || *q != item.sole_input_ref())?;
         Some(match mismatched {
             Some(q) => format!("input_refs がモデルの契約の query_ref {q:?} 1 つだけでない"),
             None => "モデルの性質に query_ref が無く、input_refs を照らせない".to_string(),
@@ -481,7 +489,8 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on,
                 inventory_property_ids: inventory_property_ids(c),
                 input_refs,
-                sole_input_ref: sole_input_ref(c).map(String::from),
+                exact_input_refs: exact_input_refs(c)
+                    .map(|refs| refs.into_iter().map(String::from).collect()),
                 detector_check_id: None,
                 replaced_input: None,
             });
@@ -532,7 +541,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on: Vec::new(),
                 inventory_property_ids: None,
                 input_refs,
-                sole_input_ref: None,
+                exact_input_refs: None,
                 detector_check_id: None,
                 replaced_input: None,
             });
@@ -607,7 +616,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on: Vec::new(),
                 inventory_property_ids: None,
                 input_refs,
-                sole_input_ref: None,
+                exact_input_refs: None,
                 detector_check_id: Some(det_id.to_string()),
                 replaced_input,
             });
@@ -621,7 +630,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Alloy・clingo・Lean・Verus・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
+    /// 入力がモデルの契約と食い違う（Isabelle を除く）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -656,7 +665,7 @@ impl Admission {
             Self::Proof(t) => Some(t.target_digest()),
             Self::Lean(a) => Some(a.target_digest.clone()),
             Self::Verus(a) => Some(a.target_digest.clone()),
-            Self::LemmaScript(a) => Some(a.target_digest.clone()),
+            Self::LemmaScript(a) => Some(a.target_digest().to_string()),
             Self::Isabelle(a) => Some(a.target_digest.clone()),
         }
     }
@@ -1047,7 +1056,7 @@ fn accepted<T>(check: impl FnOnce(&mut Vec<Value>) -> Option<T>) -> Result<T, St
     check(&mut defects).ok_or_else(|| defect_texts(&defects))
 }
 
-/// `query_ref` 1 つだけを読む検査（Alloy・clingo・Verus・LemmaScript）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
+/// `query_ref` 1 つだけを読む検査（Alloy・clingo・Verus）の、対象の性質の id とモデルの契約。`input_refs` がその 1 つちょうどでなければ理由を返す。
 fn sole_query_property<'a>(
     models: &'a Models,
     formalism: &'static str,
@@ -1055,7 +1064,7 @@ fn sole_query_property<'a>(
 ) -> Result<(&'a str, &'a Value), String> {
     let prop = models.contract(formalism, item)?;
     let query_ref = prop["query_ref"].as_str();
-    if query_ref.is_none() || item.sole_input_ref.as_deref() != query_ref {
+    if query_ref.is_none() || item.sole_input_ref() != query_ref {
         return Err(format!(
             "input_refs がモデルの契約の query_ref {query_ref:?} 1 つちょうどでない"
         ));
@@ -1094,15 +1103,23 @@ fn verus_target(
         .map(|target| adapter_verus::Admitted::new(model_id, prop, &target))
 }
 
-/// LemmaScript の検査の `input_refs` がモデルの契約の `query_ref` 1 つちょうどで、今の本文が `check-model` の照合を通るときだけ、対象を返す。
+/// LemmaScript の検査の `input_refs` がモデルの契約の `query_ref` と証明ファイルの 2 つちょうどで、今の本文が `check-model` の照合を通るときだけ、対象を返す。
 fn lemmascript_target(
     models: &Models,
     item: &PlannedCheck,
     texts: &BTreeMap<String, String>,
 ) -> Result<adapter_lemmascript::Admitted, String> {
-    let (target_id, prop) = sole_query_property(models, FORMALISM_LEMMASCRIPT, item)?;
-    let (model_id, _) = item.property_key();
-    accepted(|out| checks_lemmascript::check_property(target_id, prop, texts, out))
+    let (model_id, target_id) = item.property_key();
+    let prop = models.contract(FORMALISM_LEMMASCRIPT, item)?;
+    let query_ref = prop["query_ref"].as_str().unwrap_or_default();
+    let refs = item.exact_input_refs.iter().flatten();
+    let refs: Vec<&str> = refs.map(String::as_str).collect();
+    if !checks_lemmascript::inputs_match(query_ref, &refs) {
+        return Err(format!(
+            "input_refs が、モデルの契約の query_ref {query_ref:?} と同じディレクトリの .proof.lean の 2 つちょうどでない"
+        ));
+    }
+    accepted(|out| checks_lemmascript::check_property(&target_id, prop, texts, out))
         .map(|target| adapter_lemmascript::Admitted::new(&model_id, prop, &target))
 }
 
@@ -1845,7 +1862,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             match proofs.get(&spec.execution_id) {
                 // 依存する検査が確定した判定を見るよう、続きの確かめまでをここで終える
                 Some(t) => obligation_run::run(image, spec, a.as_ref(), abort, t),
-                None => image.run(spec, a.as_ref(), abort),
+                None => match &spec.job {
+                    Some(ToolJob::LemmaScript(job)) => {
+                        lemmascript_run::run(image, spec, job, a.as_ref(), abort)
+                    }
+                    _ => image.run(spec, a.as_ref(), abort),
+                },
             }
         },
     );

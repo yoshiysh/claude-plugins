@@ -472,7 +472,7 @@ Prolog 系の他の処理系は選ばなかった（2026-12-27 に確認）。
 | 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の、判定が `未実行` でない記録を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
-- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。image に証明用のライブラリが無い `library_missing` は、どの段を直しても流し直しても変わらないので段を付けない。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
 - **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: 時間の上限では、名前を指定してコンテナごと止める（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
@@ -711,18 +711,18 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 | check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
 | Verus | `rust:1.100.1-slim-trixie` | 公式の [Linux のアーカイブ](https://github.com/verus-lang/verus/releases) を展開する | Verus は、ビルドに使った版の Rust の toolchain（`librustc_driver` と rustup）が無いと動かない。固定した Verus の `version.json` が示す版が 1.100.1 なので、ベースの版は Verus の版と一緒に変える |
-| LemmaScript | `node:24-trixie-slim` | [npm の配布物](https://www.npmjs.com/package/lemmascript)に `npm install` で依存を足し、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) の版の Lean の配布物を展開して写す。証明に要るライブラリは入っていない（[LemmaScript の判定](#契約と不変条件coreschemajson)） | 変換器が Node で動き、Lean に glibc が要る |
+| LemmaScript | `node:26-trixie-slim` | [npm の配布物](https://www.npmjs.com/package/lemmascript)に、LemmaScript の commit の `package-lock.json` で依存を足す。Lean の配布物を展開し、LemmaScript の Lean ライブラリを、Velvet・Mathlib などの固定した commit のソースから `lake build` する。Mathlib のビルド済みキャッシュは、中身を照らす手段が無いので取得しない | 変換器が Node で動き、Lean に glibc が要る |
 
 - **ベースより中身を削る**: `debian:trixie-slim` は圧縮後で約 29 MB（amd64）。Lean と Isabelle は展開後に GB の単位になるので、ベースを Alpine に替えても差は小さい。
 - **TLC の Java の module**: image は 44.8 MB になった（圧縮された layer の合計。実測）。`tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。この組を入れる。
 - **Lean で外すもの**: `.a`・`.ilean`・clang・LLVM など、証明の確認に要らないもの。実測では、4.36.0 の配布物（圧縮 609 MB、展開後 3.2 GB）が、圧縮された layer の合計で 732 MB の image になった。`.ir`・`.sig` は、外すと `run_cmd` のコンパイルが失敗し、`.olean.server`・`.olean.private` は、無いと読み込めないので残す（どちらも macOS 版で確認）。
 - **Lean の速さとメモリ**: 起動込みの実測で、`omega`・`simp` は 1.4 秒・最大 0.62 GB、`import Lean` での `run_cmd` と `grind` は 3.8 秒・2.4 GB、`bv_decide` は 1.7 秒・0.87 GB。どれもメモリの上限に収まる。`bv_decide` は動くが、許す公理の外に依存するので、`run-checks` では `axiom_added` になる。
-- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をビルドする版と、lemmascript の image に入れる Lean の版は、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
+- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をビルドする版は [lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。lemmascript の image には、固定した LemmaScript のライブラリに合う版を入れる。正本では `lemmascript` の `lean` に置き、`lean4` のモデルが選べる版にはしない。
 - **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
 - **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
 - **z3 で写すもの**: 実行体と、`ldd` が挙げる共有ライブラリだけ。image は 22.6 MB になった（圧縮された layer の合計。実測）。
 - **sha256**: 正本は [tools.json](../../plugins/loom/containers/tools.json)。Lean の値は GitHub の release が公表する digest で、arm64 は取得した物と一致した。Isabelle の arm64 の値は取得した物から計算したもので、配布元が公表する値とは照らしていない。
-- **材料は `formal-method-core` に埋め込む**: Dockerfile、入口の script、版の正本、`plugins/loom/lean` のソースを、`core.schema.json` と同じく `include_str!` で持つ。`cargo install` で plugin の外に置いた実行体だけでも、image を作れる。
+- **材料は `formal-method-core` に埋め込む**: image の材料の全て（Dockerfile・入口の script・版の正本と、image に入れる自前のソース。一覧は `container.rs` の `include_str!`）を、`core.schema.json` と同じく持つ。`cargo install` で plugin の外に置いた実行体だけでも、image を作れる。
 - **指紋**: image ごとに、その image の材料だけから計算し、image の名前に含める。z3 の版を変えても Isabelle は作り直しにならず、plugin の更新で材料が変われば、前の image は使われない。
 - **image の用意**: 各 PC で、`formal-method-core` の準備のコマンドを明示して作る。検査の途中で通信や長い build が始まるのを防ぐため、`run-checks` は取得も作成もしない。registry への公開は利用者の承認が要るので、後で判断する。
 
@@ -754,7 +754,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | メモリ不足で止められたかを読めず、終了コードが 0 でない | `実行失敗`（異常終了）。メモリ不足かもしれないので、証明の失敗と確定しない。`proof.result` は `no_evidence` にして理由を書き、「流し直す失敗」の印を付ける |
 | 上のどれでもない | 終了コードと出力を、今の adapter の規則で判定する |
 
-- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（依頼元の期限・中断で止めていないのに「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。依頼元の期限・中断で止めた起動には、始まる前でも後でも印を付けない。TLC か Alloy が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の、判定が `未実行` でない記録を `未実行` で上書きしない。起動した後に `未実行` になった記録（メモリ不足など）は、その理由の `未実行` に置き換えてよい。判定は同じで、環境が戻れば流し直されるためである。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
+- **流し直す失敗**: 検査の記録に関わる全ての起動（本体のほか、義務の確かめ・反例の再実行・LemmaScript の証明の検査など、同じ検査の続きの起動）のどれか 1 つでも、実行環境の失敗（依頼元の期限・中断で止めていないのに「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。依頼元の期限・中断で止めた起動には、始まる前でも後でも印を付けない。TLC か Alloy が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の、判定が `未実行` でない記録を `未実行` で上書きしない。起動した後に `未実行` になった記録（メモリ不足など）は、その理由の `未実行` に置き換えてよい。判定は同じで、環境が戻れば流し直されるためである。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
 - **続きの確かめ**: 義務や前提の確かめが始まらなかったときは、理由で分ける（`obligation_run.rs` の `ask`）。依頼元の期限は `時間切れ`、他の中断は `未実行`、起動の失敗は `実行失敗`（異常終了）。実行環境の失敗で答えが出なかったときは、`proof.result` を `no_evidence` にし、`proof.detail` にその理由を書いて、モデルの直しを案内しない。
 - **時間**: 道具ごとの上限は「始めた」から数える。義務の確かめの残り時間と `elapsed_ms` も、道具の時間の合計で数える。起動には別の上限を置く。依頼元の上限は、起動も含めて今と同じ期限で切る。記録には、起動の時間を準備、道具の時間を検査として分けて残す（SP-FORMALMETHOD-013）。
 - **止め方**: 名前を指定してコンテナを止める。起動の途中では効かないので、効くまで繰り返す（実測では 172 回目で効いた）。停止のコマンドが戻らない場合も含めて、止めるのに掛ける時間の全体に上限を置き、過ぎたら client を終わらせて戻り、残ったコンテナの名前を記録に残す。client が終わった後に停止が失敗したときは、実行環境が image の問い合わせに答えたときだけ、コンテナはもう無いとみなす。止めた後にも置き場を読み、メモリ不足の記録があれば上の順で優先する。
@@ -782,7 +782,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | [Alloy](#alloy-の実行) と [clingo](#clingo-の実行) を足す | 実物の Alloy と clingo で、正しいモデルが `成功`、反例のあるモデルが `反例` になり、前提の矛盾・構文の誤りが `成功` にならない |
 
-検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo`・`make test-verus` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。LemmaScript は、証明できる例を今の image で流せないので、実物のテストがまだ無い（[#575](https://github.com/yoshiysh/claude-plugins/issues/575)）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
+検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc`・`make test-alloy`・`make test-clingo`・`make test-verus`・`make test-lemmascript` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
 
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 
@@ -797,7 +797,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 - Lean がメモリの上限を超えた検査は、次の `run-checks` で流し直される。入力が原因なら同じ結果になるので、モデルか計画の検査を分ける。
 - GitHub の `main` には、必須の検査の設定が無い（2026-12-26 に確認）。設定するまでは、CI の job が落ちても、GitHub は merge を止めない。
 - 指紋が同じでも、別の PC で作った image は、ビルド時に取る OS の package の版と、digest で固定していないベースの image の中身だけ違いうる。
-- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。
+- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。LemmaScript では、Lean のライブラリをソースから作るので、4 CPU の amd64 で 713 秒掛かり（Lean の取得は cache 済み）、disk は Lean の取得を含めて約 17 GB 増え、image は 4.61 GB になった（実測）。CI では、image の作成から 65 例のテストまでの `make test-lemmascript` が 20〜22 分で、disk は約 16 GB 増えた（開始時の空きは 85 GB。CI の実測）。GitHub の文書に載る runner の storage（14 GB）では足りないので、空きが減れば、この job は build の前に止まる。
 - image は x86-64 と arm64 の Linux だけに作る。
 
 ## 事前診断（#409）
@@ -865,7 +865,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 ### 契約と不変条件（`core.schema.json`）
 
 - **手法・アダプタ**: `$defs/Formalism`・`$defs/AdapterId`・`$defs/ImageTool` に `verus`・`lemmascript`、`$defs/PropertyKind` に `code_contract`、`$defs/MethodReasonCode` に `code-verus`・`code-lemmascript`・`unsupported-code-language` を定義する。非対応言語は入力エラーにせず `formalism: null` / `adapter: null`（`unsupported-code-language`）として未実行にする。
-- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。前提とみなす書き方の正本は、`checks_verus.rs` と `checks_lemmascript.rs` の `detect_loophole`。次の 4 つは Verus の決まり。
+- **抜け道の機械的拒否**: `$defs/CodeTarget.allowed_assumptions` に明示宣言した外部前提を除き、証明していない前提の混入は `$defs/ProofResult`（`proof_omitted`・`oracle_used`・`axiom_added`）で拒否し、`成功` にしない。`admit`・`sorry` は、宣言しても拒否する。Verus で前提とみなす書き方の正本は、`checks_verus.rs` の `detect_loophole`。LemmaScript は前提の宣言を受けず、証明が依存する公理で決める（下の「LemmaScript の判定」）。次の 4 つは Verus の決まり。
   - 宣言が 1 つも無ければ Verus の `--no-cheating` も付け、Verus 自身にも拒ませる。宣言があるときは付けられず、`#[verus::trusted]` の付いた前提は `--no-cheating` でも通るので、字句の検出だけで足りるようにする。
   - 危険な属性を挙げると挙げ漏れが `成功` になるので、Verus の属性は、答えを変えないと実物で確かめた名前（`HARMLESS`）だけを許し、ほかは宣言しても拒否する。`external` で始まる属性は、付いた関数の名前を宣言すれば許す。版を変えたら `make test-verus` で確かめ直す。
   - 字句の検出は本文を展開しない。マクロは属性の `#` や関数の名前を呼び出し側から受け取れ、前提が何に付くかを字句から決められないので、マクロを定義する本文では Verus の属性と `axiom`・`assume_specification`・`external` 系をどれも許さない。展開後の名前が全て本文の字句にあることを頼りにするので、名前をつなげて作る `${concat(…)}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!` も拒否する。1 行目が `#!` で始まり `#![` でない本文も、rustc が読み飛ばす範囲とコメントの範囲がずれるので拒否する。
@@ -875,29 +875,36 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - 検証条件を証明できない（`errors` が 1 以上）ときは `実行失敗` の `proof_failed` で、`反例` にしない。Verus が返すのは件数と箇所だけで、反する入力を返さない。正しい性質でも、証明の手掛かりが足りなければ同じ結果になる（再帰関数の展開が要る `f(9) == 9` で `errors` が 1 になった。0.2026.12.27 の実測）。
   - 構文・型の誤りと、Verus が扱えない機能は `unsupported_syntax`。
   - **限界**: 検査するのは `query_ref` の 1 ファイルだけで、ほかのファイルを要る対象と `spec_files` は受けない。停止を示せない関数は扱えない（それを許す属性 `exec_allows_no_decreases_clause` は、止まらない関数に何でも証明させるので拒否する）。仕様（`requires`・`ensures`）が弱いことは検査では分からず、`fidelity` 観点が見る。
-- **LemmaScript の判定**: 今の image では、どの入力も `成功` にならない。抜け道が無く、変換できた本文は `実行失敗` の `library_missing` になる。流し直しても変わらないので、直す段は付かない。
-  - 理由: 変換器が作る `.def.lean` は LemmaScript の Lean ライブラリを import するが、npm の配布物にも image にもそのライブラリが無い。証明は、生成物とは別に利用者が書く `.proof.lean` に置くもので、入力契約はそれを受けない（`spec_files` を使えない）。固定した版（0.6.26）の配布物を読んで確かめたことで、LemmaScript も Lean も実行していない。
-  - ライブラリが無ければ、`verify.sh` は Lean を起動しない。起動すると import の失敗が出て、利用者のコードの証明の失敗と見分けられないためである。
-  - `成功` の条件: 終了コード 0 で、error と `sorry` が無く、`entry_symbol` と同じ名前の定理と、それが依存する公理が出力にあり、公理が標準の 3 つと `allowed_assumptions` に収まること。`verify.sh` は定理と公理を調べず、欄も出さない。出力は全体を 1 つの JSON として読み、件数などの欄が欠けるか、知らない欄があれば `no_evidence` にする。
-  - 証明の失敗は `proof_failed` で、Verus と同じ理由で `反例` にしない。変換できない構文は `unsupported_syntax`。
-  - 前提の検出は入力の `//@` の行と本文の字句だけを見る。本体を検証せずに公理を置く `//@ extern` と、文を検証のモデルから外す `//@ skip` は、宣言しても拒否する。`extern` がどの関数に掛かるかの読みは LemmaScript と食い違いうるうえ、置かれる公理の名前（`<名前>_spec`）が宣言と合わないためである。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
-    - LemmaScript は、`extern` を関数の全文から、`skip` を先頭のコメントの範囲から、どちらも生の文字列で探す。そこで実行の判定は、字句を読まずに本文の全ての `//@` を見て、直後の語がこの 2 つなら、コメントや文字列の中にあっても `oracle_used` にする。
-    - ほかの指示（`assume`・`axiom`・`trusted` など）は、コメントと文字列を除いた本文から探す。除いた部分に隠れないように、`//@` が文字列・テンプレート・正規表現・`//@` で始まらないコメントの中にある本文は、`check-model` と実行の両方で拒否する。
-    - **限界**: `//@ type`・`//@ declare-type` は型を差し替え、`requires` に出ない前提を足しうるが、検出しない。
-  - `/` が除算か正規表現かは、構文を解かないと決まらないことがある。読み違えると `//@` の指示が文字列の中に隠れるので、決められない `/`（`)`・`}`・`>`・後置の `!`・`++`・`--` や改行の後ろなど）の行の残りに引用符かコメントがある本文は、`check-model` と実行の両方で拒否する。`(a + b) / 2; // 注` も拒否される。
+- **LemmaScript の判定**: 入力は、`//@` の契約を書いた `.ts`（か `.mts`）と、人が書いた証明ファイル（`spec_files`。`.ts` を落とした名前に `.proof.lean` を付けたもの）。証明ファイルは Lean が読む間に任意の処理を実行でき、olean も標準出力も偽造できるので、証明を作る起動と検査する起動を、コンテナと作業ディレクトリごと分ける。
+  - 1 回目（`verify.sh --elaborate`）: 証明ファイルを olean にする。返答は失敗の理由にだけ使う。失敗するか、コンテナを止められずに残れば、2 回目は流さない。
+  - 2 回目（`verify.sh --check`）: 承認した本文の `.ts` を置き直し、契約の Lean を作り直す。1 回目から受け取るのは証明の olean 1 つだけで、`run-checks` が通常ファイルで 64 MiB 以内のときだけ写す（そうでなければ `no_evidence`）。証明ファイルの本文は渡さず、利用者の Lean のコードを実行しない。検査器（[Check.lean](../../plugins/loom/containers/lemmascript/Check.lean)）が証明の定数を kernel に渡し直し、その後の環境だけから、命題が契約と一致するかと、依存する公理を読む。
+  - `成功` の条件: 2 回目の返答が `checked` で終了コードが 0、定理の名前が `<entry_symbol>.spec`、公理が標準の 3 つ（`propext`・`Classical.choice`・`Quot.sound`）に収まること。`sorry` は `proof_omitted`、ほかの公理は `axiom_added`。出力は全体を 1 つの JSON として読み、欄が欠けるか、知らない欄があるか、終了コードが返答と合わなければ `no_evidence` にする。
+  - 証明の失敗は `proof_failed` で、Verus と同じ理由で `反例` にしない。
+  - 時間の上限は 2 つの起動の合計に掛ける。実行環境の失敗・メモリ不足・残ったコンテナは、どちらの起動で起きても検査の記録に残す。
+  - 変換器は、読まない文や指示を黙って捨てたり、別の意味の Lean に写したりする。そこで、変換する前に構文木を調べ、受けると決めた TypeScript と `//@` のほかは `unsupported_syntax` にする。受ける範囲の正本は [subset.mjs](../../plugins/loom/containers/lemmascript/subset.mjs)。
+  - `allowed_assumptions` は空でなければ `check-model` が欠陥にする。`.spec.lean` は、契約の Lean より先に読まれて意味を変えられるので受けない。補題は証明ファイルに書く。
+  - **限界**:
+    - 検査するのは `query_ref` の 1 ファイルだけで、受ける範囲の外にある多くの実コードは `unsupported_syntax` になる。
+    - 受ける範囲の書き方でも、変換器が生成した Lean が通らず `unsupported_syntax` になるものがある。Lean・Mathlib と重なる関数の名前、変数に入れたオブジェクトの直値、変数の宣言の直後に `-` で始まる `return` は、[verify.sh](../../plugins/loom/containers/lemmascript/verify.sh) が検査の `detail` に書き換え方を出す。停止を示すのに `requires` が要る再帰と相互再帰には案内が無く、`detail` に続く Lean の説明から読み取る。
+    - LemmaScript が TypeScript の意味を正しく Lean に写すことは信頼する。`number` は任意の大きさの整数として扱うので、小数の入力と 2^53 を超える計算は証明の外にある。
+    - 配列の範囲外の読みは、TypeScript では `undefined` だが、Lean では、負の添字なら要素 0、長さ以上の添字なら既定値（数なら 0）になる。検査はこれを拒まないので、誤った契約も `成功` になりうる（`b[-1]` を返す本文に `\result === b[0]` を付けると、実物で証明できた）。本文と契約が読む全ての添字が範囲内かは、`fidelity` 観点が見る（見方は [fm-review](../../plugins/loom/skills/fm-review/SKILL.md)）。
+    - 停止は契約の一部として検査する（止まらない `while` は `proof_failed`、止まらない再帰は `unsupported_syntax`）。示すのは、`requires` を満たす入力での、整数として扱った Lean の意味での停止である。
+    - 契約が弱いことは検査では分からず、`fidelity` 観点が見る。引数の `//@ type n nat` は `n ≥ 0` の前提なので、契約の一部として読む。
+    - 2 回目は証明の olean を Lean の形式のまま読むので、読み込みの不具合を突く壊れたファイルまでは防がない。
+    - arm64 の image は build していない。
 - **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名規約（`out/reviews/<aspect>.json` との両立・上書き回避）は P4（#576）で確定する。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
 ### 段階別の実現範囲（P1〜P6）
 
-本節の目標設計は親 Issue #572 の段階に沿って実装する。今は `verus`・`lemmascript` のコンテナ定義とアダプタがあり、image が無ければ `probe-tools` / `run-checks` で理由付きの `未実行` になる。証明まで届くのは `verus` だけである。
+本節の目標設計は親 Issue #572 の段階に沿って実装する。今は `verus`・`lemmascript` のコンテナ定義とアダプタがあり、image が無ければ `probe-tools` / `run-checks` で理由付きの `未実行` になる。
 
 | 段階 | 実現する範囲 |
 |---|---|
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
-| P3（#575、一部） | 実現した範囲: LemmaScript → Lean 4 の変換までのコンテナと、`adapter_lemmascript.rs` / `checks_lemmascript.rs`（入力契約、`//@` と本文の字句での抜け道の検出、変換できない TS 構文の判定）。未実現（#575 で追跡）: LemmaScript の Lean ライブラリ・Velvet・Mathlib と、それに合う Lean の版の同梱、証明ファイルを受ける入力契約、対象の定理への `#print axioms`、npm の推移的な依存の版の固定、実物のテスト |
+| P3（#575、実装済み） | LemmaScript・Lean・Lean のライブラリのコンテナと、`adapter_lemmascript.rs` / `lemmascript_run.rs` / `checks_lemmascript.rs`（証明ファイルを受ける入力契約、証明を作る起動と検査する起動の分離、命題と公理の照合）。残る限界は上の「LemmaScript の判定」 |
 | P4（#576） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、複数レビュー記録の保存名規約確定 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |

@@ -3,7 +3,7 @@
 //!
 //! 本文は字句だけで見るので、コメントの中の語も欠陥になる。
 
-use crate::checks_common::defect;
+use crate::checks_common::{defect, is_pair};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -48,12 +48,7 @@ fn toolchain_ref(query_ref: &str) -> String {
 
 /// 検査の `input_refs` が `query_ref` と `lean-toolchain` の 2 つちょうどか。
 pub fn inputs_match<'a>(query_ref: &str, input_refs: impl Iterator<Item = &'a str>) -> bool {
-    let toolchain = toolchain_ref(query_ref);
-    let mut want = [query_ref, toolchain.as_str()];
-    let mut got: Vec<&str> = input_refs.collect();
-    want.sort_unstable();
-    got.sort_unstable();
-    got == want
+    is_pair([query_ref, &toolchain_ref(query_ref)], input_refs)
 }
 
 fn is_word_char(c: char) -> bool {

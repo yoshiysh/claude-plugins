@@ -761,7 +761,12 @@ fn every_tool_has_its_own_image() {
     for (call, image) in builds.iter().zip(&made) {
         assert!(call.contains(image.as_str()), "{image}: {call}");
         if image.starts_with("loom-lemmascript:") {
-            let args = ["LEAN_URL=https://", "LEAN_SHA256="];
+            let args = [
+                "LEAN_URL=https://",
+                "LEAN_SHA256=",
+                "LEMMASCRIPT_COMMIT=",
+                "VELVET_COMMIT=",
+            ];
             assert!(args.iter().all(|a| call.contains(a)), "{call}");
         }
     }
