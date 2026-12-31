@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, beforeFile, canon, caseCoverageProblems, checkRunRow, childRowsOf, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
-  listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry, switchedTestFiles,
+  listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readFmRuns, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry, switchedTestFiles,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
 import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
@@ -143,6 +143,7 @@ function readSnapshot(stateDir) {
     review: todo ? readContract(stateDir, KIND.LOOM_REVIEW, { file: `review-${todo.run}.json` }) : null,
     followups: todo ? followupsOf(stateDir, todo.run) : [],
     after: todo ? STAGE_IDS.flatMap((stage) => listContracts(stateDir, KIND.VERIFY_AFTER, { stage }).filter(({ data }) => data.run === todo.run).map(({ data }) => ({ stage, data }))) : [],
+    fmRuns: readFmRuns(stateDir),
   }
 }
 

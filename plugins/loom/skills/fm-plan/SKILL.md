@@ -68,6 +68,7 @@ user-invocable: false
    - 変異 ID は性質 ID を含めて一意にし、`confirm-` で始めない。
 5. `formal-method-core plan-skeleton`（モデルの `formalism` から各検査の `adapter` を決める）で `checks` と `sanity` の骨組みを組み立て、設計した `selection`・`mutations`・`unavailable` と合わせて `formal-method-core check-plan` で単体検証する。欠陥（`ok: false`）があればソルバ実行の前に修正して再照合する。
    - 骨組みの `checks[].inventory_property_ids`（検査が確かめる性質）は書き換えない。`aggregate` は記録の無い検査が当たる性質をこの値から引くので、違うと確かめていない性質が `検証済み` になる。`check-plan` は、`models` と `partitions` から同じ規則で引いた値と違う検査を欠陥にする。分割を採ったら、`plan-skeleton` に渡した `partitions` をそのまま `check-plan` にも渡す（無いと契約・合成の検査が欠陥になる）。
+   - 実コード直接検証（`verus`・`lemmascript`）を含む計画では、`$defs/ReviewPolicy`（`review_policy`）と `$defs/ApprovalGate`（`approval_gate`）を `payload` に設定する。標準経路では `review_policy`（`author_model_family`、`stages: ["pre_plan", "post_proof"]`、`min_distinct_model_families: 2`、`require_callsite_check: true`、`lightweight_unreviewed: false`）と `approval_gate: { "status": "draft", "spec_annotated_only": true, "approved_at": null }` を置く。単一の純粋関数など小規模・低リスクで計画書と独立レビューを省く軽量パスでは `review_policy.lightweight_unreviewed: true` とし（`approval_gate` は省く）、報告上で `unreviewed_tool_proof` として本証明と厳格に区別する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `$defs/ContractPlan` への適合を確認してから `out/plan.json` を確定する。
 
 ## 確定済み計画の単独実行・再実行

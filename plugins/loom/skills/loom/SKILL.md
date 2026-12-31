@@ -142,6 +142,12 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 依存と分離のテスト（`out/implement/status.json` の `boundary_test`）は `full` が流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないなら `node --test <path>` を CI に足すと伝える。
 
+実コード直接検証（`code_contract`: `verus`・`lemmascript`）を伴う run では、次の 3 点を守る（正本: [verification-split.md の「実コード直接検証（#572）」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#実コード直接検証572)）。
+
+- **計画承認ゲート**: 仕様・具体例・型/事前事後条件の注釈（`approval_gate.spec_annotated_only: true`）までを先に作成し、`fm-run` の `pre_plan` レビュー通過後、`CLI record-hand --hold`（`waits: "approval"`）で利用者承認を得るまで `implement` の関数本体修正へ進まない。承認を得て `approval_gate.status` を `"approved"` に更新してから証明・本体修正へ進む。
+- **軽量パスの区別**: 単一の純粋関数など小規模・低リスクな対象で計画書・独立レビューを省く軽量パス（`review_policy.lightweight_unreviewed: true`）は、`out/loom/status.json` の `report.assurance_level` および報告上で `unreviewed_tool_proof` として明示し、`independently_reviewed_proof` と混同しない。
+- **CI への証明検査組み込みとガード**: 証明と独立レビューを通過した後、対象モデルの `code_target.ci_command` を `boundary_test` と同様に CI へ組み込むか、報告の `disclosures` にコマンドとパスを明記する。ライブラリ単体・「計画のみ（`plan only`）」・「証明のみ」の依頼では、ソース本体変更や CI 組み込みを行わない。
+
 最後の段の手 4 の最後の `goal_coverage` は、goal の項目が満たされたかを loom が計算する。次のとおり流す。
 
 1. 手の `instructions`（まだ報告していない実行指示）ごとに、`run_dir` の記録から根拠の行を探し、`CLI record-hand --state <stateDir> --instruction '{"id":…,"met":true|false,"rows":[<seq>],"note":"<結果>"}'` を流す。根拠の行が無ければ `met: true` にしない。申告しなかった指示は「確かめていない」と報告に出る。
@@ -184,4 +190,5 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
    - `not_run`: 流せなかった検査と理由。
 6. 開いている TBD（`prd`・`spec` の段を流した run）: [references/create.md](references/create.md#通し) の 6 で控えた ID と件数を伝える。`spec` の段の控えは要求文書の TBD も含むので、段をまたいで同じ ID は 1 件に数える。1 件でも残れば、run が `complete` でも文書を完成と言わない。
 7. 文書の事後報告（`prd`・`spec` の段が合格した run）: 同じ 6 で段ごとに控えた `report.md` の内容を、要約も書き換えもせずにそのまま見せ、`formal_models[].warnings` の控えを添える。「Issue の文案」があれば、起票してよいかを聞き、利用者が承認した文案だけを起票する。
-8. 自分でできる作業（実験で決まる問いなど）は報告に含めず、流してから報告する。
+8. 4 区分報告と保証水準（`report.report_quadrants`・`report.assurance_level` がある run）: `assurance_level`（特に `unreviewed_tool_proof` と `independently_reviewed_proof` の区別）と、`report_quadrants` の 4 区分（数学的に証明できた範囲 `proved`・テスト／E2E で確認した範囲 `tested`・証明の前提 `assumptions`・仕様の範囲外 `out_of_scope`）を書き換えずに伝える。
+9. 自分でできる作業（実験で決まる問いなど）は報告に含めず、流してから報告する。

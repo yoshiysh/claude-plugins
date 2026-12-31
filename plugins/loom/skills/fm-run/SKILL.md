@@ -81,7 +81,7 @@ JSON
 | 3 | `partitions` | `out/partitions.json` | `/loom:fm-decompose` |
 | 4 | `plan` | `out/plan.json` | `/loom:fm-plan` |
 | 5 | `checks` | `out/checks/*.json` | `formal-method-core run-checks`（依頼に `time_limit_seconds` があれば `budget_seconds` に必ず引き継ぐ） |
-| 6 | `reviews` | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | `/loom:fm-review`（`pre_plan` は[段 5 の前](#計画承認前の独立レビュー段-4-と段-5-の間)） |
+| 6 | `reviews` | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | `/loom:fm-review`（`pre_plan` は[段 5 の前](#計画承認前の独立レビューと承認ゲート段-4-と段-5-の間)） |
 | 7 | `causes` | `out/causes.json` | `/loom:fm-diagnose` |
 | 8 | `result` | `out/result.json`, `report.md` | `formal-method-core check-det` → `aggregate` → `render` → `validate-contract(result)` で確定保存 |
 
@@ -95,16 +95,16 @@ JSON
 - 段 8 では、`blocked` の性質も `aggregate` の `properties` に渡す。`aggregate` は `blocked` の性質と、前の run から抜けた性質と、渡されなかった性質を成功に数えない。出力の `verifiability` は `result.verifiability` にそのまま写す（`render` が箇所・原因の層・改善案を出す）。写さないと、依頼元はどこを直せばよいか分からない。`null` は診断と照らせなかったことなので、`result.unverified` に載せる。
 - 依頼元が対象を直した後の再検証は、新しい `run_id` と `state_dir` で始め、`intake` の `previous_state_dir` に前の run の `state_dir` を渡す。渡さないと、直す代わりに消した性質に気づけない。
 
-### 計画承認前の独立レビュー（段 4 と段 5 の間）
+### 計画承認前の独立レビューと承認ゲート（段 4 と段 5 の間）
 
-`out/plan.json` に `review_policy` があり `lightweight_unreviewed` が `false` で、`stages` に `pre_plan` があるときだけ行う。証明の後に回すと、誤った仕様のまま証明を作る。
+`out/plan.json` に `review_policy` があり `lightweight_unreviewed` が `false` で、`stages` に `pre_plan` があるときに行う。証明の後に回すと、誤った仕様のまま証明を作る。
 
 1. [別モデルの割り当て](#独立確認段-6と原因分類段-7の-router-責務)に従い、`/loom:fm-review` を `review_stage: "pre_plan"` で起動する。観点は `extraction` が必須で、渡すのは段 0〜4 の契約と対象ファイル（検査の記録はまだ無い）。
 2. `formal-method-core status` の `reviews` が `invalid` でなく、`problems` に `pre_plan` の不足が無いことを確かめる。差し戻した後は、段 6 まで作り直せない `post_proof` の古い記録で `stale` になるが、`pre_plan` の不足が無ければ進んでよい。`next_space` は `checks` を先に示すので、不足の判断に使わない。不足があれば、足りない系統のレビューを起動する。
-3. `pre_plan` の[有効な記録](#独立確認段-6と原因分類段-7の-router-責務)を `check-det` の `reviews` に渡す（`review_policy` は渡さない）。全ての `result` が `成り立つ` なら段 5 に進む。
+3. `pre_plan` の[有効な記録](#独立確認段-6と原因分類段-7の-router-責務)を `check-det` の `reviews` に渡す（`review_policy` は渡さない）。全ての `result` が `成り立つ` なら手順 4 に進む。
 4. `成り立たない` があれば、段 5 に進まず、出力の `return_to` の段（`null` なら指摘の対象の段）へ戻して直し、1 からやり直す。`確認できず` が残るか、直しても同じ指摘が残るなら、[レビューが揃わないとき](#独立確認段-6と原因分類段-7の-router-責務)に従う。
-
-利用者の承認（`approval_gate`）を待つ手順はここに含まない（#577 で入れる）。
+5. **計画承認ゲート（`approval_gate`）**: `out/plan.json` に `approval_gate` がある場合、`pre_plan` レビュー通過後に `approval_gate.status` を `"ready_to_prove"` として仕様・具体例・事前事後条件の注釈（`spec_annotated_only: true` の間は関数本体を変えない）を利用者へ提示し、明示的な承認を得る。承認前に司令塔が自分で `approved` にしない。利用者の承認を得たら `approval_gate` を `{"status": "approved", "spec_annotated_only": false, "approved_at": "<ISO8601>"}` に更新して `validate-contract` で確定してから段 5 へ進む。`run-checks` は `approval_gate.status` が `"approved"` でない計画を機械的に拒む。
+6. **軽量パス（`lightweight_unreviewed: true`）**: 単一の純粋関数など小規模・低リスクな対象で計画書と独立レビューを省く場合は、`pre_plan` と承認ゲート待ちを経ずに段 5 へ進める。段 8 の `check-det`・`aggregate`・`render` が保証水準を `unreviewed_tool_proof` として出力し、独立レビュー済み証明（`independently_reviewed_proof`）と厳格に区別する。
 
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
 
@@ -143,7 +143,7 @@ JSON
 - 確定済み `out/plan.json` がある場合は、上流をやり直さずに `formal-method-core run-checks` のみを単独実行・再実行できる（同一 `run-checks` 内の自動リトライは行わない）。
 - `status` の checks が `missing` なら、`problems` に挙がった検査の記録が無いので、段 5 を流し直す。`max_checks` で `skipped` になった検査は、流し直すたびに進む。それ以外の理由で `skipped` になる検査だけが同じ理由で残るなら、段 5 を繰り返さず、段 8 で `停止` の結果を組み立てる（モデルの契約との食い違いなどは流し直しても直らず、同じ段を回り続ける）。
 - `status` の `reviews` の `problems` に独立レビューの不足があれば（`missing` でも `stale` でも）、挙がった段階・観点のレビューを起動する。
-- `next_space` が `checks` でも、計画が `pre_plan` のレビューを求めるなら、先に[段 4 と段 5 の間の手順](#計画承認前の独立レビュー段-4-と段-5-の間)を行う（`status` は `checks` を先に示すので、そのまま進むと飛ばす）。
+- `next_space` が `checks` でも、計画が `pre_plan` のレビューを求めるなら、先に[段 4 と段 5 の間の手順](#計画承認前の独立レビューと承認ゲート段-4-と段-5-の間)を行う（`status` は `checks` を先に示すので、そのまま進むと飛ばす）。
 - `status` の checks が `invalid` で、計画から検査を取り出せないと `problems` にあれば、段 4 へ戻って計画を直す。直せなければ、`check_verdicts` を空にして `aggregate` を呼び、`停止` の結果を組み立てる（計画と照らせない判定は、欠けた検査を見落とすので拒まれる）。
 
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
@@ -161,4 +161,4 @@ JSON
 
 ## 結果の提示（SP-FORMALMETHOD-003）
 
-段 8 で `check-det` → `aggregate` → `render` を通して確定した `out/result.json`（`validate-contract` 済み）への参照と `render` 出力の Markdown 要約（`report.md`）を依頼元へ提示する。結果の数値・判定・未検証項目・反例・原因・問いを router の裁量で書き換えたり省略したりしない。
+段 8 で `check-det` → `aggregate` → `render` を通して確定した `out/result.json`（`validate-contract` 済み）への参照と `render` 出力の Markdown 要約（`report.md`）を依頼元へ提示する。実コード直接検証または `review_policy` を持つ run では、`result.assurance_level`（`aggregate` の出力値）と `result.report_quadrants`（`proved`・`tested`・`assumptions`・`out_of_scope` の 4 区分）を `out/result.json` に載せて `render` へ渡し、保証水準（特に軽量パス `unreviewed_tool_proof` と本証明 `independently_reviewed_proof` の区別）と 4 区分を明示する。結果の数値・判定・未検証項目・反例・原因・問い・保証水準・4 区分を router の裁量で書き換えたり省略したりしない。

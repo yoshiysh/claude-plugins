@@ -686,7 +686,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 実コード直接検証の契約・責務境界・承認ゲート・軽量パス・4 区分報告の正本は [verification-split.md の「実コード直接検証（#572）」](verification-split.md#実コード直接検証572) とする。`loom` 側の通しの流れでのみ決める統合点は次の 2 点（P5 #577 で実装）。
 
 - 証明と独立レビューを通過した後の CI への証明検査組み込み（または手順案内）は、`implement` の既存 `boundary_test` と同じ位置づけで報告へ載せる。
-- `loom` router は、実コード検証を伴う変更で計画承認ゲートが `approved` になる前に `implement` の本体修正へ進ませない。
+- `loom` router は、実コード検証を伴う変更で計画承認ゲートが `approved` になる前に `implement` の本体修正へ進ませない（`formal-method-core run-checks` が未承認の `approval_gate` を機械的に拒み、`loom` router 側は `SKILL.md` の `--hold` 承認手順で本体修正前に止める）。
 
 ## やらないこと
 

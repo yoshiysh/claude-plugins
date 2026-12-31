@@ -5,11 +5,11 @@
 // 頼まれたことごとの状態は完了の照合（loom-goal-coverage・loom-completion・loom-full-stage）が、子の問いの写しの通しは loom-child-halt が見る。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
-import { ASKED_STATES, LOOM_STATUS_SCHEMA, REPORT_ACTION, REPORT_ACTION_KINDS, REPORT_SCHEMA, check } from '../.agents/skills/ledger/scripts/contracts.mjs'
+import { KIND, readContract, readFmRuns } from '../.agents/skills/ledger/scripts/api.mjs'
+import { ASKED_STATES, LOOM_STATUS_SCHEMA, PROOF_ASSURANCE_LEVELS, REPORT_ACTION, REPORT_ACTION_KINDS, REPORT_SCHEMA, check } from '../.agents/skills/ledger/scripts/contracts.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { newLedger } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { CAUSE_ADVICE, buildReport } from '../.agents/skills/loom/scripts/loom-report.mjs'
@@ -258,4 +258,162 @@ test('status は、始めた直後も展開した後も playbook を持ち、読
     assert.equal(playbook, 'create')
     assert.deepEqual(['mode', 'cycle_limit'].filter((k) => Object.hasOwn(st, k)), [])
   }
+})
+
+// ---- (4) P5 (#577): 4 区分報告・軽量パス区別・CI 組み込み案内 ----
+test('4 区分報告と保証水準・CI 組み込み案内: 独立レビュー済み証明と軽量パスを区別し、スキーマを通る', () => {
+  const reviewedRun = {
+    run_id: 'run-reviewed',
+    result: {
+      status: '完了',
+      assurance_level: 'independently_reviewed_proof',
+      report_quadrants: {
+        proved: ['注文額 50 ドル以上で送料無料（値引き後金額ベース）'],
+        tested: ['画面表示の送料が 0 ドルであることを E2E で確認'],
+        assumptions: ['クーポンサービスが有効な値引き額を返す'],
+        out_of_scope: ['ページの読み込み速度'],
+      },
+      properties: [{ id: 'P1', verdict: ['検証済み'] }],
+      unverified: [],
+    },
+    ci_commands: ['formal-method-core run-checks'],
+    allowed_assumptions: ['coupon_service_valid'],
+  }
+  const r = buildReport(L0(), snapWith({ fmRuns: [reviewedRun], verifyStatus: { checks: { passed: true }, e2e: { passed: true } } }), { stop: 'complete', reasons: [] })
+  assert.deepEqual(check(REPORT_SCHEMA, r), [])
+  assert.equal(r.assurance_level, 'independently_reviewed_proof')
+  assert.deepEqual(r.report_quadrants.proved, ['注文額 50 ドル以上で送料無料（値引き後金額ベース）'])
+  assert.ok(r.report_quadrants.tested.includes('固定 check コマンドを通過'))
+  assert.ok(r.report_quadrants.assumptions.includes('coupon_service_valid'))
+  assert.deepEqual(r.report_quadrants.out_of_scope, ['ページの読み込み速度'])
+  assert.ok(r.disclosures.some((line) => line.includes('formal-method-core run-checks') && line.includes('計画のみ・証明のみ・ライブラリ単体')))
+  assert.equal(r.disclosures.some((line) => line.includes('軽量パス')), false)
+
+  // 軽量パスが混ざると、保証水準は最も弱い unreviewed_tool_proof になり、report_quadrants.proved にも区別タグが付く（CI 案内は出さない）
+  const lightRun = {
+    run_id: 'run-light',
+    result: {
+      status: '完了',
+      assurance_level: 'unreviewed_tool_proof',
+      report_quadrants: {
+        proved: ['calc_fee の非負性'],
+        tested: [],
+        assumptions: [],
+        out_of_scope: [],
+      },
+      properties: [{ id: 'P2', verdict: ['検証済み'] }],
+      unverified: [],
+    },
+    ci_commands: ['lightweight-should-not-appear'],
+    allowed_assumptions: [],
+  }
+  const mixed = buildReport(L0(), snapWith({ fmRuns: [reviewedRun, lightRun] }), { stop: 'complete', reasons: [] })
+  assert.deepEqual(check(REPORT_SCHEMA, mixed), [])
+  assert.equal(mixed.assurance_level, 'unreviewed_tool_proof')
+  assert.ok(mixed.report_quadrants.proved.includes('calc_fee の非負性（軽量パス・未レビュー）'))
+  assert.ok(mixed.disclosures.some((line) => line.includes('unreviewed_tool_proof')))
+  assert.equal(mixed.disclosures.some((line) => line.includes('lightweight-should-not-appear')), false)
+
+  // 完了していない fm-run や tested_only の report_quadrants.proved は proved に混入させず、CI 案内も出さない
+  const stoppedRun = {
+    run_id: 'run-stopped',
+    result: {
+      status: '停止',
+      assurance_level: 'independently_reviewed_proof',
+      report_quadrants: { proved: ['未完了なので混ぜてはいけない'], tested: [], assumptions: [], out_of_scope: [] },
+      properties: [],
+      unverified: ['P3 未実行'],
+    },
+    ci_commands: ['should-not-appear'],
+    allowed_assumptions: [],
+  }
+  const testedOnlyRun = {
+    run_id: 'run-tested',
+    result: {
+      status: '完了',
+      assurance_level: 'tested_only',
+      report_quadrants: { proved: ['tested_only なので混ぜてはいけない'], tested: ['E2E'], assumptions: [], out_of_scope: [] },
+      properties: [],
+      unverified: [],
+    },
+    ci_commands: ['tested-only-should-not-appear'],
+    allowed_assumptions: [],
+  }
+  const degraded = buildReport(L0(), snapWith({ fmRuns: [reviewedRun, stoppedRun, testedOnlyRun] }), { stop: 'complete', reasons: [] })
+  assert.equal(degraded.assurance_level, 'unverified')
+  assert.equal(degraded.report_quadrants.proved.includes('未完了なので混ぜてはいけない'), false)
+  assert.equal(degraded.report_quadrants.proved.includes('tested_only なので混ぜてはいけない'), false)
+  assert.equal(degraded.disclosures.some((line) => line.includes('should-not-appear')), false)
+  assert.equal(degraded.disclosures.some((line) => line.includes('tested-only-should-not-appear')), false)
+  assert.ok(degraded.report_quadrants.out_of_scope.includes('P3 未実行'))
+
+  // PROOF_ASSURANCE_LEVELS は core.schema.json の $defs.ProofAssuranceLevel.enum と完全一致する
+  const coreSchema = JSON.parse(readFileSync(path.join(ROOT, 'plugins/loom/skills/fm-run/references/core.schema.json'), 'utf8'))
+  assert.deepEqual([...PROOF_ASSURANCE_LEVELS], coreSchema.$defs.ProofAssuranceLevel.enum)
+
+  // 不正な assurance_level・欠損した report_quadrants は REPORT_SCHEMA が拒む
+  assert.notDeepEqual(check(REPORT_SCHEMA, { ...r, assurance_level: 'bogus' }), [])
+  assert.notDeepEqual(check(REPORT_SCHEMA, { ...r, report_quadrants: { proved: ['P1'] } }), [])
+})
+
+test('readFmRuns は破損した result.json と symlink を黙殺せず LedgerError（fail-closed）で拒む', (t) => {
+  const dir1 = tmp(t)
+  const badRes = path.join(dir1, 'out', 'fm-run', 'run-bad', 'out', 'result.json')
+  mkdirSync(path.dirname(badRes), { recursive: true })
+  writeFileSync(badRes, '{broken json')
+  assert.throws(() => readFmRuns(dir1), (e) => e.name === 'LedgerError' && /JSON/.test(e.message))
+
+  const dir2 = tmp(t)
+  const outside = path.join(dir2, 'outside.json')
+  writeFileSync(outside, JSON.stringify({ payload: { status: '完了' } }))
+  const symRes = path.join(dir2, 'out', 'fm-run', 'run-sym', 'out', 'result.json')
+  mkdirSync(path.dirname(symRes), { recursive: true })
+  symlinkSync(outside, symRes)
+  assert.throws(() => readFmRuns(dir2), (e) => e.name === 'LedgerError' && /symlink/.test(e.message))
+})
+
+test('4 区分報告の通し: 黒板の out/fm-run/ から report_quadrants・assurance_level・CI 案内が status.json に載る', (t) => {
+  const s = setup(t)
+  const fmDir = path.join(s.state, 'out', 'fm-run', 'run-1', 'out')
+  mkdirSync(path.join(fmDir, 'models'), { recursive: true })
+  writeFileSync(path.join(fmDir, 'result.json'), JSON.stringify({
+    meta: { schema_version: '1', contract_kind: 'result', run_id: 'run-1', created_at: '2026-12-31T00:00:00Z', input_digests: [] },
+    payload: {
+      status: '完了',
+      assurance_level: 'independently_reviewed_proof',
+      report_quadrants: {
+        proved: ['送料計算の非負性'],
+        tested: ['統合テスト'],
+        assumptions: ['整数オーバーフローなし'],
+        out_of_scope: ['描画性能'],
+      },
+      properties: [{ id: 'P1', verdict: ['検証済み'] }],
+      unverified: [],
+    },
+  }))
+  writeFileSync(path.join(fmDir, 'models', 'm1.json'), JSON.stringify({
+    meta: { schema_version: '1', contract_kind: 'model', run_id: 'run-1', created_at: '2026-12-31T00:00:00Z', input_digests: [] },
+    payload: {
+      model_id: 'm1',
+      properties: [{
+        id: 'mp1',
+        code_target: {
+          language: 'rust',
+          source_files: [],
+          entry_symbol: 'calc_fee',
+          allowed_assumptions: ['external_rate'],
+          ci_command: 'verus src/shipping.rs',
+        },
+      }],
+    },
+  }))
+  const end = driveToStop(s)
+  assert.equal(end.stop, 'complete', JSON.stringify(end))
+  assert.equal(end.report.assurance_level, 'independently_reviewed_proof')
+  assert.deepEqual(end.report.report_quadrants.proved, ['送料計算の非負性'])
+  assert.ok(end.report.report_quadrants.assumptions.includes('external_rate'))
+  assert.ok(end.report.disclosures.some((line) => line.includes('verus src/shipping.rs')))
+  const st = readContract(s.state, KIND.LOOM_STATUS)
+  assert.deepEqual(st.report, end.report)
+  assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
 })

@@ -902,7 +902,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - `callsite` の不成立とレビューの不足は、`fm-run` が `aggregate` の `confirmations_unresolved` に渡して `完了` を止める。
   - **限界**: `model_family` と `author_model_family` は申告で、実際に動いたモデルとは照らさない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
-- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
+- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせ、`render`（`report.md`）と `loom` の最終報告（`out/loom/status.json` の `report`）の双方で出力する。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。`out/plan.json` に `approval_gate` がある場合、`run-checks` は `approval_gate.status` が `"approved"` でなければ検査の実行を機械的に拒む。
 
 ### 段階別の実現範囲（P1〜P6）
 
@@ -913,8 +913,8 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575、実装済み） | LemmaScript・Lean・Lean のライブラリのコンテナと、`adapter_lemmascript.rs` / `lemmascript_run.rs` / `checks_lemmascript.rs`（証明ファイルを受ける入力契約、証明を作る起動と検査する起動の分離、命題と公理の照合）。残る限界は上の「LemmaScript の判定」 |
-| P4（#576、実装済み。`review_policy` を計画に書く役と、利用者の承認を待つ手順は P5 で接続する） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
-| P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
+| P4（#576、実装済み） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
+| P5（#577、実装済み） | `run-checks` の `approval_gate` 未承認拒否、`render` の保証水準・4 区分報告出力、`loom` router・`design`・`implement`・`verify`・`fm-plan`・`fm-run` への計画承認ゲート・軽量パス区別・CI 組み込み案内とガード・4 区分報告（`out/loom/status.json` の `report`）統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
 
 ## 移行順序と並存戦略

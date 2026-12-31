@@ -1575,6 +1575,14 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
+    if let Some(gate) = plan_doc["payload"].get("approval_gate") {
+        let gate_status = gate.get("status").and_then(Value::as_str).unwrap_or("");
+        if gate_status != "approved" {
+            return Err(InputError::new(format!(
+                "out/plan.json の approval_gate.status が {gate_status}（未承認）のため検査を実行できない。計画レビューと利用者承認を得て approved に更新してから run-checks を実行する"
+            )));
+        }
+    }
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")

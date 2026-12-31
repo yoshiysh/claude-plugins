@@ -30,6 +30,7 @@ user-invocable: false
 - `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須。テストの設計から始めた run では、`out/test/design.json` とともにテストのファイルの path で実装の単位に結ぶ）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
 - 受け持ち外のファイル変更は `ledger` の `outsideChanges` で拒否し、テストファイルの変更は `outsideChanges` と `out/test/status.json` の `tests_hash` の二重で拒否する。
 - 設計の指紋（`design_hash`）が変わると `impl_for !== design_hash` となり自動で再実装対象になる。
+- 実コード直接検証（`code_contract`: `verus`・`lemmascript`）を対象とする単位では、計画承認ゲート（`approval_gate.status === "approved"`）を通過する前（`spec_annotated_only: true`）は型・事前事後条件の注釈と具体例の作成にとどめ、関数本体を変更しない。承認後に証明コードと本体修正を実装する。証明と独立レビューを通過した後、ビルド／CI への証明検査組み込み（`code_target.ci_command`）を行うか、`boundary_test` と同様に CI へ追加すべきコマンドとパスを報告へ明記する。ライブラリ単体・「計画のみ（`plan only`）」・「証明のみ」の依頼では、ソース本体変更や CI 組み込みを行わない。
 
 ## 手順
 
