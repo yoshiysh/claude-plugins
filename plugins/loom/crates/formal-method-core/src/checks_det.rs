@@ -167,6 +167,7 @@ fn evaluate_review_policy(
                     stage: r.review_stage.clone()?,
                     aspect: r.aspect.clone(),
                     family: r.model_family.clone()?,
+                    is_current: true,
                 })
             })
             .collect();
@@ -357,6 +358,8 @@ struct AggregateInput {
     detection_unconfirmed: usize,
     has_counterexample: bool,
     has_unrunnable: bool,
+    #[serde(default)]
+    assurance_level: Option<String>,
 }
 
 /// 計画の検査のうち記録の無いもの（計画を照らせなければ `None`）と、照らした計画と記録（計画が無くても `None`）。
@@ -391,8 +394,12 @@ fn compare_with_plan(
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 /// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
+/// 渡された保証水準は、完了し、全ての性質が検証済みで、sanity と変異のほかの検査が全て証明した run だけに残す。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
+    if let Some(level) = &parsed.assurance_level {
+        schema::check_enum("ProofAssuranceLevel", level)?;
+    }
     let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
     let diagnosed = verifiability::diagnose_for_aggregate(Path::new(&parsed.state_dir), &known);
@@ -480,6 +487,9 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }));
     }
 
+    let is_verified = required_verdicts
+        .iter()
+        .all(|vs| matches!(vs.as_slice(), [v] if v == "検証済み"));
     let global = GlobalFacts {
         required_verdicts,
         confirmations_unresolved: parsed.confirmations_unresolved
@@ -494,6 +504,16 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         has_unrunnable: parsed.has_unrunnable,
     };
     let (status, unmet) = decide_status(&global);
+    let is_proved = status == "完了"
+        && is_verified
+        && records.as_ref().is_some_and(PlanRecords::is_fully_proved);
+    let assurance_level = parsed.assurance_level.map(|level| {
+        if is_proved {
+            level
+        } else {
+            "unverified".to_string()
+        }
+    });
 
     Ok(json!({
         "status": status,
@@ -505,6 +525,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
         "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
         "verifiability": diagnosed.map(|d| d.listed),
+        "assurance_level": assurance_level,
     }))
 }
 

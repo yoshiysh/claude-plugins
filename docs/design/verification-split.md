@@ -896,7 +896,9 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - 作成側の系統は `review_policy.author_model_family` に置く。計画に残るので、再開した session でも復元できる。系統の値（`$defs/ModelFamily`）は閉じた列挙にし、表記の揺れで同じ系統が別に数えられるのを防ぐ。
   - 系統の数は段階と観点の組ごとに数える（必須の組は `$defs/ReviewPolicy`）。足し合わせると、2 系統が確かめた観点が 1 つも無くても充足に見える。
   - 段 8 の `check-det` は `review_policy_check` を返す。`satisfied` と `missing` はレビューの充足だけ、`assurance_level` は検査の成否との合成を表す（条件は schema の説明）。証明の無い・失敗した run を、レビューの充足だけで証明済みに見せないため。
+  - run の保証水準は `aggregate` が決める（条件は `$defs/AggregateOutput` の説明）。`check-det` は渡された検査しか見ないので、止めた性質・記録の無い検査・範囲を限った検査が混じっても気づけない。
   - `status` は、軽量パスでない `review_policy` があれば、記録の足りない組を `problems` に挙げて `reviews` を `missing` にする。`pre_plan` の記録だけで `fresh` になると、再開したとき `post_proof` が飛ばされるため。レビューが成り立つかは見ない。
+  - 指紋の合わないレビューは数えない。今の記録で足りていれば、系統を替えて残った古い記録では `stale` にせず、`problems` に示すだけにする。差し戻すと `post_proof` の記録も古くなり、段 5 の後まで作り直せないので、`fm-run` は `pre_plan` の不足だけを見て進む。古い記録は消さない（SP-FORMALMETHOD-014 が従う PR-BPDESIGNEDSKILL-034）。
   - `callsite` の不成立とレビューの不足は、`fm-run` が `aggregate` の `confirmations_unresolved` に渡して `完了` を止める。
   - **限界**: `model_family` と `author_model_family` は申告で、実際に動いたモデルとは照らさない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。

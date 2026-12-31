@@ -8,6 +8,8 @@ pub(crate) struct ReviewRecord {
     pub(crate) stage: String,
     pub(crate) aspect: String,
     pub(crate) family: String,
+    /// 指紋が今の入力と合うか。合わない記録は系統に数えない。
+    pub(crate) is_current: bool,
 }
 
 /// 記録が無くても求める観点。
@@ -22,6 +24,7 @@ fn required_aspects(policy: &ReviewPolicy, stage: &str) -> Vec<&'static str> {
 
 /// 作成側と異なる系統の数が `min_distinct_model_families` に届かない（段階, 観点）の組。
 /// 必須の観点と、その段階に記録のある観点を見る。段階や観点をまたいで系統を足し合わせない。
+/// 指紋の合わない記録しか無い観点も見る。見ないと、必須でない観点のやり直しが抜ける。
 pub(crate) fn shortages(policy: &ReviewPolicy, records: &[ReviewRecord]) -> Vec<String> {
     let mut found = Vec::new();
     for stage in policy.stages.iter().collect::<BTreeSet<_>>() {
@@ -30,7 +33,8 @@ pub(crate) fn shortages(policy: &ReviewPolicy, records: &[ReviewRecord]) -> Vec<
         aspects.extend(required_aspects(policy, stage));
         for aspect in aspects {
             let families: BTreeSet<&str> = in_stage()
-                .filter(|r| r.aspect == aspect && r.family != policy.author_model_family)
+                .filter(|r| r.is_current && r.aspect == aspect)
+                .filter(|r| r.family != policy.author_model_family)
                 .map(|r| r.family.as_str())
                 .collect();
             if (families.len() as u64) < policy.min_distinct_model_families {

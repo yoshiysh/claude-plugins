@@ -2,6 +2,7 @@
 mod common;
 
 use common::{assert_conforms, assert_input_error_value, call, temp_path};
+use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -340,7 +341,7 @@ fn render_distinguishes_reviews_by_stage_and_family() {
     }
 }
 
-fn write_contract(state: &Path, rel: &str, kind: &str, payload: &Value) {
+fn write_contract(state: &Path, rel: &str, kind: &str, digests: &Value, payload: &Value) {
     let path = state.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let contract = json!({
@@ -348,7 +349,7 @@ fn write_contract(state: &Path, rel: &str, kind: &str, payload: &Value) {
             "schema_version": "0.1.0",
             "contract_kind": kind,
             "run_id": "run-review",
-            "input_digests": [],
+            "input_digests": digests,
             "created_at": "2026-12-31T00:00:00Z"
         },
         "payload": payload
@@ -361,10 +362,16 @@ fn write_plan(state: &Path, policy: &Value) {
     if !policy.is_null() {
         payload["review_policy"] = policy.clone();
     }
-    write_contract(state, "out/plan.json", "plan", &payload);
+    write_contract(state, "out/plan.json", "plan", &json!([]), &payload);
 }
 
 fn write_review(state: &Path, review: &Value) {
+    let plan = state.join("out/plan.json");
+    let digests = json!([{
+        "contract": "plan",
+        "path": "out/plan.json",
+        "digest": sha256_bytes(&fs::read(plan).unwrap())
+    }]);
     let name = ["review_stage", "aspect", "model_family"]
         .map(|key| review[key].as_str().unwrap())
         .join("--");
@@ -377,12 +384,22 @@ fn write_review(state: &Path, review: &Value) {
         "items": [],
         "result": review["result"]
     });
-    write_contract(
-        state,
-        &format!("out/reviews/{name}.json"),
-        "reviews",
-        &payload,
-    );
+    let rel = format!("out/reviews/{name}.json");
+    write_contract(state, &rel, "reviews", &digests, &payload);
+}
+
+/// 計画を直して、それまでのレビューを古くする。
+fn revise_plan(state: &Path) {
+    let path = state.join("out/plan.json");
+    let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plan["meta"]["created_at"] = json!("2026-12-31T01:00:00Z");
+    fs::write(path, plan.to_string()).unwrap();
+}
+
+fn problems_naming(status: &Value, words: &[&str]) -> usize {
+    let problems = status["problems"].as_array().unwrap();
+    let names = |p: &&Value| words.iter().all(|w| p.as_str().unwrap().contains(w));
+    problems.iter().filter(names).count()
 }
 
 fn reviews_status(state: &Path) -> Value {
@@ -433,4 +450,105 @@ fn status_requires_only_a_review_without_full_policy() {
         write_review(&state, &review("pre_plan", "extraction", "openai"));
         assert_eq!(reviews_status(&state)["state"], json!("fresh"));
     }
+}
+
+const SHORT: &str = "独立レビュー系統数が不足";
+const OUTDATED: &str = "指紋が変わった";
+
+#[test]
+fn stale_reviews_do_not_count_and_do_not_hide_what_is_missing() {
+    let input = complete_input();
+    let reviews = input["reviews"].as_array().unwrap();
+    let state = temp_path("review-policy-stale");
+    write_plan(&state, &input["review_policy"]);
+    reviews.iter().for_each(|r| write_review(&state, r));
+    assert_eq!(reviews_status(&state)["state"], json!("fresh"));
+
+    revise_plan(&state);
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("stale"), "{status}");
+    assert_eq!(problems_naming(&status, &[SHORT]), 3, "{status}");
+
+    // pre_plan だけをやり直すと、post_proof が古いままでも、pre_plan の不足は消える
+    write_review(&state, &reviews[0]);
+    let status = reviews_status(&state);
+    assert_eq!(problems_naming(&status, &[SHORT, "pre_plan"]), 1);
+    write_review(&state, &reviews[1]);
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("stale"), "{status}");
+    assert_eq!(problems_naming(&status, &[SHORT, "pre_plan"]), 0);
+    assert_eq!(problems_naming(&status, &[SHORT, "post_proof"]), 2);
+
+    reviews[2..].iter().for_each(|r| write_review(&state, r));
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("fresh"), "{status}");
+    assert_eq!(status["problems"], json!([]));
+}
+
+#[test]
+fn stale_review_of_a_replaced_family_does_not_block() {
+    let input = complete_input();
+    let reviews = input["reviews"].as_array().unwrap();
+    let state = temp_path("review-policy-replaced");
+    write_plan(&state, &input["review_policy"]);
+    reviews.iter().for_each(|r| write_review(&state, r));
+    revise_plan(&state);
+    for review in reviews {
+        let mut review = review.clone();
+        if review["model_family"] == "google" {
+            review["model_family"] = json!("meta");
+        }
+        write_review(&state, &review);
+    }
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("fresh"), "{status}");
+    // check-det に渡してはならない古い記録は示す
+    assert_eq!(problems_naming(&status, &["--google.json", OUTDATED]), 3);
+}
+
+#[test]
+fn stale_review_of_an_optional_aspect_must_be_redone() {
+    let input = complete_input();
+    let reviews = input["reviews"].as_array().unwrap();
+    let state = temp_path("review-policy-optional");
+    write_plan(&state, &input["review_policy"]);
+    for family in ["openai", "google"] {
+        write_review(&state, &review("post_proof", "composition", family));
+    }
+    revise_plan(&state);
+    reviews.iter().for_each(|r| write_review(&state, r));
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("stale"), "{status}");
+    assert_eq!(problems_naming(&status, &[SHORT, "composition"]), 1);
+}
+
+#[test]
+fn stale_review_without_stage_stays_stale() {
+    let input = complete_input();
+    let state = temp_path("review-policy-unstaged");
+    write_plan(&state, &input["review_policy"]);
+    let digests = json!([{ "contract": "plan", "path": "out/plan.json",
+        "digest": format!("sha256:{}", "0".repeat(64)) }]);
+    let payload = json!({ "aspect": "nonformal", "reviewer_model": "model-x",
+        "passed_inputs": [], "items": [], "result": HOLDS });
+    let rel = "out/reviews/nonformal.json";
+    write_contract(&state, rel, "reviews", &digests, &payload);
+    for review in input["reviews"].as_array().unwrap() {
+        write_review(&state, review);
+    }
+    assert_eq!(reviews_status(&state)["state"], json!("stale"));
+}
+
+#[test]
+fn an_invalid_review_does_not_hide_a_stale_one() {
+    let input = complete_input();
+    let state = temp_path("review-policy-invalid");
+    write_plan(&state, &input["review_policy"]);
+    write_review(&state, &input["reviews"][0]);
+    revise_plan(&state);
+    fs::write(state.join("out/reviews/broken.json"), "{").unwrap();
+    let status = reviews_status(&state);
+    assert_eq!(status["state"], json!("invalid"), "{status}");
+    assert_eq!(problems_naming(&status, &["broken.json"]), 1, "{status}");
+    assert_eq!(problems_naming(&status, &[OUTDATED]), 1, "{status}");
 }

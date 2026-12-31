@@ -104,12 +104,13 @@ fn required_review_policy(state_dir: &Path) -> Option<ReviewPolicy> {
 }
 
 /// 確認の契約から、段階と系統を持つものの記録。
-fn review_record(contract: &Value) -> Option<ReviewRecord> {
+fn review_record(contract: &Value, is_current: bool) -> Option<ReviewRecord> {
     let field = |key: &str| contract["payload"][key].as_str().map(String::from);
     Some(ReviewRecord {
         stage: field("review_stage")?,
         aspect: field("aspect")?,
         family: field("model_family")?,
+        is_current,
     })
 }
 
@@ -140,6 +141,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
         let mut stale_reasons = Vec::new();
         let mut file_records = Vec::new();
         let mut review_records = Vec::new();
+        let mut has_stale_unstaged = false;
 
         for rel in &files {
             let full = state_dir.join(rel);
@@ -176,6 +178,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 ));
                 continue;
             }
+            let known_stale = stale_reasons.len();
             if let Some(digests) = val
                 .get("meta")
                 .and_then(|m| m.get("input_digests"))
@@ -199,12 +202,16 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 }
             }
             if space == "reviews" {
-                review_records.extend(review_record(&val));
+                let is_current = stale_reasons.len() == known_stale;
+                let record = review_record(&val, is_current);
+                has_stale_unstaged |= !is_current && record.is_none();
+                review_records.extend(record);
             }
             file_records.push(json!({ "path": rel, "digest": digest }));
         }
 
         let mut missing_records = Vec::new();
+        let mut superseded = Vec::new();
         if space == "checks" {
             match PlanRecords::load(&state_dir) {
                 Ok(records) => missing_records.extend(
@@ -224,9 +231,15 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
             && let Some(policy) = required_review_policy(&state_dir)
         {
             missing_records.extend(shortages(&policy, &review_records));
+            // 系統を替えてやり直すと古い記録が残る。今の記録で足りていれば、古い記録では止めずに示すだけにする
+            if missing_records.is_empty() && !has_stale_unstaged {
+                superseded.append(&mut stale_reasons);
+            }
         }
 
         let (state, mut problems) = if !invalid_problems.is_empty() {
+            // 使ってはならない古い記録が、契約違反に隠れて有効に見えないようにする
+            invalid_problems.append(&mut stale_reasons);
             ("invalid", invalid_problems)
         } else if !stale_reasons.is_empty() {
             ("stale", stale_reasons)
@@ -236,6 +249,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
             ("fresh", Vec::new())
         };
         problems.append(&mut missing_records);
+        problems.append(&mut superseded);
 
         if state != "fresh" && next_space.is_none() {
             next_space = Some(space.clone());
