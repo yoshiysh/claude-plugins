@@ -31,7 +31,7 @@ RUN set -eu; \
   fetch-commit https://github.com/namin/velvet "${VELVET_COMMIT:?}" /build/velvet
 
 # Mathlib などの commit は LemmaScript の lake-manifest.json が固定する。
-FROM node:24-trixie-slim AS packages
+FROM node:26-trixie-slim AS packages
 COPY --from=source /build/LemmaScript/lake-manifest.json /
 RUN node -p 'require("/lake-manifest.json").packages.filter(p => p.type === "git").map(p => [p.url, p.rev, p.name].join(" ")).join("\n")' >/packages
 
@@ -61,7 +61,7 @@ RUN set -eu; \
   find bin -type f ! -name lean ! -name cadical -delete; \
   rm -rf lib/clang lib/libclang* lib/libLLVM* include src
 
-FROM node:24-trixie-slim AS lsc
+FROM node:26-trixie-slim AS lsc
 ARG URL
 ARG SHA256
 ADD ${URL} /lemmascript.tgz
@@ -75,7 +75,7 @@ RUN set -eu; \
   npm ci --omit=dev --ignore-scripts --no-audit --no-fund; \
   chmod -R a+rX /opt/lemmascript
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 COPY --from=trim /opt/lean /opt/lean
 COPY --from=lsc /opt/lemmascript /opt/lemmascript
 COPY --from=library /library /opt/lemmascript/library
