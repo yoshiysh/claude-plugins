@@ -2007,3 +2007,142 @@ fn real_z3_does_not_accept_a_contradictory_premise() {
     found.equal("期待を書かない", "記録の判定", verdict, json!("反例"));
     found.finish();
 }
+
+// ---- 保証水準 ----
+
+const REVIEWED: &str = "independently_reviewed_proof";
+
+/// 補題 p1 の証明が揃った状態空間に `edit` を加えて流し、`given` を `成功` として集約した出力。
+fn aggregate_with_level(label: &str, level: Value, given: &[&str], edit: Edit) -> Value {
+    let s = fake(label, HOLDS);
+    let mut case = Case::lemma(LEMMA, RULE_PREMISE_GOAL);
+    edit(&s, &mut case);
+    case.run(&s);
+    aggregate_level(&s, level, given)
+}
+
+fn aggregate_level(s: &Stage, level: Value, given: &[&str]) -> Value {
+    let rows: Vec<(&str, &[&str])> = given.iter().map(|p| (*p, SUCCESS)).collect();
+    let mut input = s.aggregate_input(&rows);
+    input["assurance_level"] = level;
+    common::write_inventory(&s.dir, input["properties"].as_array().unwrap());
+    let out = call("aggregate", &input);
+    assert_conforms(&out, "AggregateOutput");
+    out
+}
+
+#[test]
+fn a_fully_proved_run_keeps_the_given_assurance_level() {
+    for level in [REVIEWED, "unreviewed_tool_proof", "unverified"] {
+        let out = aggregate_with_level("level-kept", json!(level), &["p1"], NO_EDIT);
+        assert_eq!(out["status"], json!("完了"), "{out}");
+        assert_eq!(out["assurance_level"], json!(level), "{out}");
+    }
+    // sanity と変異は証明でないが、保証水準を下げない
+    let out = aggregate_with_level("level-sanity", json!(REVIEWED), &["p1"], |s, c| {
+        add_sanity(c, SAT_QUERY, Some("sat"));
+        s.auxiliary(HOLDS);
+    });
+    assert_eq!(out["status"], json!("完了"), "{out}");
+    assert_eq!(out["assurance_level"], json!(REVIEWED), "{out}");
+}
+
+#[test]
+fn the_assurance_level_is_null_unless_given_and_must_be_known() {
+    let s = fake("level-null", HOLDS);
+    Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
+    let out = s.aggregate(&[("p1", SUCCESS)]);
+    assert_eq!(out["assurance_level"], Value::Null);
+    let mut input = s.aggregate_input(&[("p1", SUCCESS)]);
+    input["assurance_level"] = json!("proved");
+    common::assert_input_error_value("aggregate", &input);
+}
+
+#[test]
+fn a_verified_property_without_a_proof_lowers_the_level() {
+    // p2 は範囲を限った検査で 検証済み になるが、証明ではない
+    let out = aggregate_with_level("level-bounded", json!(REVIEWED), &["p1", "p2"], |_, c| {
+        add_k1(c, "property", "p2");
+        c.files.last_mut().unwrap().1 = UNRELATED.into();
+        push(&mut c.plan["selection"], no_claim("p2"));
+    });
+    assert_eq!(out["status"], json!("完了"), "{out}");
+    let verdicts: Vec<&Value> = out["properties"].as_array().unwrap().iter().collect();
+    assert!(
+        verdicts.iter().all(|p| p["verdict"] == json!(["検証済み"])),
+        "{out}"
+    );
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+}
+
+#[test]
+fn a_stopped_run_lowers_the_level() {
+    // 記録の無い検査が残る
+    let s = fake("level-missing", HOLDS);
+    let mut case = Case::lemma(LEMMA, RULE_PREMISE_GOAL);
+    add_k1(&mut case, "property", "p2");
+    case.run(&s);
+    fs::remove_file(s.dir.join("out/checks/k1.json")).unwrap();
+    let out = aggregate_level(&s, json!(REVIEWED), &["p1", "p2"]);
+    assert_eq!(out["missing_checks"], json!(["k1"]), "{out}");
+    assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+
+    // 無界の証明を主張するのに、証明の記録が無い
+    let s = fake("level-unproved", HOLDS);
+    Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
+    s.edit_record(CHECK, |r| r["payload"]["proof"] = Value::Null);
+    let out = aggregate_level(&s, json!(REVIEWED), &["p1"]);
+    assert_eq!(out["unproved_certificates"], json!(["p1"]), "{out}");
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+}
+
+#[test]
+fn a_blocked_property_lowers_the_level() {
+    let s = fake("level-blocked", HOLDS);
+    Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
+    let mut input = s.aggregate_input(&[("p1", SUCCESS), ("p2", &[])]);
+    input["assurance_level"] = json!(REVIEWED);
+    common::write_inventory(&s.dir, input["properties"].as_array().unwrap());
+    let path = s.dir.join("out/inventory.json");
+    let mut inventory: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    inventory["payload"]["verifiability"][1]["gaps"] = json!([{ "code": "invariant_missing",
+        "layer": "spec", "source": { "target_id": "t1", "file": "spec.md", "span": "L1-L1" },
+        "detail": "不変条件が無い", "improvement": "不変条件を書く",
+        "handling": { "kind": "blocked", "reason": "直すまで確かめられない" } }]);
+    fs::write(&path, inventory.to_string()).unwrap();
+    let out = call("aggregate", &input);
+    assert_eq!(out["properties"][0]["verdict"], json!(["検証済み"]));
+    let diagnosed = out["verifiability"].to_string();
+    assert!(diagnosed.contains("blocked"), "{out}");
+    assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+}
+
+#[test]
+fn an_unfinished_confirmation_or_another_means_lowers_the_level() {
+    let s = fake("level-facts", HOLDS);
+    Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
+    // 性質も検査も揃うが、確認が終わらず停止する
+    let mut input = s.aggregate_input(&[("p1", SUCCESS)]);
+    input["assurance_level"] = json!(REVIEWED);
+    input["confirmations_unresolved"] = json!(true);
+    common::write_inventory(&s.dir, input["properties"].as_array().unwrap());
+    let out = call("aggregate", &input);
+    assert_eq!(out["properties"][0]["verdict"], json!(["検証済み"]));
+    assert_eq!(out["status"], json!("停止"), "{out}");
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+
+    // 完了するが、証明でなく別の方法で確かめた性質が混じる
+    let mut input = s.aggregate_input(&[("p1", SUCCESS), ("p2", &[])]);
+    input["assurance_level"] = json!(REVIEWED);
+    let other = &mut input["properties"][1]["facts"];
+    other["formalizable"] = json!(false);
+    other["alternative_confirmed"] = json!(true);
+    common::write_inventory(&s.dir, input["properties"].as_array().unwrap());
+    let out = call("aggregate", &input);
+    let p2 = &out["properties"][1]["verdict"];
+    assert_eq!(p2, &json!(["別手段で確認済み"]), "{out}");
+    assert_eq!(out["status"], json!("完了"), "{out}");
+    assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+}

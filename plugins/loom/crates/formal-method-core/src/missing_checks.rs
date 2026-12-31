@@ -56,6 +56,7 @@ pub(crate) struct PlanRecords {
     proved: BTreeSet<String>,
     /// 当たる検査が計画にある性質。
     checked: BTreeSet<String>,
+    is_fully_proved: bool,
 }
 
 impl PlanRecords {
@@ -104,6 +105,12 @@ impl PlanRecords {
             .iter()
             .flat_map(|c| models.covered_properties(&c.item))
             .collect();
+        let mut verifying = evaluated
+            .iter()
+            .filter(|c| !matches!(c.item.kind.as_str(), "sanity" | "mutation"))
+            .peekable();
+        let is_fully_proved =
+            verifying.peek().is_some() && verifying.all(|c| c.has_proved(state_dir, &models));
         let planned: Vec<PlannedCheck> = evaluated.into_iter().map(|c| c.item).collect();
         let check_count = plan["payload"]["checks"].as_array().map_or(0, Vec::len);
         let properties = properties_by_check(&planned, check_count);
@@ -115,7 +122,14 @@ impl PlanRecords {
             selected,
             proved,
             checked,
+            is_fully_proved,
         }))
+    }
+
+    /// 検査が 1 件以上あり、sanity と変異のほかの全ての検査が性質を証明したか。
+    /// 契約・合成の検査は証明の記録を持たないので、あれば偽。
+    pub(crate) fn is_fully_proved(&self) -> bool {
+        self.is_fully_proved
     }
 
     /// 記録の無い検査（計画の順）。

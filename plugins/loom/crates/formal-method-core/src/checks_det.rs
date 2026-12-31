@@ -4,6 +4,7 @@
 use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::missing_checks::{DETECTION_UNCONFIRMED, MissingCheck, PlanRecords};
+use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::types;
 use crate::verdict::{
@@ -62,7 +63,7 @@ struct JudgmentInput {
     model_property_id: String,
 }
 
-/// 段 6 の確認の契約（`out/reviews/<aspect>.json` の payload）から読む欄。
+/// 段 6 の確認の契約（`out/reviews/<aspect>.json` または `out/reviews/<stage>--<aspect>--<model_family>.json` の payload）から読む欄。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewInput {
@@ -70,6 +71,10 @@ struct ReviewInput {
     result: String,
     #[serde(default)]
     findings: Vec<Value>,
+    #[serde(default)]
+    review_stage: Option<String>,
+    #[serde(default)]
+    model_family: Option<String>,
 }
 
 const FIX_FIDELITY: ReturnTo = ReturnTo {
@@ -82,11 +87,17 @@ const FIX_EXTRACTION: ReturnTo = ReturnTo {
     rerun: "fm-extract で性質か診断（verifiability）を対象に合わせて直して確定し、status で再開する段を確かめてから流し直す",
 };
 
+const FIX_CALLSITE: ReturnTo = ReturnTo {
+    stage: "inventory",
+    rerun: "呼び出し元の前提違反または仕様抜けを仕様・計画（inventory / plan）へ反映し、再承認のうえで対象と証明をやり直す",
+};
+
 /// 確認が `成り立たない` としたときに直す段。検査の成否とは別の経路で、成功した検査を失敗に変えない。
 fn review_return_to(aspect: &str) -> Option<ReturnTo> {
     match aspect {
         "extraction" => Some(FIX_EXTRACTION),
         "fidelity" => Some(FIX_FIDELITY),
+        "callsite" => Some(FIX_CALLSITE),
         _ => None,
     }
 }
@@ -108,6 +119,73 @@ struct CheckDetInput {
     judgments: Vec<JudgmentInput>,
     #[serde(default)]
     reviews: Vec<ReviewInput>,
+    #[serde(default)]
+    review_policy: Option<types::ReviewPolicy>,
+}
+
+/// `review_policy` に対する独立レビューの充足（`satisfied`・`missing`）と、検査と合わせた保証水準を決める。
+/// `proof_holds` は、証明した検査があり、渡された検査が全て成功したか。
+fn evaluate_review_policy(
+    policy: &types::ReviewPolicy,
+    reviews: &[ReviewInput],
+    proof_holds: bool,
+    holds: &str,
+) -> Result<Value, InputError> {
+    if policy.min_distinct_model_families < 1 {
+        return Err(InputError::new(
+            "review_policy.min_distinct_model_families は 1 以上でなければならない",
+        ));
+    }
+    schema::check_enum("ModelFamily", &policy.author_model_family)?;
+    for stage in &policy.stages {
+        schema::check_enum("ReviewStage", stage)?;
+    }
+
+    let mut missing = Vec::new();
+    if policy.lightweight_unreviewed {
+        missing
+            .push("軽量パス（独立レビュー未経由）のため独立確認済み証明として扱わない".to_string());
+    } else {
+        if !policy.stages.iter().any(|s| s == "post_proof") {
+            missing.push(
+                "review_policy.stages に post_proof が無いため、証明の独立レビューを確認できない"
+                    .to_string(),
+            );
+        }
+        for r in reviews.iter().filter(|r| r.result != holds) {
+            let stage = r.review_stage.as_deref().unwrap_or("未指定");
+            missing.push(format!(
+                "観点 {}（段階: {stage}）の確認結果が {} のため未完了",
+                r.aspect, r.result
+            ));
+        }
+        let holding: Vec<ReviewRecord> = reviews
+            .iter()
+            .filter(|r| r.result == holds)
+            .filter_map(|r| {
+                Some(ReviewRecord {
+                    stage: r.review_stage.clone()?,
+                    aspect: r.aspect.clone(),
+                    family: r.model_family.clone()?,
+                    is_current: true,
+                })
+            })
+            .collect();
+        missing.extend(shortages(policy, &holding));
+    }
+
+    let satisfied = missing.is_empty();
+    let assurance_level = match (proof_holds, policy.lightweight_unreviewed, satisfied) {
+        (true, true, _) => "unreviewed_tool_proof",
+        (true, false, true) => "independently_reviewed_proof",
+        _ => "unverified",
+    };
+    Ok(json!({
+        "satisfied": satisfied,
+        "lightweight_unreviewed": policy.lightweight_unreviewed,
+        "assurance_level": assurance_level,
+        "missing": missing,
+    }))
 }
 
 /// `check-det` サブコマンド: 検査の `End` から判定・確認結果（`成り立つ`/`成り立たない`/`確認できず`）を導き、確認 unit を組み立てる。
@@ -213,6 +291,12 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
     let mut meaning = Vec::new();
     for r in &parsed.reviews {
         schema::check_enum("ConfirmationResult", &r.result)?;
+        if let Some(stage) = r.review_stage.as_deref() {
+            schema::check_enum("ReviewStage", stage)?;
+        }
+        if let Some(family) = r.model_family.as_deref() {
+            schema::check_enum("ModelFamily", family)?;
+        }
         let refs: Vec<&str> = r
             .findings
             .iter()
@@ -223,20 +307,36 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         } else {
             None
         };
-        meaning.push(json!({
-            "aspect": r.aspect,
-            "result": r.result,
-            "finding_refs": refs,
-            "return_to": return_to,
-        }));
+        let mut entry = serde_json::Map::new();
+        entry.insert("aspect".to_string(), json!(r.aspect));
+        entry.insert("result".to_string(), json!(r.result));
+        entry.insert("finding_refs".to_string(), json!(refs));
+        entry.insert("return_to".to_string(), json!(return_to));
+        if let Some(stage) = &r.review_stage {
+            entry.insert("review_stage".to_string(), json!(stage));
+        }
+        if let Some(family) = &r.model_family {
+            entry.insert("model_family".to_string(), json!(family));
+        }
+        meaning.push(Value::Object(entry));
     }
 
-    Ok(json!({
-        "checks": check_results,
-        "confirmations": confirmations,
-        "review_units": review_units,
-        "meaning": meaning,
-    }))
+    let mut out = serde_json::Map::new();
+    out.insert("checks".to_string(), json!(check_results));
+    out.insert("confirmations".to_string(), json!(confirmations));
+    out.insert("review_units".to_string(), json!(review_units));
+    out.insert("meaning".to_string(), json!(meaning));
+    if let Some(policy) = &parsed.review_policy {
+        let proof_holds = parsed
+            .checks
+            .iter()
+            .any(|c| matches!(&c.proof, Some(p) if p.result == ProofResult::Proved))
+            && check_results.iter().all(|c| c["verdict"] == "成功");
+        let check = evaluate_review_policy(policy, &parsed.reviews, proof_holds, holds)?;
+        out.insert("review_policy_check".to_string(), check);
+    }
+
+    Ok(Value::Object(out))
 }
 
 #[derive(Deserialize)]
@@ -258,6 +358,8 @@ struct AggregateInput {
     detection_unconfirmed: usize,
     has_counterexample: bool,
     has_unrunnable: bool,
+    #[serde(default)]
+    assurance_level: Option<String>,
 }
 
 /// 計画の検査のうち記録の無いもの（計画を照らせなければ `None`）と、照らした計画と記録（計画が無くても `None`）。
@@ -292,8 +394,12 @@ fn compare_with_plan(
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 /// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
+/// 渡された保証水準は、完了し、全ての性質が検証済みで、sanity と変異のほかの検査が全て証明した run だけに残す。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
+    if let Some(level) = &parsed.assurance_level {
+        schema::check_enum("ProofAssuranceLevel", level)?;
+    }
     let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
     let diagnosed = verifiability::diagnose_for_aggregate(Path::new(&parsed.state_dir), &known);
@@ -381,6 +487,9 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }));
     }
 
+    let is_verified = required_verdicts
+        .iter()
+        .all(|vs| matches!(vs.as_slice(), [v] if v == "検証済み"));
     let global = GlobalFacts {
         required_verdicts,
         confirmations_unresolved: parsed.confirmations_unresolved
@@ -395,6 +504,16 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         has_unrunnable: parsed.has_unrunnable,
     };
     let (status, unmet) = decide_status(&global);
+    let is_proved = status == "完了"
+        && is_verified
+        && records.as_ref().is_some_and(PlanRecords::is_fully_proved);
+    let assurance_level = parsed.assurance_level.map(|level| {
+        if is_proved {
+            level
+        } else {
+            "unverified".to_string()
+        }
+    });
 
     Ok(json!({
         "status": status,
@@ -406,6 +525,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
         "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
         "verifiability": diagnosed.map(|d| d.listed),
+        "assurance_level": assurance_level,
     }))
 }
 
@@ -516,7 +636,14 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
         lines.push("## 確認".into());
         lines.push(String::new());
         for m in meaning {
-            let aspect = m["aspect"].as_str().unwrap_or("");
+            let mut aspect = m["aspect"].as_str().unwrap_or("").to_string();
+            let reviewed_by: Vec<&str> = ["review_stage", "model_family"]
+                .iter()
+                .filter_map(|key| m[*key].as_str())
+                .collect();
+            if !reviewed_by.is_empty() {
+                aspect.push_str(&format!("（{}）", reviewed_by.join("・")));
+            }
             let result = m["result"].as_str().unwrap_or("");
             let refs: Vec<&str> = m["finding_refs"]
                 .as_array()

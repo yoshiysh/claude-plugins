@@ -506,6 +506,7 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
     assert_eq!(parsed_target.language, "rust");
 
     let review_policy = json!({
+        "author_model_family": "anthropic",
         "stages": ["pre_plan", "post_proof"],
         "min_distinct_model_families": 2,
         "require_callsite_check": true,
@@ -554,7 +555,7 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
             "checks": [],
             "sanity": [],
             "mutations": [],
-            "review_policy": review_policy,
+            "review_policy": review_policy.clone(),
             "approval_gate": approval_gate
         }
     });
@@ -568,7 +569,7 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
         "payload": {
             "aspect": "callsite",
             "reviewer_model": "model-b",
-            "model_family": "family-b",
+            "model_family": "openai",
             "review_stage": "post_proof",
             "passed_inputs": [],
             "items": [{ "ref": "p.1", "result": "成り立つ" }],
@@ -631,13 +632,25 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
     });
     assert!(!validate_against_def("CodeTarget", &bad_language).is_empty());
 
-    let zero_families = json!({
-        "stages": ["pre_plan"],
-        "min_distinct_model_families": 0,
-        "require_callsite_check": true,
-        "lightweight_unreviewed": false
-    });
+    let mut zero_families = review_policy.clone();
+    zero_families["min_distinct_model_families"] = json!(0);
     assert!(!validate_against_def("ReviewPolicy", &zero_families).is_empty());
+
+    let mut no_author = review_policy.clone();
+    no_author
+        .as_object_mut()
+        .unwrap()
+        .remove("author_model_family");
+    assert!(!validate_against_def("ReviewPolicy", &no_author).is_empty());
+
+    for family in ["OpenAI", " ", "gpt", "a/b"] {
+        let mut unknown_family = contract_review.clone();
+        unknown_family["payload"]["model_family"] = json!(family);
+        assert!(!validate_against_def("ContractReviews", &unknown_family).is_empty());
+        let mut unknown_author = review_policy.clone();
+        unknown_author["author_model_family"] = json!(family);
+        assert!(!validate_against_def("ReviewPolicy", &unknown_author).is_empty());
+    }
 
     let bad_gate_status = json!({
         "status": "unknown_status",

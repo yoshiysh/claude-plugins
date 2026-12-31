@@ -6,9 +6,10 @@ use crate::contract::{
 };
 use crate::error::InputError;
 use crate::missing_checks::PlanRecords;
+use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
-use crate::types;
+use crate::types::{self, ReviewPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -89,6 +90,30 @@ fn collect_contract_files(state_dir: &Path, space: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// 計画の `review_policy`。計画が無い・契約に合わない・方針が無い・軽量パスなら `None`（計画の不備は計画の段が示す）。
+fn required_review_policy(state_dir: &Path) -> Option<ReviewPolicy> {
+    let rel = contract_rel_path("plan", None).ok()?;
+    let bytes = fs::read(state_dir.join(rel)).ok()?;
+    let plan: Value = serde_json::from_slice(&bytes).ok()?;
+    if !validate_against_def("ContractPlan", &plan).is_empty() {
+        return None;
+    }
+    let policy: ReviewPolicy =
+        serde_json::from_value(plan["payload"]["review_policy"].clone()).ok()?;
+    (!policy.lightweight_unreviewed).then_some(policy)
+}
+
+/// 確認の契約から、段階と系統を持つものの記録。
+fn review_record(contract: &Value, is_current: bool) -> Option<ReviewRecord> {
+    let field = |key: &str| contract["payload"][key].as_str().map(String::from);
+    Some(ReviewRecord {
+        stage: field("review_stage")?,
+        aspect: field("aspect")?,
+        family: field("model_family")?,
+        is_current,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StateDirInput {
@@ -115,6 +140,8 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
         let mut invalid_problems = Vec::new();
         let mut stale_reasons = Vec::new();
         let mut file_records = Vec::new();
+        let mut review_records = Vec::new();
+        let mut has_stale_unstaged = false;
 
         for rel in &files {
             let full = state_dir.join(rel);
@@ -151,6 +178,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 ));
                 continue;
             }
+            let known_stale = stale_reasons.len();
             if let Some(digests) = val
                 .get("meta")
                 .and_then(|m| m.get("input_digests"))
@@ -173,10 +201,17 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                     }
                 }
             }
+            if space == "reviews" {
+                let is_current = stale_reasons.len() == known_stale;
+                let record = review_record(&val, is_current);
+                has_stale_unstaged |= !is_current && record.is_none();
+                review_records.extend(record);
+            }
             file_records.push(json!({ "path": rel, "digest": digest }));
         }
 
         let mut missing_records = Vec::new();
+        let mut superseded = Vec::new();
         if space == "checks" {
             match PlanRecords::load(&state_dir) {
                 Ok(records) => missing_records.extend(
@@ -191,7 +226,20 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
             }
         }
 
+        // 結果は問わず、記録の有無だけを見る（成り立つかは check-det が見る）
+        if space == "reviews"
+            && let Some(policy) = required_review_policy(&state_dir)
+        {
+            missing_records.extend(shortages(&policy, &review_records));
+            // 系統を替えてやり直すと古い記録が残る。今の記録で足りていれば、古い記録では止めずに示すだけにする
+            if missing_records.is_empty() && !has_stale_unstaged {
+                superseded.append(&mut stale_reasons);
+            }
+        }
+
         let (state, mut problems) = if !invalid_problems.is_empty() {
+            // 使ってはならない古い記録が、契約違反に隠れて有効に見えないようにする
+            invalid_problems.append(&mut stale_reasons);
             ("invalid", invalid_problems)
         } else if !stale_reasons.is_empty() {
             ("stale", stale_reasons)
@@ -201,6 +249,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
             ("fresh", Vec::new())
         };
         problems.append(&mut missing_records);
+        problems.append(&mut superseded);
 
         if state != "fresh" && next_space.is_none() {
             next_space = Some(space.clone());
