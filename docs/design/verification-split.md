@@ -89,7 +89,7 @@ flowchart TD
 | 3 | `partitions` | `out/partitions.json` | `ContractPartitions` | `fm-decompose` | `model`, `mapping`, `request` | 分割戦略・合成規則 |
 | 4 | `plan` | `out/plan.json` | `ContractPlan` | `fm-plan` | `model`, `mapping`, `partitions` | 道具候補・変異戦略・計画単体検証 |
 | 5 | `checks` | `out/checks/<check_id>.json` | `ContractChecks` | Rust `run-checks` | `plan`, `model` | `SolverAdapter`（Z3 / cvc5 / TLC / Alloy / clingo / Lean 等） |
-| 6 | `reviews` | `out/reviews/<aspect>.json` | `ContractReviews` | `fm-review` | `request`, `manifest`, `inventory`, `model`, `mapping`, `partitions`, `plan`, `checks` | 確認観点の追加・差し替え |
+| 6 | `reviews` | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | `ContractReviews` | `fm-review` | `request`, `manifest`, `inventory`, `model`, `mapping`, `partitions`, `plan`, `checks` | 確認観点の追加・差し替え |
 | 7 | `causes` | `out/causes.json` | `ContractCauses` | `fm-diagnose` | `request`, `manifest`, `inventory`, `model`, `checks`, `reviews` | 診断規則の拡張 |
 | 8 | `result` | `out/result.json`（表示: `report.md`） | `ContractResult` | Rust `aggregate` / `render` | `0〜7` の全契約 | 外部契約 SP-003 固定 |
 
@@ -149,7 +149,7 @@ flowchart TD
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
-| `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
+| `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式・呼び出し元の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
 | `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問い・証明の原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
 - ソルバ実行（状態空間 5）は判断を伴わないためスキルを作らず、Rust CLI の `run-checks` のみとする（決定 5）。
@@ -892,7 +892,13 @@ image の入口の script は、道具を始める直前に「始めた」記録
     - 契約が弱いことは検査では分からず、`fidelity` 観点が見る。引数の `//@ type n nat` は `n ≥ 0` の前提なので、契約の一部として読む。
     - 2 回目は証明の olean を Lean の形式のまま読むので、読み込みの不具合を突く壊れたファイルまでは防がない。
     - arm64 の image は build していない。
-- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名は、従来の単一レビュー（`out/reviews/<aspect>.json`）との両立・上書き回避のため `out/reviews/<stage>--<aspect>--<model_family>.json` とする（P4 #576 で確定）。段 8 の `check-det` は `review_policy` と `author_model_family` を受けて `review_policy_check`（`satisfied`・`assurance_level`・`missing`）を決定的に算出し、必要な段階・異系統数・`callsite` 観点が揃わない証明や軽量パスを `independently_reviewed_proof` にしない。
+- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名は、従来の単一レビュー（`out/reviews/<aspect>.json`）との両立・上書き回避のため `out/reviews/<stage>--<aspect>--<model_family>.json` とする（P4 #576 で確定）。
+  - 作成側の系統は `review_policy.author_model_family` に置く。計画に残るので、再開した session でも復元できる。系統の値（`$defs/ModelFamily`）は閉じた列挙にし、表記の揺れで同じ系統が別に数えられるのを防ぐ。
+  - 系統の数は段階と観点の組ごとに数える（必須の組は `$defs/ReviewPolicy`）。足し合わせると、2 系統が確かめた観点が 1 つも無くても充足に見える。
+  - 段 8 の `check-det` は `review_policy_check` を返す。`satisfied` と `missing` はレビューの充足だけ、`assurance_level` は検査の成否との合成を表す（条件は schema の説明）。証明の無い・失敗した run を、レビューの充足だけで証明済みに見せないため。
+  - `status` は、軽量パスでない `review_policy` があれば、記録の足りない組を `problems` に挙げて `reviews` を `missing` にする。`pre_plan` の記録だけで `fresh` になると、再開したとき `post_proof` が飛ばされるため。レビューが成り立つかは見ない。
+  - `callsite` の不成立とレビューの不足は、`fm-run` が `aggregate` の `confirmations_unresolved` に渡して `完了` を止める。
+  - **限界**: `model_family` と `author_model_family` は申告で、実際に動いたモデルとは照らさない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
 - **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
@@ -905,7 +911,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575、実装済み） | LemmaScript・Lean・Lean のライブラリのコンテナと、`adapter_lemmascript.rs` / `lemmascript_run.rs` / `checks_lemmascript.rs`（証明ファイルを受ける入力契約、証明を作る起動と検査する起動の分離、命題と公理の照合）。残る限界は上の「LemmaScript の判定」 |
-| P4（#576、実装済み） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` 決定的ガード |
+| P4（#576、実装済み。`review_policy` を計画に書く役と、利用者の承認を待つ手順は P5 で接続する） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
 | P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
 

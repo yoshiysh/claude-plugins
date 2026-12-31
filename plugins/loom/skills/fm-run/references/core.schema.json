@@ -1028,7 +1028,7 @@
           "properties": {
             "aspect": { "type": "string", "minLength": 1 },
             "reviewer_model": { "type": "string", "minLength": 1 },
-            "model_family": { "type": "string", "minLength": 1 },
+            "model_family": { "$ref": "#/$defs/ModelFamily" },
             "review_stage": { "$ref": "#/$defs/ReviewStage" },
             "passed_inputs": { "type": "array", "items": { "$ref": "#/$defs/InputDigest" } },
             "items": { "type": "array", "items": { "$ref": "#/$defs/ReviewItem" } },
@@ -1599,9 +1599,8 @@
         "models": { "type": "array", "items": {} },
         "partitions_adopted": { "type": "boolean" },
         "judgments": { "type": "array", "items": {} },
-        "reviews": { "description": "段 6 の確認の契約ごとに payload の aspect・result・findings・review_stage・model_family", "type": "array", "items": { "type": "object", "required": ["aspect", "result"], "properties": { "aspect": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" }, "findings": { "type": "array", "items": {} }, "review_stage": { "$ref": "#/$defs/ReviewStage" }, "model_family": { "type": "string", "minLength": 1 } }, "additionalProperties": false } },
-        "review_policy": { "$ref": "#/$defs/ReviewPolicy" },
-        "author_model_family": { "type": "string", "minLength": 1 }
+        "reviews": { "description": "段 6 の確認の契約ごとに payload の aspect・result・findings・review_stage・model_family", "type": "array", "items": { "type": "object", "required": ["aspect", "result"], "properties": { "aspect": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" }, "findings": { "type": "array", "items": {} }, "review_stage": { "$ref": "#/$defs/ReviewStage" }, "model_family": { "$ref": "#/$defs/ModelFamily" } }, "additionalProperties": false } },
+        "review_policy": { "$ref": "#/$defs/ReviewPolicy" }
       },
       "additionalProperties": false
     },
@@ -1613,9 +1612,9 @@
         "checks": { "type": "array", "items": {} },
         "confirmations": { "type": "array", "items": {} },
         "review_units": { "type": "array", "items": {} },
-        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（成り立たないときの直す段と流し直す手順。段は extraction・callsite なら inventory、fidelity なら model。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} },
+        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（成り立たないときの直す段と流し直す手順。段は extraction・callsite なら inventory、fidelity なら model。他は null）と、入力で渡した場合の review_stage・model_family。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} },
         "review_policy_check": {
-          "description": "review_policy が渡されたときの 2 段階・異系統独立レビューおよび callsite 観点の充足判定",
+          "description": "review_policy が渡されたときの独立レビューの充足判定。satisfied と missing はレビューの充足だけを表す。assurance_level は checks も見て、proof.result が proved の検査が 1 件以上あり、渡された検査が全て成功のときだけ、軽量パスなら unreviewed_tool_proof、レビューが充足なら independently_reviewed_proof にし、それ以外は unverified にする",
           "type": "object",
           "required": ["satisfied", "lightweight_unreviewed", "assurance_level", "missing"],
           "properties": {
@@ -1793,11 +1792,16 @@
       "description": "2 段階独立レビューの段階。pre_plan は計画承認前の仕様・具体例レビュー、post_proof は証明後の仕様・実コード・証明レビュー",
       "enum": ["pre_plan", "post_proof"]
     },
+    "ModelFamily": {
+      "description": "モデルの系統。重みを学習させた提供元を単位とし、製品名・モデル名・版・実行環境（クラウドや CLI）では分けない。同じ提供元のモデルは、名前や版が違っても同じ系統になる。確認の契約のファイル名にそのまま使う",
+      "enum": ["anthropic", "openai", "google", "meta", "mistral", "xai", "deepseek", "alibaba"]
+    },
     "ReviewPolicy": {
-      "description": "計画・証明に対する独立レビューの方針。lightweight_unreviewed が true の簡易証明は、独立レビュー済み証明と契約・報告上で厳格に区別する",
+      "description": "計画・証明に対する独立レビューの方針。min_distinct_model_families は、段階と観点の組ごとに求める、作成側と異なる系統の数。必須の組は pre_plan の extraction、post_proof の fidelity と、require_callsite_check が true なら post_proof の callsite で、記録のあるほかの観点にも同じ数を求める。lightweight_unreviewed が true の簡易証明は、独立レビュー済み証明と契約・報告上で厳格に区別する",
       "type": "object",
-      "required": ["stages", "min_distinct_model_families", "require_callsite_check", "lightweight_unreviewed"],
+      "required": ["author_model_family", "stages", "min_distinct_model_families", "require_callsite_check", "lightweight_unreviewed"],
       "properties": {
+        "author_model_family": { "description": "段 1〜4 の成果物を作ったモデルの系統", "$ref": "#/$defs/ModelFamily" },
         "stages": { "type": "array", "items": { "$ref": "#/$defs/ReviewStage" } },
         "min_distinct_model_families": { "type": "integer", "minimum": 1 },
         "require_callsite_check": { "type": "boolean" },

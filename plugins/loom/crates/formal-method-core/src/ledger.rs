@@ -6,9 +6,10 @@ use crate::contract::{
 };
 use crate::error::InputError;
 use crate::missing_checks::PlanRecords;
+use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
-use crate::types;
+use crate::types::{self, ReviewPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -89,6 +90,29 @@ fn collect_contract_files(state_dir: &Path, space: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// 計画の `review_policy`。計画が無い・契約に合わない・方針が無い・軽量パスなら `None`（計画の不備は計画の段が示す）。
+fn required_review_policy(state_dir: &Path) -> Option<ReviewPolicy> {
+    let rel = contract_rel_path("plan", None).ok()?;
+    let bytes = fs::read(state_dir.join(rel)).ok()?;
+    let plan: Value = serde_json::from_slice(&bytes).ok()?;
+    if !validate_against_def("ContractPlan", &plan).is_empty() {
+        return None;
+    }
+    let policy: ReviewPolicy =
+        serde_json::from_value(plan["payload"]["review_policy"].clone()).ok()?;
+    (!policy.lightweight_unreviewed).then_some(policy)
+}
+
+/// 確認の契約から、段階と系統を持つものの記録。
+fn review_record(contract: &Value) -> Option<ReviewRecord> {
+    let field = |key: &str| contract["payload"][key].as_str().map(String::from);
+    Some(ReviewRecord {
+        stage: field("review_stage")?,
+        aspect: field("aspect")?,
+        family: field("model_family")?,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StateDirInput {
@@ -115,6 +139,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
         let mut invalid_problems = Vec::new();
         let mut stale_reasons = Vec::new();
         let mut file_records = Vec::new();
+        let mut review_records = Vec::new();
 
         for rel in &files {
             let full = state_dir.join(rel);
@@ -173,6 +198,9 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                     }
                 }
             }
+            if space == "reviews" {
+                review_records.extend(review_record(&val));
+            }
             file_records.push(json!({ "path": rel, "digest": digest }));
         }
 
@@ -189,6 +217,13 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                     invalid_problems.push(format!("計画から検査を取り出せない: {}", e.line()));
                 }
             }
+        }
+
+        // 結果は問わず、記録の有無だけを見る（成り立つかは check-det が見る）
+        if space == "reviews"
+            && let Some(policy) = required_review_policy(&state_dir)
+        {
+            missing_records.extend(shortages(&policy, &review_records));
         }
 
         let (state, mut problems) = if !invalid_problems.is_empty() {

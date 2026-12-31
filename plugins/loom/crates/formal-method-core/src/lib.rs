@@ -57,6 +57,7 @@ mod partition_assemble;
 mod partition_models;
 mod plan_skeleton;
 mod potential_search;
+mod review_policy;
 mod review_tally;
 mod state_estimate;
 mod verifiability;

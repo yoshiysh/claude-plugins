@@ -514,6 +514,7 @@ pub struct CodeTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewPolicy {
+    pub author_model_family: String,
     pub stages: Vec<String>,
     pub min_distinct_model_families: u64,
     pub require_callsite_check: bool,

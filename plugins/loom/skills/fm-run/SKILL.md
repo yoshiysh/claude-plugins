@@ -36,6 +36,7 @@ user-invocable: false
 1. **別のスキルが依頼 JSON を渡したとき**: 依頼 JSON を書き換えずに `intake` 入力の `request` 欄へ入れて呼ぶ。
 2. **人が自然文で頼んだとき**: 文に書かれた値だけで依頼の下書きを作り、依頼元に確認を得てから `intake` を呼ぶ。文に無い任意の項目・時間上限・範囲を推測で補わない。
 3. **対象か目標を特定できないとき**: `intake` を呼ばず、足りない項目（対象の場所・目標の文・矛盾の解消）を尋ねて終える。作業ツリーのファイルを推測で対象に選ばない。
+   - 呼び出し元の確認（`callsite` 観点）を求められたら、確かめる呼び出し元のファイルも `targets` に要る。`scope` は `targets` の中を絞る欄で、対象を足せない（`scope.include` を使うなら、呼び出し元もそこに挙げる）。人の依頼で足りなければ、`intake` の前にどのファイルかを尋ねる。別のスキルの依頼 JSON には足さず、`callsite` の結果が `確認できず` になることを伝える。
 4. **既存 `stateDir` の再開・結果確認を頼まれたとき**: `formal-method-core status` で確定済み状態空間と指紋鮮度を確認する。`stateDir` が示されていなければどの run かを尋ねる。
 
 ## 実行環境と CLI の呼び方
@@ -80,7 +81,7 @@ JSON
 | 3 | `partitions` | `out/partitions.json` | `/loom:fm-decompose` |
 | 4 | `plan` | `out/plan.json` | `/loom:fm-plan` |
 | 5 | `checks` | `out/checks/*.json` | `formal-method-core run-checks`（依頼に `time_limit_seconds` があれば `budget_seconds` に必ず引き継ぐ） |
-| 6 | `reviews` | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | `/loom:fm-review` |
+| 6 | `reviews` | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | `/loom:fm-review`（`pre_plan` は[段 5 の前](#計画承認前の独立レビュー段-4-と段-5-の間)） |
 | 7 | `causes` | `out/causes.json` | `/loom:fm-diagnose` |
 | 8 | `result` | `out/result.json`, `report.md` | `formal-method-core check-det` → `aggregate` → `render` → `validate-contract(result)` で確定保存 |
 
@@ -93,6 +94,17 @@ JSON
 - `proceed` が 0 件で、形式化しない性質も無ければ、段 2〜7 のうち段 6 の `extraction` だけを流し、段 8 で `停止` の結果を組み立てる（誤った `blocked` を確かめる段が他に無い）。形式化しない性質があれば、その対応表と確認に要る段も流す。
 - 段 8 では、`blocked` の性質も `aggregate` の `properties` に渡す。`aggregate` は `blocked` の性質と、前の run から抜けた性質と、渡されなかった性質を成功に数えない。出力の `verifiability` は `result.verifiability` にそのまま写す（`render` が箇所・原因の層・改善案を出す）。写さないと、依頼元はどこを直せばよいか分からない。`null` は診断と照らせなかったことなので、`result.unverified` に載せる。
 - 依頼元が対象を直した後の再検証は、新しい `run_id` と `state_dir` で始め、`intake` の `previous_state_dir` に前の run の `state_dir` を渡す。渡さないと、直す代わりに消した性質に気づけない。
+
+### 計画承認前の独立レビュー（段 4 と段 5 の間）
+
+`out/plan.json` に `review_policy` があり `lightweight_unreviewed` が `false` で、`stages` に `pre_plan` があるときだけ行う。証明の後に回すと、誤った仕様のまま証明を作る。
+
+1. [別モデルの割り当て](#独立確認段-6と原因分類段-7の-router-責務)に従い、`/loom:fm-review` を `review_stage: "pre_plan"` で起動する。観点は `extraction` が必須で、渡すのは段 0〜4 の契約と対象ファイル（検査の記録はまだ無い）。
+2. `formal-method-core status` の `reviews` を見る。`stale`・`invalid` でなく、`problems` に `pre_plan` の不足が無いことを確かめる。`next_space` は `checks` を先に示すので、不足の判断に使わない。不足があれば、足りない系統のレビューを起動する。
+3. `pre_plan` の記録を `check-det` の `reviews` に渡す（`review_policy` は渡さない）。全ての `result` が `成り立つ` なら段 5 に進む。
+4. `成り立たない` があれば、段 5 に進まず、出力の `return_to` の段（`null` なら指摘の対象の段）へ戻して直し、1 からやり直す。`確認できず` が残るか、直しても同じ指摘が残るなら、段 8 で `停止` の結果を組み立てる。
+
+利用者の承認（`approval_gate`）を待つ手順はここに含まない（#577 で入れる）。
 
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
 
@@ -107,7 +119,11 @@ JSON
 - 段 4 で `check-plan` が `adapter-mismatch` を返して計画を確定できなかったときは、段 4 の途中停止として扱い、結果の未検証に「選定された手法のモデルを作れない」と性質を挙げる。表が `smt-lib` のモデルで足りる性質（SMT で書ける安全性・小さい数量の上界）を `z3` に選ぶので、TLC の image の無い環境の素材の無い安全性では起きない。`tla+` を選んだのにモデルが `smt-lib` のままのときに起きる。
 - 別の手法・別の検証器へ黙って切り替えない。検査は Docker か Apple の `container` の中で走り（実行環境は `LOOM_CONTAINER_RUNTIME` に実行体の絶対 path で指せる）、実行環境か image が無ければ `未実行` と理由コードで `停止` する。image は `echo '{"adapter":"z3"}' | formal-method-core prepare-image` で作る（`tlc`・`alloy`・`clingo`・`lean`・`isabelle`・`verus`・`lemmascript` も同じ）。要る空きは z3 と clingo が約 2 GB、tlc と alloy が約 3 GB、lean が約 13 GB（取得は約 0.6 GB）、isabelle が約 10 GB（取得は約 1.4 GB）、verus が約 4 GB、lemmascript が約 21 GB（作成に約 12 分）なので、利用者に確かめてから流す。1 回の起動に約 0.6 秒掛かり、`budget_seconds` に含まれる。TLC の終わり方は終了コードと message の両方で分類し、一致しない出力は `実行失敗`、検査ごとの時間の上限（`tool_time_limit_seconds`）に達すれば `時間切れ`。`alloy` は、反例が無く、前提が成り立つ構造が範囲にあったときだけ `成功` になる（[判定の表](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#alloy-の実行)）。`clingo` は、違反が導かれず、違反の例を足すと導かれ、標準エラーに何も出ないときだけ `成功` になる（[判定の表](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#clingo-の実行)）。`isabelle` は、対象の定理を今回の実行で証明した根拠があるときだけ `成功` になる。それ以外の理由は記録の `proof.result`（`$defs/ProofResult`）に、`proof` か記録そのものが無い場合は [実行の判定の表](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#isabelle-の実行432) に示す場所に残る。`lean` は、`lean-toolchain` が固定する版の image を使う。対応しない版なら `version_unreadable` になるので、fm-model で `lean-toolchain` を理由の示す版に書き換える。対象の定理を許した公理だけで証明した証拠があるときだけ `成功` になる。それ以外の理由は同じく `proof.result` に、`proof` か記録が無い場合は表の下に示す場所に残る（[判定の表](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#lean-の実行384)）。`verus` は、対象の関数を、宣言した前提だけで検証した記録があるときだけ `成功` になる。それ以外の理由は `proof.result` に残る（[判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)）。`lemmascript` は、対象の契約と同じ命題を、標準の公理だけで証明した記録があるときだけ `成功` になる。証明を作る起動と検査する起動の 2 回で、時間の上限は合計に掛かる。それ以外の理由は `proof.result` に残る（同じ節の「LemmaScript の判定」）。
 - 段 8 の `check-det` には、isabelle・lean・verus・lemmascript の検査と、ポテンシャルの候補と補題の検査（z3）の記録の `proof` と `evidence_paths` も渡し、出力の `checks` を `result.checks` にそのまま載せる。`proof` を持つ `成功` でない検査には直す段と流し直す手順（`return_to`。`反例` の補題では `null`）が付き、`render` がログの場所と並べて示す。`timeout` の段は、依頼元の上限なら `request`、検査の上限なら `plan` になる。`proof` の無い検査には付かないので、理由は上の判定の表に示す場所から読む。証明の失敗は反例ではないので、`counterexamples` と `has_counterexample` に入れない。判定が `反例` の補題は、`proof` を持っていても反例として入れる。
-- 段 8 の `check-det` の `reviews` には、確定した `out/reviews/*.json` ごとに payload の `aspect`・`result`・`findings`（2 段階・複数系統時は `review_stage`・`model_family` も）を渡し、出力の `meaning` を `result.confirmations.meaning` にそのまま載せる。`成り立たない` なら直す段（`extraction`・`callsite` は `inventory`、`fidelity` は `model`）と流し直す手順（`return_to`）が付き、`render` が `## 確認` に示す。検査の判定と原因（`causes`）は変えない。性質の `meaning_confirmed` は、手法によらず、`extraction` と、そのモデルの `fidelity` の `result` がどちらも `成り立つ` のときだけ真にする（検査の `成功` は、モデルが出典の性質を写すことを示さず、診断の見落としと性質の弱まりは `extraction` でしか分からないため）。`extraction` の `result` が `成り立つ` でない（確認が無い場合を含む）なら、`aggregate` の `confirmations_unresolved` を真にする。真にしないと、形式化しない性質だけの run が、抽出を確かめないまま `完了` になる。
+- 段 8 の `check-det` の `reviews` には、確定した `out/reviews/*.json` ごとに payload の `aspect`・`result`・`findings`（2 段階・複数系統時は `review_stage`・`model_family` も）を渡し、出力の `meaning` を `result.confirmations.meaning` にそのまま載せる。`成り立たない` なら直す段（`extraction`・`callsite` は `inventory`、`fidelity` は `model`）と流し直す手順（`return_to`）が付き、`render` が `## 確認` に示す。検査の判定と原因（`causes`）は変えない。性質の `meaning_confirmed` は、手法によらず、`extraction` と、そのモデルの `fidelity` の記録がどちらもあり、該当する全ての記録（段階・系統が違うものも）の `result` が `成り立つ` のときだけ真にする（検査の `成功` は、モデルが出典の性質を写すことを示さず、診断の見落としと性質の弱まりは `extraction` でしか分からないため）。次のどれかに当たれば、`aggregate` の `confirmations_unresolved` を真にする。`aggregate` はレビューの結果を受け取らないので、真にしないと、確かめていない run が `完了` になる。
+  - `extraction` の記録が無いか、`result` が `成り立つ` でない `extraction` の記録がある（形式化しない性質だけの run でも同じ）。
+  - `result` が `成り立つ` でない `callsite` の記録がある。
+  - `review_policy_check.satisfied` が `false` である。軽量パス（`lightweight_unreviewed` が `true`）は、独立レビューを求めず保証水準で区別するので除く。
+- `out/plan.json` に `review_policy` があれば、段 8 の `check-det` にそのまま渡し、出力の `review_policy_check.assurance_level` を `result.assurance_level` に写し、`missing` を `result.unverified` に載せる。値を自分で決めない。
 - 助言 `check-state-count-first` の付いた性質を確かめる `kind: property` の検査だけは、記録に `state_estimate` を持つ（契約・合成・sanity・変異の検査には無い）。`count` が状態数（`exhausted` が `false` なら下限）、`reason` が見積もれなかった理由、`properties[].agrees` が計画の判断と合うか。判定の入力ではないので、`check-det`・`aggregate` には渡さず、`検証済み` の根拠にしない。`agrees` が `false` の食い違いは `run-checks` の出力の `performance.findings` にも候補つきで出るので、`result.performance` の `findings` に写して依頼元に示す。再利用した検査（出力の `reused`）の食い違いはそこに出ないので、記録の `state_estimate.properties[].agrees` を読んで同じく示す。この run の計画と判定は変えない。
 - `out/partitions.json` の `adopted` を `check-det` の `partitions_adopted` と `aggregate` の `composition_applies` に、payload をそのまま `result.decomposition` に渡す。
 - 段 8 の `aggregate` の `check_verdicts` には、契約・合成を含む `checks[]` の記録の判定をそのまま渡す。記録と食い違えば、記録の `成功` でない判定が足される。
@@ -125,12 +141,13 @@ JSON
 - 指紋が一致して確定済みの状態空間は再利用してスキップし、未完了または指紋が変化した最初の状態空間から実行を再開する。
 - 確定済み `out/plan.json` がある場合は、上流をやり直さずに `formal-method-core run-checks` のみを単独実行・再実行できる（同一 `run-checks` 内の自動リトライは行わない）。
 - `status` の checks が `missing` なら、`problems` に挙がった検査の記録が無いので、段 5 を流し直す。`max_checks` で `skipped` になった検査は、流し直すたびに進む。それ以外の理由で `skipped` になる検査だけが同じ理由で残るなら、段 5 を繰り返さず、段 8 で `停止` の結果を組み立てる（モデルの契約との食い違いなどは流し直しても直らず、同じ段を回り続ける）。
+- `status` の reviews が `missing` で、`problems` に独立レビューの不足があれば、挙がった段階・観点のレビューを起動する。`pre_plan` の不足は段 5 の前に埋める。
 - `status` の checks が `invalid` で、計画から検査を取り出せないと `problems` にあれば、段 4 へ戻って計画を直す。直せなければ、`check_verdicts` を空にして `aggregate` を呼び、`停止` の結果を組み立てる（計画と照らせない判定は、欠けた検査を見落とすので拒まれる）。
 
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
 
-- **別モデルの割り当て**: `/loom:fm-review` と `/loom:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。`out/plan.json` に `review_policy` がある場合は、計画承認前（`pre_plan`）と証明後（`post_proof`）の 2 段階で、作成側と異なる系統（`model_family`）を `min_distinct_model_families` 系統以上（`require_callsite_check: true` なら `callsite` 観点を含む）起動し、`out/reviews/<stage>--<aspect>--<model_family>.json` に確定する。段 8 の `check-det` へ `review_policy`・`author_model_family`・各レビューの `review_stage`/`model_family` を渡し、`review_policy_check.satisfied` が `false`（2 モデル未完了・同一系統混入・軽量パス等）のまま `independently_reviewed_proof` としない。
-- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・theory（`out/models/<model_id>/` の `ROOT`・`.thy`）・`out/manifest.json` の `previous.state_dir` にある前の run の `out/inventory.json`（あれば。`/loom:fm-review` だけ）・lean4 の `.lean`・`lean-toolchain`・tla+ の `.tla`・`.cfg`・alloy の `.als`・asp の `.lp`・verus の `.rs`・lemmascript の `.ts`・`.mts`・`.proof.lean`（`out/plan.json` の検査の `input_refs` が参照するもの）・対象ファイルの指定範囲（`callsite` 観点の呼び出し元ファイルも `out/request.json` の `scope` に含めて指紋固定したもの）のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
+- **別モデルの割り当て**: `/loom:fm-review` と `/loom:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。`out/plan.json` に `review_policy` がある場合は、段階（`pre_plan` は段 5 の前、`post_proof` は段 6）と観点の組ごとに、`author_model_family` と異なる系統（`$defs/ModelFamily`）を `min_distinct_model_families` 以上起動する。必須の観点は `$defs/ReviewPolicy` が正本。作成側と同じ系統のレビューは数えられず、足りなければ `review_policy_check` が不足として返す。段 1〜4 は 1 つの系統のモデルで作り、計画の `author_model_family` と食い違えば段 4 に戻して直す（食い違うと、作成側のレビューが独立と数えられる）。
+- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・theory（`out/models/<model_id>/` の `ROOT`・`.thy`）・`out/manifest.json` の `previous.state_dir` にある前の run の `out/inventory.json`（あれば。`/loom:fm-review` だけ）・lean4 の `.lean`・`lean-toolchain`・tla+ の `.tla`・`.cfg`・alloy の `.als`・asp の `.lp`・verus の `.rs`・lemmascript の `.ts`・`.mts`・`.proof.lean`（`out/plan.json` の検査の `input_refs` が参照するもの）・対象ファイルの指定範囲（`callsite` 観点の呼び出し元は、`targets` に入れて指紋を固定したものだけ）のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
 - **束詰めと上限半減**: 1 束の上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数)（`UNIT_MAX_BYTES`）に従い、router が分割・期限監視・半減再分割を行う。
 
 ## 停止・保存不可時の扱い

@@ -28,7 +28,7 @@ user-invocable: false
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
 | 入力（許可） | verus の `.rs`（`out/plan.json` の検査の `input_refs` が参照するもの） | Verus が読む実コードと仕様注釈（`fidelity` 観点） |
 | 入力（許可） | lemmascript の `.ts`・`.mts` と `.proof.lean`（同上） | LemmaScript が読む実コードと `//@` の仕様注釈、Lean の証明（`fidelity` 観点） |
-| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ。`callsite` 観点で確認する呼び出し元ファイルも `scope` に含めて渡す） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
+| 入力（許可） | 対象ファイル（`out/request.json` の `targets` のうち `scope` の範囲のみ。`callsite` 観点の呼び出し元ファイルも、ここに入っているものだけ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json`（2 段階・複数系統時は `out/reviews/<stage>--<aspect>--<model_family>.json`） | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 
@@ -50,7 +50,7 @@ user-invocable: false
 | `fidelity` | `request`, `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`.als`、`.lp`、`ROOT`・`.thy`、`.lean`、`.rs`、`.ts`・`.mts`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
 | `composition` | `request`, `models`, `partitions`, `checks`, query（`.smt2`） | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
 | `nonformal` | `request`, `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
-| `callsite` | `request`, `manifest`, `inventory`, `models`, `plan`, `checks`, `scope` 内の対象ファイルと呼び出し元ファイル | 対象関数単体が仕様を満たしていても、呼び出し元が前提を満たさない値（例: 値引き前金額）を渡していないか、仕様通りに動いても開発者の意図に反する反例がないか |
+| `callsite` | `request`, `manifest`, `inventory`, `models`, `plan`, `checks`, 対象ファイル（呼び出し元を含む） | 対象関数単体が仕様を満たしていても、呼び出し元が前提を満たさない値（例: 値引き前金額）を渡していないか、仕様通りに動いても開発者の意図に反する反例がないか。対象に入っていない呼び出し元と、辿れない呼び出し元があれば、その項目を `確認できず` にする |
 
 `extraction` で足す点（`check-verifiability` が照らすのは形・行の範囲・手法の表・id の有無だけで、意味は見ない）:
 
@@ -82,8 +82,8 @@ user-invocable: false
 
 `out/plan.json` に `review_policy` が指定されているとき（実コード直接検証や高リスク対象）は、以下に従う。
 
-- **2 段階の実行**: `review_stage: "pre_plan"`（計画承認前の仕様・具体例・前提レビュー）と `review_stage: "post_proof"`（証明後の仕様・実コード・証明・`callsite` レビュー）の 2 段階で起動する。
-- **異系統モデル記録**: 作成側とは異なるモデル系統の識別子を `payload.model_family` に、段階を `payload.review_stage` に記録する（`min_distinct_model_families` が 2 以上なら異なる系統の独立モデルをそれぞれ起動する）。
+- **2 段階の実行**: `review_stage: "pre_plan"`（計画承認前の仕様・具体例・前提レビュー）と `review_stage: "post_proof"`（証明後の仕様・実コード・証明・`callsite` レビュー）の 2 段階で確認する。`pre_plan` では検査の記録（`out/checks/`）がまだ無いので、それを要る項目を作らない。段階ごとの必須の観点と系統の数え方は `$defs/ReviewPolicy` が正本。
+- **系統の記録**: `reviewer_model` の系統を `payload.model_family` に、段階を `payload.review_stage` に記録する。系統の単位と値は `$defs/ModelFamily` が正本で、列挙に無い値は契約に適合しない。
 - **保存名規約**: 従来の単一レビューは `out/reviews/<aspect>.json`、2 段階・複数系統のレビューは上書きを避けるため `out/reviews/<stage>--<aspect>--<model_family>.json` に確定する。
 
 ## 束詰めと上限半減

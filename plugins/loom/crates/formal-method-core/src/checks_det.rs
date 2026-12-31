@@ -4,6 +4,7 @@
 use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::missing_checks::{DETECTION_UNCONFIRMED, MissingCheck, PlanRecords};
+use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::types;
 use crate::verdict::{
@@ -120,15 +121,14 @@ struct CheckDetInput {
     reviews: Vec<ReviewInput>,
     #[serde(default)]
     review_policy: Option<types::ReviewPolicy>,
-    #[serde(default)]
-    author_model_family: Option<String>,
 }
 
-/// `review_policy` に対して 2 段階・異系統独立レビューおよび `callsite` 観点の充足を決定的に判定する。
+/// `review_policy` に対する独立レビューの充足（`satisfied`・`missing`）と、検査と合わせた保証水準を決める。
+/// `proof_holds` は、証明した検査があり、渡された検査が全て成功したか。
 fn evaluate_review_policy(
     policy: &types::ReviewPolicy,
     reviews: &[ReviewInput],
-    author_family: Option<&str>,
+    proof_holds: bool,
     holds: &str,
 ) -> Result<Value, InputError> {
     if policy.min_distinct_model_families < 1 {
@@ -136,107 +136,52 @@ fn evaluate_review_policy(
             "review_policy.min_distinct_model_families は 1 以上でなければならない",
         ));
     }
+    schema::check_enum("ModelFamily", &policy.author_model_family)?;
     for stage in &policy.stages {
         schema::check_enum("ReviewStage", stage)?;
     }
-    if policy.lightweight_unreviewed {
-        return Ok(json!({
-            "satisfied": false,
-            "lightweight_unreviewed": true,
-            "assurance_level": "unreviewed_tool_proof",
-            "missing": ["軽量パス（独立レビュー未経由）のため独立確認済み証明として扱わない"],
-        }));
-    }
 
     let mut missing = Vec::new();
-    let required_families = policy.min_distinct_model_families as usize;
-
-    if author_family.is_none() {
-        missing.push(
-            "author_model_family が未指定のため作成側と同一系統でないことを確認できない"
-                .to_string(),
-        );
-    }
-    if policy.stages.is_empty() {
-        missing.push("review_policy.stages が空のため独立レビュー段階を確認できない".to_string());
-    }
-
-    // 1. 不成立・確認できずのレビューが残っていれば未充足
-    for r in reviews {
-        if r.result != holds {
+    if policy.lightweight_unreviewed {
+        missing
+            .push("軽量パス（独立レビュー未経由）のため独立確認済み証明として扱わない".to_string());
+    } else {
+        if !policy.stages.iter().any(|s| s == "post_proof") {
+            missing.push(
+                "review_policy.stages に post_proof が無いため、証明の独立レビューを確認できない"
+                    .to_string(),
+            );
+        }
+        for r in reviews.iter().filter(|r| r.result != holds) {
             let stage = r.review_stage.as_deref().unwrap_or("未指定");
             missing.push(format!(
                 "観点 {}（段階: {stage}）の確認結果が {} のため未完了",
                 r.aspect, r.result
             ));
         }
-    }
-
-    // 2. 各必須段階で、作成側と異なるモデル系統が min_distinct_model_families 以上揃っているか
-    fn independent_holding<'a>(
-        r: &'a ReviewInput,
-        author_family: Option<&str>,
-        holds: &str,
-    ) -> Option<&'a str> {
-        if r.result != holds {
-            return None;
-        }
-        let fam = r.model_family.as_deref().filter(|s| !s.is_empty())?;
-        if author_family.is_some_and(|a| a == fam) {
-            return None;
-        }
-        Some(fam)
-    }
-
-    let mut seen_stages = BTreeSet::new();
-    for stage in &policy.stages {
-        if !seen_stages.insert(stage.as_str()) {
-            continue;
-        }
-        let families: BTreeSet<&str> = reviews
+        let holding: Vec<ReviewRecord> = reviews
             .iter()
-            .filter(|r| r.review_stage.as_deref() == Some(stage.as_str()))
-            .filter_map(|r| independent_holding(r, author_family, holds))
+            .filter(|r| r.result == holds)
+            .filter_map(|r| {
+                Some(ReviewRecord {
+                    stage: r.review_stage.clone()?,
+                    aspect: r.aspect.clone(),
+                    family: r.model_family.clone()?,
+                })
+            })
             .collect();
-        if families.len() < required_families {
-            missing.push(format!(
-                "段階 {stage} の独立レビュー系統数が不足（必要: {required_families}、確認済み: {}）",
-                families.len()
-            ));
-        }
-    }
-
-    // 3. callsite 観点が必須の場合、必要段階（post_proof があれば post_proof、無ければ任意段階）で独立系統数が揃っているか
-    if policy.require_callsite_check {
-        let target_stage = policy
-            .stages
-            .iter()
-            .find(|s| s.as_str() == "post_proof")
-            .map(String::as_str);
-        let callsite_families: BTreeSet<&str> = reviews
-            .iter()
-            .filter(|r| r.aspect == "callsite")
-            .filter(|r| target_stage.is_none() || r.review_stage.as_deref() == target_stage)
-            .filter_map(|r| independent_holding(r, author_family, holds))
-            .collect();
-        if callsite_families.len() < required_families {
-            let where_label = target_stage.unwrap_or("全体");
-            missing.push(format!(
-                "callsite 観点（段階: {where_label}）の独立レビュー系統数が不足（必要: {required_families}、確認済み: {}）",
-                callsite_families.len()
-            ));
-        }
+        missing.extend(shortages(policy, &holding));
     }
 
     let satisfied = missing.is_empty();
-    let assurance_level = if satisfied {
-        "independently_reviewed_proof"
-    } else {
-        "unverified"
+    let assurance_level = match (proof_holds, policy.lightweight_unreviewed, satisfied) {
+        (true, true, _) => "unreviewed_tool_proof",
+        (true, false, true) => "independently_reviewed_proof",
+        _ => "unverified",
     };
     Ok(json!({
         "satisfied": satisfied,
-        "lightweight_unreviewed": false,
+        "lightweight_unreviewed": policy.lightweight_unreviewed,
         "assurance_level": assurance_level,
         "missing": missing,
     }))
@@ -348,8 +293,8 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         if let Some(stage) = r.review_stage.as_deref() {
             schema::check_enum("ReviewStage", stage)?;
         }
-        if r.model_family.as_deref().is_some_and(str::is_empty) {
-            return Err(InputError::new("reviews[].model_family が空"));
+        if let Some(family) = r.model_family.as_deref() {
+            schema::check_enum("ModelFamily", family)?;
         }
         let refs: Vec<&str> = r
             .findings
@@ -375,26 +320,18 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         meaning.push(Value::Object(entry));
     }
 
-    if parsed
-        .author_model_family
-        .as_deref()
-        .is_some_and(str::is_empty)
-    {
-        return Err(InputError::new("author_model_family が空"));
-    }
-
     let mut out = serde_json::Map::new();
     out.insert("checks".to_string(), json!(check_results));
     out.insert("confirmations".to_string(), json!(confirmations));
     out.insert("review_units".to_string(), json!(review_units));
     out.insert("meaning".to_string(), json!(meaning));
     if let Some(policy) = &parsed.review_policy {
-        let check = evaluate_review_policy(
-            policy,
-            &parsed.reviews,
-            parsed.author_model_family.as_deref(),
-            holds,
-        )?;
+        let proof_holds = parsed
+            .checks
+            .iter()
+            .any(|c| matches!(&c.proof, Some(p) if p.result == ProofResult::Proved))
+            && check_results.iter().all(|c| c["verdict"] == "成功");
+        let check = evaluate_review_policy(policy, &parsed.reviews, proof_holds, holds)?;
         out.insert("review_policy_check".to_string(), check);
     }
 
@@ -678,7 +615,14 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
         lines.push("## 確認".into());
         lines.push(String::new());
         for m in meaning {
-            let aspect = m["aspect"].as_str().unwrap_or("");
+            let mut aspect = m["aspect"].as_str().unwrap_or("").to_string();
+            let reviewed_by: Vec<&str> = ["review_stage", "model_family"]
+                .iter()
+                .filter_map(|key| m[*key].as_str())
+                .collect();
+            if !reviewed_by.is_empty() {
+                aspect.push_str(&format!("（{}）", reviewed_by.join("・")));
+            }
             let result = m["result"].as_str().unwrap_or("");
             let refs: Vec<&str> = m["finding_refs"]
                 .as_array()
