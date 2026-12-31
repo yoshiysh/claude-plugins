@@ -51,7 +51,7 @@ pub fn check_property<'a>(
             .ok()
     });
 
-    let target = check_code_target(p, source, "rust", "verus", &mut bad)?;
+    let target = check_code_target(p, source, None, "rust", "verus", &mut bad)?;
     let entry_symbol = target["entry_symbol"].as_str()?;
     let name = entry_symbol.rsplit("::").next().unwrap_or_default();
     if let Some(code) = code

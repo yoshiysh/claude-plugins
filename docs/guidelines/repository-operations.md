@@ -108,10 +108,10 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 ### 検証器のコンテナ
 
 fm-run と goal が使う検証器（z3・TLC・Alloy・clingo・Lean・Isabelle・Verus・LemmaScript・引用の検証器）はローカルに置かず、コンテナで動かす（[検証器のコンテナ](../design/verification-split.md#検証器のコンテナ2026-12-25-の利用者の決定)）。版・取得元・sha256 の正本は
-`plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版と、lemmascript の image に入れる Lean の版は `plugins/loom/lean/lean-toolchain` が決める。
+`plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版は `plugins/loom/lean/lean-toolchain` が決める。lemmascript の Lean のライブラリのうち、LemmaScript と Velvet は、commit を `tools.json`、取得元の URL を `containers/lemmascript/Dockerfile` が持つ。Mathlib などの URL と commit は、固定した LemmaScript の `lake-manifest.json` が持つ。
 
 - 普段のテスト（`make test`）は偽の実行環境で流し、コンテナも検証器も要らない。
-- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、`containers/z3` なら `make test-z3`、`containers/tlc` なら `make test-tlc`、`containers/alloy` なら `make test-alloy`、`containers/clingo` なら `make test-clingo`、`containers/verus` なら `make test-verus`、共通の `entry.sh`・`tools.json` なら全てを流す。`containers/lemmascript` には、`plugins/loom/lean/lean-toolchain` で Lean の版が変わるときも含めて、実物での確認がまだ無い（[#575](https://github.com/yoshiysh/claude-plugins/issues/575)）。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
+- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、`containers/z3` なら `make test-z3`、`containers/tlc` なら `make test-tlc`、`containers/alloy` なら `make test-alloy`、`containers/clingo` なら `make test-clingo`、`containers/verus` なら `make test-verus`、`containers/lemmascript` なら `make test-lemmascript`、共通の `entry.sh`・`tools.json` なら全てを流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
 - fm-run の `lean4` のモデルが使う Lean の版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
 
 `.codex/hooks.json` の PostToolUse hook（matcher `Edit|Write|MultiEdit`）を適用する環境では、編集のたびに `make test` が実行される。
@@ -131,6 +131,7 @@ make test-tlc     # 実物の TLC のテスト（crate の real_tlc）。同上
 make test-alloy   # 実物の Alloy のテスト（crate の real_alloy）。同上
 make test-clingo  # 実物の clingo のテスト（crate の real_clingo）。同上
 make test-verus   # 実物の Verus のテスト（crate の real_verus）。同上
+make test-lemmascript # 実物の LemmaScript のテスト（crate の real_lemmascript）。同上。image は Lean のライブラリをソースから作るので、最初は 10 分を超える
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

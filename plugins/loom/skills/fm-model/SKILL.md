@@ -100,18 +100,20 @@ user-invocable: false
       - マクロを定義する本文の中の、Verus の属性・`axiom`・`assume_specification`・`${…}` と、括弧の中（マクロの定義や引数、`mod` の中）の `verus!`。
       - `#!` で始まる 1 行目（`#![` は除く）。
     - 仕様注釈と証明は書かない（`implement` の役）。コメントと文字列の外に ASCII でない文字があるコードは、固定した版の Verus が異常終了するので受けない。
-  - `lemmascript` のモデルは、性質ごとに `query_ref`（検査する `.ts` か `.mts` 1 つ。対象の実コードを変えずに state dir へ写したもの）と `code_target` を持つ。`source_files`・`digest`・`spec_files` の決まりと、仕様注釈・証明を書かないことは `verus` と同じ。受ける形の正本は `formal-method-core` の `checks_lemmascript.rs` で、外れれば `check-model` が欠陥で返す。今の image では `成功` に届かない（[LemmaScript の判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)）。
-    - `entry_symbol` は、対象の関数の名前にする（`function`・`const`・`let` の宣言が本文に要る）。
-    - `allowed_assumptions` には、証明せずに置く前提だけを書く（`assume` か、`//@ trusted`・`//@ external` を付けた関数の名前か、公理の名前）。`sorry`・`admit`・`//@ extern`・`//@ skip` は、宣言しても `成功` にならない。`//@ assume` は、宣言しても LemmaScript が Lean に変換しない。
-    - コメントと文字列の外に ASCII でない文字がある本文は受けない。`//@` の行はコメントでも、この決まりの対象になる。
-    - 字句だけでは指示とリテラルを見分けられない本文は、`lemmascript-form` で返る（`(a + b) / 2; // 注` や、文字列・`//@` でないコメントの中の `//@` など）。対象の実コードを書き換えて避けず、理由を報告する。
+  - `lemmascript` のモデルは、性質ごとに `query_ref`（検査する `.ts` か `.mts` 1 つ。対象の実コードを変えずに state dir へ写したもの）と `code_target` を持ち、`query_ref` と同じディレクトリに証明ファイルを置く。受ける形の正本は `formal-method-core` の `checks_lemmascript.rs` で、外れれば `check-model` が欠陥で返す。
+    - 証明ファイルの名前は、`query_ref` の `.ts` を落として `.proof.lean` を付けたもの（`fee.ts` なら `fee.proof.lean`、`fee.mts` なら `fee.mts.proof.lean`）。実コードと一緒にある証明を変えずに写す。無ければこの性質を検査できないので、その理由を報告する。ファイル名は英数字と `_`・`.`・`-` だけで、`-` と `.` から始めない。
+    - `source_files` は `query_ref` の 1 つ、`spec_files` は証明ファイルの 1 つだけにし、どちらも `digest` は写した本文の `sha256:<16 進>` にする。`check-model` には両方の本文を渡す。
+    - `entry_symbol` は、対象の関数の名前にする。`//@ ensures` の無い関数は検査できない。
+    - `allowed_assumptions` は空にする。標準の公理のほかに依存する証明は `成功` にならない。
+    - 受ける TypeScript と `//@` は一部だけで、外れた本文は `run-checks` で `unsupported_syntax` になる。対象の実コードを書き換えて避けず、理由を報告する（[LemmaScript の判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)）。
+    - 仕様注釈と証明は書かない（`implement` の役）。
 
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。`formal-method-core check-verifiability` の出力の `blocked` にある性質はモデルにせず、対応表に `対応なし` の行で残す（検証を妨げる構造が残るモデルの成功は、元の性質を確かめたことにならない）。
 2. 残りの形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、`check-model` が `obligation-property:<性質 id>` を返す。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ性質ごとに `id`・`source_ids`・`formalizable`・`formalism` だけを渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
 3. モデルごとに `formal-method-core mapping-rows` へ `out/inventory.json` の要素と、そのモデルが担当する性質をそのまま渡し、対応表の骨組みを得る。
-4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`alloy` は `.als`、`asp` は `.lp`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`、`verus` は `.rs`、`lemmascript` は `.ts` か `.mts`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
+4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`alloy` は `.als`、`asp` は `.lp`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`、`verus` は `.rs`、`lemmascript` は `.ts` か `.mts` と `.proof.lean`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
 

@@ -102,6 +102,23 @@
         "url": "https://registry.npmjs.org/lemmascript/-/lemmascript-0.6.26.tgz",
         "sha256": "f8c6133e073b175b3ff083daf1b338be866ffff3b4d4c0291fc872071e3949df"
       }
+    },
+    "lean": {
+      "version": "4.35.0",
+      "archives": {
+        "arm64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.tar.zst",
+          "sha256": "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028"
+        },
+        "amd64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst",
+          "sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+        }
+      }
+    },
+    "library": {
+      "lemmascript": { "commit": "3d4ab90293ae3fc09d963971f5f2ed6f28b67a3c" },
+      "velvet": { "commit": "449872393731a9877eafbcfaa92bf5d4dd9f3371" }
     }
   }
 }

@@ -44,10 +44,27 @@ fn unanswered(end: &End, failure: Option<&str>, what: &str, advice: &str) -> (Pr
     (result, detail)
 }
 
-fn tool_time_limit() -> End {
+pub(crate) fn tool_time_limit() -> End {
     End {
         time_limit_hit: Some("道具".to_string()),
         ..ended("判定できない")
+    }
+}
+
+/// 検査の上限のうち、`spent_ms` を使った後の残り（秒、切り上げ）。使い切っていれば `None`。
+pub(crate) fn remaining_seconds(spec: &ExecutionSpec, spent_ms: u64) -> Option<u64> {
+    let limit_ms = spec.tool_time_limit_seconds.saturating_mul(1000);
+    let left = limit_ms.saturating_sub(spent_ms).div_ceil(1000);
+    (left > 0).then_some(left)
+}
+
+/// 続きの起動の終わり方。始められなかったときも、検査は始まっているので、始めた検査の終わり方にする。
+pub(crate) fn follow_up_end(out: &ExecutionOutcome) -> End {
+    match out.not_started_reason {
+        _ if out.end.started => out.end.clone(),
+        Some("deadline") => End::stopped("時間", Some("依頼元"), false),
+        Some(_) => End::stopped("その他", None, false),
+        None => lost_end(),
     }
 }
 
@@ -74,16 +91,9 @@ struct FollowUp<'a> {
 }
 
 impl FollowUp<'_> {
-    /// 上限の残り（秒、切り上げ）。使い切っていれば `None`。
-    fn remaining_seconds(&self) -> Option<u64> {
-        let limit_ms = self.spec.tool_time_limit_seconds.saturating_mul(1000);
-        let left = limit_ms.saturating_sub(self.spent_ms).div_ceil(1000);
-        (left > 0).then_some(left)
-    }
-
-    /// `query` を流す。始められなかったときも、検査は始まっているので、始めた検査の終わり方にする。
+    /// `query` を流す。
     fn ask(&mut self, label: &str, query: &str, expected: &str) -> Answer {
-        let Some(seconds) = self.remaining_seconds() else {
+        let Some(seconds) = remaining_seconds(self.spec, self.spent_ms) else {
             return Answer {
                 end: tool_time_limit(),
                 elapsed_ms: None,
@@ -105,15 +115,10 @@ impl FollowUp<'_> {
         if let Some(run) = &mut self.container {
             run.absorb(out.container.as_ref());
         }
+        let end = follow_up_end(&out);
         if let Some(hit) = out.stats.memory_limit_hit {
             self.memory_limit_hit.get_or_insert(hit);
         }
-        let end = match out.not_started_reason {
-            _ if out.end.started => out.end,
-            Some("deadline") => End::stopped("時間", Some("依頼元"), false),
-            Some(_) => End::stopped("その他", None, false),
-            None => lost_end(),
-        };
         Answer {
             end,
             elapsed_ms: out.stats.elapsed_ms,

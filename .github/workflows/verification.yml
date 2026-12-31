@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
       - name: Run the check in its container
         run: time make formal-${{ matrix.check }}
       - name: Check that no container is left behind
@@ -103,7 +103,7 @@ jobs:
       # make test-rust と、make test-static-and-python の前提の core-bin が cargo を使うので、その前に toolchain を置く。
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
           components: rustfmt, clippy
       - name: Verify plugin Rust crates
         run: make test-rust
@@ -127,7 +127,7 @@ jobs:
       # formal-method の CLI のテストは実行体 formal-method-core を要る（make の core-bin が build する。#264 SP-264-004）。
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
       - name: Verify traceability Node tests
         run: make test-node-traceability
       - name: Preserve verification reports
@@ -163,7 +163,7 @@ jobs:
       # formal-method の CLI のテストは実行体 formal-method-core を要る（make の core-bin が build する。#264 SP-264-004）。
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
       - name: Verify other Node tests (shard ${{ matrix.shard }}/5)
         run: make test-node-other
 
@@ -178,7 +178,7 @@ jobs:
           node-version: '26.15.1'
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
       - name: Run the real Lean and evidence checker in their containers
         run: |
           df -h /
@@ -199,7 +199,7 @@ jobs:
           node-version: '26.15.1'
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: '1.100.1'
+          toolchain: '1.101.0'
       - name: Run the real z3, TLC, Alloy, clingo and Verus in their containers
         run: |
           df -h /
@@ -210,8 +210,30 @@ jobs:
           docker ps --all --filter name=loom-
           test -z "$(docker ps --all --quiet --filter name=loom-)"
 
+  # image の Lean のライブラリをソースから作るので、ほかの検証器と分けて並行に流す。
+  verify-lemmascript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.15.1'
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.101.0'
+      - name: Run the real LemmaScript in its container
+        run: |
+          df -h /
+          time make test-lemmascript
+          df -h /
+      - name: Check that no container is left behind
+        run: |
+          docker ps --all --filter name=loom-
+          test -z "$(docker ps --all --quiet --filter name=loom-)"
+
   verification:
-    needs: [verify-static-and-python, verify-node-traceability, verify-node-other, verify-lean, verify-z3-tlc]
+    needs: [verify-static-and-python, verify-node-traceability, verify-node-other, verify-lean, verify-z3-tlc, verify-lemmascript]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -222,8 +244,9 @@ jobs:
           OTHER_RESULT: ${{ needs.verify-node-other.result }}
           LEAN_RESULT: ${{ needs.verify-lean.result }}
           Z3_TLC_RESULT: ${{ needs.verify-z3-tlc.result }}
+          LEMMASCRIPT_RESULT: ${{ needs.verify-lemmascript.result }}
         run: |
-          if [ "$STATIC_RESULT" != "success" ] || [ "$TRACE_RESULT" != "success" ] || [ "$OTHER_RESULT" != "success" ] || [ "$LEAN_RESULT" != "success" ] || [ "$Z3_TLC_RESULT" != "success" ]; then
-            echo "Verification failed: static=$STATIC_RESULT traceability=$TRACE_RESULT other=$OTHER_RESULT lean=$LEAN_RESULT z3-tlc=$Z3_TLC_RESULT" >&2
+          if [ "$STATIC_RESULT" != "success" ] || [ "$TRACE_RESULT" != "success" ] || [ "$OTHER_RESULT" != "success" ] || [ "$LEAN_RESULT" != "success" ] || [ "$Z3_TLC_RESULT" != "success" ] || [ "$LEMMASCRIPT_RESULT" != "success" ]; then
+            echo "Verification failed: static=$STATIC_RESULT traceability=$TRACE_RESULT other=$OTHER_RESULT lean=$LEAN_RESULT z3-tlc=$Z3_TLC_RESULT lemmascript=$LEMMASCRIPT_RESULT" >&2
             exit 1
           fi

@@ -43,11 +43,18 @@ pub(crate) fn query_text<'a>(
     query_ref.ends_with(extension).then_some(text)
 }
 
-/// 実コードの検査の `code_target` を、契約・言語・検査する 1 ファイルの本文と照らす。欠陥は `bad`（kind・key・文）に渡し、key は `prefix` で始める。
+/// 実コードと別に証明を書くファイル。`text` は、本文が無ければ `None`。
+pub(crate) struct ProofFile<'a> {
+    pub path: &'a str,
+    pub text: Option<&'a str>,
+}
+
+/// 実コードの検査の `code_target` を、契約・言語・検査するファイルの本文と照らす。`proof` を渡した言語だけが `spec_files` を使う。欠陥は `bad`（kind・key・文）に渡し、key は `prefix` で始める。
 /// 契約に合わず、欄を読めないときだけ `None`。
 pub(crate) fn check_code_target<'a>(
     property: &'a Value,
     source: Option<&str>,
+    proof: Option<&ProofFile>,
     language: &str,
     prefix: &str,
     bad: &mut impl FnMut(&str, &str, String),
@@ -73,16 +80,19 @@ pub(crate) fn check_code_target<'a>(
     // 検査するのは query_ref の 1 ファイルだけなので、ほかのファイルを対象に書かせない
     let refs = target["source_files"].as_array()?;
     let own = refs.iter().find(|f| f["ref"] == property["query_ref"]);
-    let has_specs = target["spec_files"]
-        .as_array()
-        .is_some_and(|s| !s.is_empty());
-    if own.is_none() || refs.len() != 1 || has_specs {
+    let specs = target["spec_files"].as_array().map_or(&[][..], |s| s);
+    if own.is_none() || refs.len() != 1 || (proof.is_none() && !specs.is_empty()) {
+        let unused = proof.map_or("（spec_files は使えない）", |_| "");
         bad(
             "reference",
             &format!("{prefix}-source-files"),
-            "code_target のファイルが、source_files の query_ref 1 つちょうどでない（spec_files は使えない）"
-                .to_string(),
+            format!(
+                "code_target のファイルが、source_files の query_ref 1 つちょうどでない{unused}"
+            ),
         );
+    }
+    if let Some(proof) = proof {
+        check_proof_file(proof, specs, prefix, bad);
     }
     if let (Some(own), Some(source)) = (own, source)
         && own["digest"] != sha256_bytes(source.as_bytes()).as_str()
@@ -94,6 +104,36 @@ pub(crate) fn check_code_target<'a>(
         );
     }
     Some(target)
+}
+
+/// `spec_files` が `proof` 1 つちょうどで、本文が `digest` と合うこと。
+fn check_proof_file(
+    proof: &ProofFile,
+    specs: &[Value],
+    prefix: &str,
+    bad: &mut impl FnMut(&str, &str, String),
+) {
+    let ProofFile { path, text } = proof;
+    let Some(text) = text else {
+        let missing = format!("証明ファイル {path} の本文が無い");
+        return bad("reference", &format!("{prefix}-proof"), missing);
+    };
+    match specs {
+        [own] if own["ref"] == *path => {
+            if own["digest"] != sha256_bytes(text.as_bytes()).as_str() {
+                bad(
+                    "reference",
+                    &format!("{prefix}-proof-digest"),
+                    format!("証明ファイル {path} の本文が code_target.spec_files の digest と違う"),
+                );
+            }
+        }
+        _ => bad(
+            "reference",
+            &format!("{prefix}-spec-files"),
+            format!("code_target.spec_files が、証明ファイル {path} 1 つちょうどでない"),
+        ),
+    }
 }
 
 /// `blank_comments` でコメントを空白に替えた本文。照らした本文と道具の読み方が食い違う文字があれば、その理由を返す。
@@ -132,12 +172,26 @@ pub(crate) fn tokenize(text: &str) -> Vec<&str> {
     tokens
 }
 
-/// 計画の検査の `input_refs` が文字列 1 つちょうどなら、その値。文字列でない要素も数える。
+/// 計画の検査の `input_refs`。文字列でない要素があれば、数が合わないので `None`。
+pub(crate) fn exact_input_refs(check: &Value) -> Option<Vec<&str>> {
+    let refs = check["input_refs"].as_array()?;
+    refs.iter().map(Value::as_str).collect()
+}
+
+/// 計画の検査の `input_refs` が文字列 1 つちょうどなら、その値。
 pub(crate) fn sole_input_ref(check: &Value) -> Option<&str> {
-    match check["input_refs"].as_array()?.as_slice() {
-        [one] => one.as_str(),
+    match exact_input_refs(check)?.as_slice() {
+        [one] => Some(one),
         _ => None,
     }
+}
+
+/// `refs` が `pair` の 2 つちょうどか。順は問わない。
+pub(crate) fn is_pair<'a>(mut pair: [&str; 2], refs: impl Iterator<Item = &'a str>) -> bool {
+    let mut refs: Vec<&str> = refs.collect();
+    pair.sort_unstable();
+    refs.sort_unstable();
+    refs == pair
 }
 
 /// z3 の検査が種別ごとに期待する答え。sanity は `sat`、性質・契約・合成は `unsat`。

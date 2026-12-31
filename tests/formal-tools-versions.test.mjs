@@ -40,6 +40,35 @@ test('goal の引用の検証器を作る Lean の版（lean-toolchain）は、i
   }
 });
 
+test('lemmascript の image は、Lean の両方の arch の配布物と、Lean のライブラリの commit を固定する', () => {
+  const { lean, library } = tools.lemmascript;
+  assert.deepEqual(Object.keys(lean.archives).sort(), ['amd64', 'arm64']);
+  for (const { url, sha256 } of Object.values(lean.archives)) {
+    assert.ok(url.startsWith('https://') && url.includes(lean.version), `${url} が版 ${lean.version} を含まない`);
+    assert.match(sha256, HEX64);
+  }
+  assert.notEqual(lean.archives.amd64.sha256, lean.archives.arm64.sha256);
+  assert.deepEqual(Object.keys(library).sort(), ['lemmascript', 'velvet']);
+  for (const [name, source] of Object.entries(library)) {
+    // 取得元の URL は Dockerfile だけが持つ
+    assert.deepEqual(Object.keys(source), ['commit'], name);
+    assert.match(source.commit, /^[0-9a-f]{40}$/, name);
+  }
+});
+
+test('実物の検証器のテストは、全て CI が流し、集約の job が合格を待つ', () => {
+  const [, targets] = /^(test-z3 .+): test-%:/m.exec(text('Makefile'));
+  const run = [...ci.matchAll(/^\s+time make ((?:test-\S+ ?)+)$/gm)].flatMap(([, names]) => names.split(' '));
+  assert.deepEqual(run.sort(), [...targets.split(' '), 'test-lean'].sort());
+  const aggregate = ci.slice(ci.indexOf('\n  verification:\n'));
+  const [, needs] = /needs: \[(.+)\]/.exec(aggregate);
+  for (const job of needs.split(', ')) {
+    const [, result] = new RegExp(`(\\w+): \\$\\{\\{ needs\\.${job}\\.result \\}\\}`).exec(aggregate);
+    assert.ok(aggregate.includes(`[ "$${result}" != "success" ]`), job);
+  }
+  assert.ok(needs.includes('verify-lemmascript'));
+});
+
 test('形式モデルの検査と CI は、ローカルの検証器を指さない', () => {
   const local = /versions\.mk|setup-(formal|isabelle|java)|tools\/formal|releases\/download|environ.*"Z3"/;
   const files = readdirSync(path.join(ROOT, 'tests/formal'), { recursive: true })

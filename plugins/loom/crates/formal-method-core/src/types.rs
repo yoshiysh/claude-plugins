@@ -230,7 +230,7 @@ pub struct SkeletonProperty {
     pub id: String,
     pub inventory_property_ids: Vec<String>,
     pub query_ref: String,
-    /// 検査が query のほかに要る補助の `.tla`（EXTENDS 先）。smt-lib は無し。`.cfg` は `config_ref`。検査の `input_refs` に続けて写す。
+    /// 検査が query のほかに要る入力。要るものは手法ごとに `check-plan` が照らす。tla+ の `.cfg` は `config_ref`。検査の `input_refs` に続けて写す。
     #[serde(default)]
     pub extra_refs: Vec<String>,
     /// tla+ の `.cfg`。モデルの性質の `config_ref` と同じ値（check-model が照らしたもの）。検査の `input_refs` に写す。

@@ -53,7 +53,7 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 | 具体的な事実の一覧と規則（例外を含む）から、起きてはいけないことが導かれない性質 | `asp`（clingo）。書いた事実の範囲の検査 | 状態の変化・計算・大小の比較（`safety` か `quantity_bound` として選び直す）。ありうる全ての構造（`alloy`） |
 | 帰納的に定義した集合・データの全要素で成り立つ性質 | `isabelle-hol` の帰納（素材の有無によらない） | `smt-lib` に渡すこと（z3 は帰納をしない） |
 | Rust の実コードの関数が契約（`requires`・`ensures`）を満たすこと（`code_contract`） | `verus`。契約と証明の注釈を足した `.rs` 1 つの検査 | 設計のモデルの成功で、実コードの正しさを示したとすること |
-| TypeScript の実コードの関数が `//@` の契約を満たすこと（`code_contract`） | `lemmascript`。`.ts`・`.mts` 1 つの検査。今は `成功` に届かない（[LemmaScript の判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)） | 同上。変換が通ったことを、証明したとすること |
+| TypeScript の実コードの関数が `//@` の契約を満たすこと（`code_contract`） | `lemmascript`。`.ts`・`.mts` 1 つと、Lean の証明ファイル 1 つの検査。受ける TypeScript は一部だけ（[LemmaScript の判定](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#契約と不変条件coreschemajson)） | 同上。変換が通ったことを、証明したとすること |
 
 - ポテンシャル関数は、初期状態で成り立ち、どの遷移でも保たれ、上界を含意する式を 1 つ置いて上界を示す。`smt-lib` では、この 3 つの義務をモデルから機械が作り、z3 が確かめる。候補の式は、`find-potential` で線形のものを探すか、役が書く。候補が落ちたことは、上界が偽という意味ではない。受ける形と結果の読み方は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) にある。
 - 区間の合成は、部分の上界を合成して全体の上界にする。ポテンシャルと同じく、状態の列挙を要しない。
