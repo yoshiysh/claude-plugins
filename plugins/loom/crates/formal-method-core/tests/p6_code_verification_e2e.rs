@@ -1,14 +1,16 @@
 //! P6 (#578): 固定サンプル（Rust / Verus、TypeScript / LemmaScript → Lean 4）で
 //! 1. 境界誤り（`>` vs `>=`）の証明失敗 → `pre_plan` レビュー・`approve-plan` 承認・修正 → 証明通過
-//! 2. 独立レビュー（2 段階・異系統 2 モデル）による呼び出し元の仕様抜け検出（`callsite`）→ `return_to: inventory` → 仕様更新・再承認・再証明
-//! 3. ビルド／CI 組み込み後の意図的な回帰（値引き前金額に戻す）で証明検査が落ちることの確認
+//! 2. 固定値で与えた独立レビューの結果（`callsite` の不成立。欠陥の検出そのものは確かめない）→ `return_to: inventory` → 仕様更新・再承認・再証明
+//! 3. 証明後の意図的な回帰（値引き前金額に戻す）で、承認済みのまま流すと証明を始めずに前の記録を消し、新しい run で承認し直しても証明が通らないこと
 //! 4. `aggregate` による 4 区分（`report_quadrants`）導出と `render` による保証水準（`independently_reviewed_proof`）・4 区分出力
 //!
 //! を通し検証する。
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, Runtime, call_with, real_image};
+use common::container::{Envs, RealImage, Runtime, call_with, real_image};
+use common::lemmascript::{checked, elaborated, reply as lemmascript_reply, steps};
+use common::verus::{reply as verus_reply, report};
 use common::{MANIFEST_DIR, assert_conforms, call, run, temp_path};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
@@ -125,80 +127,6 @@ fn callsite_failing_reviews() -> Value {
     ])
 }
 
-fn verus_report(entry: &str, ok: bool) -> Value {
-    json!({
-        "func-details": {},
-        "verification-results": {
-            "encountered-error": !ok,
-            "encountered-vir-error": false,
-            "success": ok,
-            "verified": if ok { 1 } else { 0 },
-            "errors": if ok { 0 } else { 1 },
-            "is-verifying-entire-crate": true
-        },
-        "times-ms": {
-            "total": 100,
-            "smt": {
-                "total": 1,
-                "smt-run-module-times": [{
-                    "module": "",
-                    "time": 1,
-                    "function-breakdown": [{
-                        "function": format!("target::{entry}"),
-                        "def-path": entry,
-                        "mode:": "exec",
-                        "time": 0,
-                        "time-micros": 100,
-                        "rlimit": 100,
-                        "success": ok
-                    }]
-                }]
-            }
-        }
-    })
-}
-
-fn verus_script(entry: &str, ok: bool) -> String {
-    let out = verus_report(entry, ok);
-    let exit = if ok { 0 } else { 1 };
-    format!("cat <<'OUT'\n{out}\nOUT\nexit {exit}")
-}
-
-fn lemmascript_script(entry: &str, ok: bool) -> String {
-    if !ok {
-        return "case \"$1\" in\n\
-         --elaborate)\n\
-           printf '%s\\n' '{\"result\":\"proof_failed\",\"detail\":\"unsolved goals\"}'\n\
-           exit 1\n\
-         ;;\n\
-         esac"
-            .to_string();
-    }
-    let check_reply = json!({
-        "result": "checked",
-        "detail": null,
-        "theorem": {
-            "name": format!("{entry}.spec"),
-            "statement": "∀ total, 0 ≤ total → …",
-            "axioms": ["propext", "Classical.choice", "Quot.sound"]
-        }
-    });
-    format!(
-        "file=\"$2\"; olean=\"${{2%.ts}}.proof.olean\"\n\
-         case \"$1\" in\n\
-         --elaborate)\n\
-           printf 'olean' > \"$olean\"\n\
-           printf '%s\\n' '{{\"result\":\"ok\",\"detail\":null}}'\n\
-           exit 0\n\
-         ;;\n\
-         --check)\n\
-           cat <<'OUT'\n{check_reply}\nOUT\n\
-           exit 0\n\
-         ;;\n\
-         esac"
-    )
-}
-
 #[derive(Clone, Copy)]
 enum Lang {
     Rust,
@@ -227,10 +155,41 @@ impl Lang {
         }
     }
 
-    fn ci_command(self) -> &'static str {
+    fn ci_command(self, query_rel: &str) -> String {
         match self {
-            Self::Rust => "formal-method-core run-checks --adapter verus",
-            Self::TypeScript => "formal-method-core run-checks --adapter lemmascript",
+            Self::Rust => format!("verus --crate-type=lib --no-cheating {query_rel}"),
+            Self::TypeScript => format!("lsc check --backend=lean {query_rel}"),
+        }
+    }
+
+    /// 偽の検証器の本文。`ok` は証明の成否。
+    fn fake_tool(self, entry: &str, ok: bool) -> String {
+        match (self, ok) {
+            (Self::Rust, _) => verus_reply(&report(&[(entry, ok)]), "", i32::from(!ok)),
+            (Self::TypeScript, true) => {
+                let theorem = checked(&format!("{entry}.spec"), &["propext"]);
+                steps(&elaborated(), &lemmascript_reply(&theorem, 0))
+            }
+            (Self::TypeScript, false) => {
+                let failed = json!({ "result": "proof_failed", "detail": "unsolved goals" });
+                steps(&lemmascript_reply(&failed, 1), "exit 1")
+            }
+        }
+    }
+
+    fn sample(self, name: &str, entry: &'static str) -> Sample {
+        let (folder, ext) = match self {
+            Self::Rust => ("rust", "rs"),
+            Self::TypeScript => ("typescript", "ts"),
+        };
+        Sample {
+            query_rel: format!("src/{name}.{ext}"),
+            source: fixture(&format!("{folder}/{name}.{ext}")),
+            proof: matches!(self, Self::TypeScript).then(|| {
+                let file = format!("{name}.proof.lean");
+                (format!("src/{file}"), fixture(&format!("{folder}/{file}")))
+            }),
+            entry,
         }
     }
 
@@ -242,14 +201,16 @@ impl Lang {
     }
 }
 
-fn setup_scenario_dir(
-    name: &str,
-    lang: Lang,
-    query_rel: &str,
-    source: &str,
-    proof_opt: Option<(&str, &str)>,
-    entry_symbol: &str,
-) -> (PathBuf, String) {
+/// 固定サンプルの 1 組。
+struct Sample {
+    query_rel: String,
+    source: String,
+    proof: Option<(String, String)>,
+    entry: &'static str,
+}
+
+fn setup_scenario_dir(name: &str, lang: Lang, sample: &Sample) -> (PathBuf, String) {
+    let (query_rel, source) = (sample.query_rel.as_str(), sample.source.as_str());
     let dir = temp_path(name);
     fs::create_dir_all(dir.join("out/models")).unwrap();
     fs::create_dir_all(dir.join(query_rel).parent().unwrap()).unwrap();
@@ -259,11 +220,11 @@ fn setup_scenario_dir(
     let mut code_target = json!({
         "language": lang.language_name(),
         "source_files": [{ "ref": query_rel, "digest": sha256_bytes(source.as_bytes()) }],
-        "entry_symbol": entry_symbol,
+        "entry_symbol": sample.entry,
         "allowed_assumptions": [],
-        "ci_command": lang.ci_command()
+        "ci_command": lang.ci_command(query_rel)
     });
-    if let Some((proof_rel, proof_text)) = proof_opt {
+    if let Some((proof_rel, proof_text)) = &sample.proof {
         fs::write(dir.join(proof_rel), proof_text).unwrap();
         input_refs.push(proof_rel.to_string());
         code_target["spec_files"] =
@@ -424,68 +385,28 @@ fn run_checks_with_envs(dir: &Path, envs: &Envs) -> Value {
     )
 }
 
+/// 承認済みの計画を流し、`run-checks` の出力を返す。`real` が無ければ、`ok` で終わる偽の検証器を使う。
+fn prove(lang: Lang, real: Option<&RealImage>, dir: &Path, entry: &str, ok: bool) -> Value {
+    match real {
+        Some(rt) => run_checks_with_envs(dir, &rt.envs),
+        None => run_checks_with_envs(dir, &fake_runtime(lang, dir, entry, ok).envs()),
+    }
+}
+
+fn fake_runtime(lang: Lang, dir: &Path, entry: &str, ok: bool) -> Runtime {
+    let script = lang.fake_tool(entry, ok);
+    Runtime::of(&dir.join("rt"), &[(lang.adapter(), script.as_str())])
+}
+
 fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
-    let (
-        buggy_rel,
-        buggy_src,
-        buggy_proof,
-        fixed_rel,
-        fixed_src,
-        fixed_proof,
-        checkout_fixed_rel,
-        checkout_fixed_src,
-        checkout_fixed_proof,
-        checkout_reg_rel,
-        checkout_reg_src,
-        checkout_reg_proof,
-        shipping_entry,
-        checkout_entry,
-    ) = match lang {
-        Lang::Rust => (
-            "src/shipping_buggy.rs",
-            fixture("rust/shipping_buggy.rs"),
-            None,
-            "src/shipping_fixed.rs",
-            fixture("rust/shipping_fixed.rs"),
-            None,
-            "src/checkout_fixed.rs",
-            fixture("rust/checkout_fixed.rs"),
-            None,
-            "src/checkout_regressed.rs",
-            fixture("rust/checkout_regressed.rs"),
-            None,
-            "calc_shipping",
-            "checkout_shipping",
-        ),
-        Lang::TypeScript => (
-            "src/shipping_buggy.ts",
-            fixture("typescript/shipping_buggy.ts"),
-            Some((
-                "src/shipping_buggy.proof.lean",
-                fixture("typescript/shipping_buggy.proof.lean"),
-            )),
-            "src/shipping_fixed.ts",
-            fixture("typescript/shipping_fixed.ts"),
-            Some((
-                "src/shipping_fixed.proof.lean",
-                fixture("typescript/shipping_fixed.proof.lean"),
-            )),
-            "src/checkout_fixed.ts",
-            fixture("typescript/checkout_fixed.ts"),
-            Some((
-                "src/checkout_fixed.proof.lean",
-                fixture("typescript/checkout_fixed.proof.lean"),
-            )),
-            "src/checkout_regressed.ts",
-            fixture("typescript/checkout_regressed.ts"),
-            Some((
-                "src/checkout_regressed.proof.lean",
-                fixture("typescript/checkout_regressed.proof.lean"),
-            )),
-            "calcShipping",
-            "checkoutShipping",
-        ),
+    let (shipping, checkout) = match lang {
+        Lang::Rust => ("calc_shipping", "checkout_shipping"),
+        Lang::TypeScript => ("calcShipping", "checkoutShipping"),
     };
+    let buggy = lang.sample("shipping_buggy", shipping);
+    let fixed = lang.sample("shipping_fixed", shipping);
+    let checkout_fixed = lang.sample("checkout_fixed", checkout);
+    let regressed = lang.sample("checkout_regressed", checkout);
 
     let real_rt = if use_real_container {
         let Some(rt) = real_image(lang.adapter()) else {
@@ -517,14 +438,8 @@ fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
     assert_eq!(sel["reason_code"], json!(lang.reason_code()));
 
     // 1a. 計画承認前（out/approval.json 無し）では run-checks が fail-closed で拒否する
-    let (buggy_dir, buggy_plan_digest) = setup_scenario_dir(
-        &format!("{prefix}-buggy"),
-        lang,
-        buggy_rel,
-        &buggy_src,
-        buggy_proof.as_ref().map(|(p, s)| (*p, s.as_str())),
-        shipping_entry,
-    );
+    let (buggy_dir, buggy_plan_digest) =
+        setup_scenario_dir(&format!("{prefix}-buggy"), lang, &buggy);
     let err = call_refusal(
         "run-checks",
         &json!({ "state_dir": buggy_dir.to_string_lossy() }),
@@ -539,49 +454,23 @@ fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
     approve_plan(&buggy_dir);
 
     // 1b. 既存コード（境界誤り > 50）に対する証明失敗（proof_failed）
-    let buggy_check = if let Some(rt) = &real_rt {
-        run_checks_with_envs(&buggy_dir, &rt.envs);
-        read_check_payload(&buggy_dir)
-    } else {
-        let script = match lang {
-            Lang::Rust => verus_script(shipping_entry, false),
-            Lang::TypeScript => lemmascript_script(shipping_entry, false),
-        };
-        let rt = Runtime::of(&buggy_dir.join("rt"), &[(lang.adapter(), script.as_str())]);
-        run_checks_with_envs(&buggy_dir, &rt.envs());
-        read_check_payload(&buggy_dir)
-    };
+    prove(lang, real_rt.as_ref(), &buggy_dir, buggy.entry, false);
+    let buggy_check = read_check_payload(&buggy_dir);
     assert_eq!(buggy_check["verdict"], json!("実行失敗"));
     assert_eq!(buggy_check["proof"]["result"], json!("proof_failed"));
 
-    // 1c. 境界修正後（>= 50）の単体証明通過 + 2. 呼び出し元の仕様抜け（callsite 不成立）検出
-    let (fixed_dir, fixed_plan_digest) = setup_scenario_dir(
-        &format!("{prefix}-fixed"),
-        lang,
-        fixed_rel,
-        &fixed_src,
-        fixed_proof.as_ref().map(|(p, s)| (*p, s.as_str())),
-        shipping_entry,
-    );
+    // 1c. 境界修正後（>= 50）の単体証明通過 + 2. callsite 不成立の差し戻し
+    let (fixed_dir, fixed_plan_digest) =
+        setup_scenario_dir(&format!("{prefix}-fixed"), lang, &fixed);
     write_pre_plan_reviews(&fixed_dir, &fixed_plan_digest);
     approve_plan(&fixed_dir);
 
-    let fixed_check = if let Some(rt) = &real_rt {
-        run_checks_with_envs(&fixed_dir, &rt.envs);
-        read_check_payload(&fixed_dir)
-    } else {
-        let script = match lang {
-            Lang::Rust => verus_script(shipping_entry, true),
-            Lang::TypeScript => lemmascript_script(shipping_entry, true),
-        };
-        let rt = Runtime::of(&fixed_dir.join("rt"), &[(lang.adapter(), script.as_str())]);
-        run_checks_with_envs(&fixed_dir, &rt.envs());
-        read_check_payload(&fixed_dir)
-    };
+    prove(lang, real_rt.as_ref(), &fixed_dir, fixed.entry, true);
+    let fixed_check = read_check_payload(&fixed_dir);
     assert_eq!(fixed_check["verdict"], json!("成功"));
     assert_eq!(fixed_check["proof"]["result"], json!("proved"));
 
-    // callsite 観点で呼び出し元の仕様抜け（値引き前金額渡し）を検出 → return_to: inventory、assurance_level: unverified
+    // callsite 観点の不成立（呼び出し元の値引き前金額渡し。レビューの結果は固定値）→ return_to: inventory、assurance_level: unverified
     let (caller_rel, caller_src, expected_call) = match lang {
         Lang::Rust => (
             "rust/checkout_caller_buggy.rs",
@@ -629,32 +518,19 @@ fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
     assert_eq!(callsite_meaning["return_to"]["stage"], json!("inventory"));
 
     // 2b. 仕様更新・再承認後の呼び出し元込み修正版（checkout_fixed）で再証明 + 2 段階・異系統 2 モデル全通過
-    let (checkout_dir, checkout_plan_digest) = setup_scenario_dir(
-        &format!("{prefix}-checkout-fixed"),
-        lang,
-        checkout_fixed_rel,
-        &checkout_fixed_src,
-        checkout_fixed_proof.as_ref().map(|(p, s)| (*p, s.as_str())),
-        checkout_entry,
-    );
+    let (checkout_dir, checkout_plan_digest) =
+        setup_scenario_dir(&format!("{prefix}-checkout-fixed"), lang, &checkout_fixed);
     write_pre_plan_reviews(&checkout_dir, &checkout_plan_digest);
     approve_plan(&checkout_dir);
 
-    let checkout_check = if let Some(rt) = &real_rt {
-        run_checks_with_envs(&checkout_dir, &rt.envs);
-        read_check_payload(&checkout_dir)
-    } else {
-        let script = match lang {
-            Lang::Rust => verus_script(checkout_entry, true),
-            Lang::TypeScript => lemmascript_script(checkout_entry, true),
-        };
-        let rt = Runtime::of(
-            &checkout_dir.join("rt"),
-            &[(lang.adapter(), script.as_str())],
-        );
-        run_checks_with_envs(&checkout_dir, &rt.envs());
-        read_check_payload(&checkout_dir)
-    };
+    prove(
+        lang,
+        real_rt.as_ref(),
+        &checkout_dir,
+        checkout_fixed.entry,
+        true,
+    );
+    let checkout_check = read_check_payload(&checkout_dir);
     assert_eq!(checkout_check["verdict"], json!("成功"));
     assert_eq!(checkout_check["proof"]["result"], json!("proved"));
 
@@ -731,7 +607,7 @@ fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
     // 4. 最終結果の 4 区分報告と ContractResult スキーマ適合・render 出力確認
     let result_payload = json!({
         "status": agg_ok["status"],
-        "verified_scope": { "files": [checkout_fixed_rel], "property_ids": ["p1"] },
+        "verified_scope": { "files": [checkout_fixed.query_rel], "property_ids": ["p1"] },
         "properties": [{
             "id": "p1",
             "verdict": agg_ok["properties"][0]["verdict"],
@@ -770,30 +646,36 @@ fn run_full_p6_scenario(lang: Lang, prefix: &str, use_real_container: bool) {
     assert!(md.contains("前提"), "{md}");
     assert!(md.contains("範囲外"), "{md}");
 
-    // 3. CI 組み込み後の意図的な回帰（値引き前金額に戻す）で証明検査が落ち、aggregate も停止・unverified になる
-    let (reg_dir, reg_plan_digest) = setup_scenario_dir(
-        &format!("{prefix}-regressed"),
-        lang,
-        checkout_reg_rel,
-        &checkout_reg_src,
-        checkout_reg_proof.as_ref().map(|(p, s)| (*p, s.as_str())),
-        checkout_entry,
-    );
+    // 3a. 承認済みの計画のまま本文だけが回帰版に変わると、証明を始めず、前の成功の記録も残さない
+    fs::write(
+        checkout_dir.join(&checkout_fixed.query_rel),
+        &regressed.source,
+    )
+    .unwrap();
+    let changed = match &real_rt {
+        Some(rt) => run_checks_with_envs(&checkout_dir, &rt.envs),
+        None => {
+            let rt = fake_runtime(lang, &checkout_dir, checkout, true);
+            let before = rt.starts().len();
+            assert_ne!(before, 0, "修正版の証明の起動が跡に残っているべき");
+            let out = run_checks_with_envs(&checkout_dir, &rt.envs());
+            assert_eq!(rt.starts().len(), before, "コンテナを起動した: {out}");
+            out
+        }
+    };
+    let reason = changed["skipped"][0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("digest"), "{changed}");
+    assert_eq!(changed["executed"], json!([]), "{changed}");
+    assert!(!checkout_dir.join("out/checks/c-code.json").exists());
+
+    // 3b. 回帰版を新しい run で承認し直しても証明が通らず、aggregate は停止・unverified になる
+    let (reg_dir, reg_plan_digest) =
+        setup_scenario_dir(&format!("{prefix}-regressed"), lang, &regressed);
     write_pre_plan_reviews(&reg_dir, &reg_plan_digest);
     approve_plan(&reg_dir);
 
-    let reg_check = if let Some(rt) = &real_rt {
-        run_checks_with_envs(&reg_dir, &rt.envs);
-        read_check_payload(&reg_dir)
-    } else {
-        let script = match lang {
-            Lang::Rust => verus_script(checkout_entry, false),
-            Lang::TypeScript => lemmascript_script(checkout_entry, false),
-        };
-        let rt = Runtime::of(&reg_dir.join("rt"), &[(lang.adapter(), script.as_str())]);
-        run_checks_with_envs(&reg_dir, &rt.envs());
-        read_check_payload(&reg_dir)
-    };
+    prove(lang, real_rt.as_ref(), &reg_dir, regressed.entry, false);
+    let reg_check = read_check_payload(&reg_dir);
     assert_eq!(reg_check["verdict"], json!("実行失敗"));
     assert_eq!(reg_check["proof"]["result"], json!("proof_failed"));
 

@@ -15,12 +15,15 @@ import { driveToStop, setup } from './helpers/loom-run.mjs'
 const ROOT = path.resolve(import.meta.dirname, '..')
 const FIXTURES = path.join(ROOT, 'plugins/loom/crates/formal-method-core/tests/fixtures/code-verification')
 
+const CI_COMMAND = 'lsc check --backend=lean src/checkout.ts'
+const PROVED = 'p1: 値引き後金額（subtotal - discount）が 50 ドル以上で送料無料、50 ドル未満で送料 5 ドル'
+
 const sha256 = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`
 
 // 固定サンプルの TypeScript 関数を単純な JS 評価で確認（discount = 0 の単体テストは回帰版でも通ることを実演）
 function evalTsCheckout(filePath) {
   const src = readFileSync(filePath, 'utf8')
-    .replace(/^export\s+/m, '')
+    .replace(/^export\s+/gm, '')
     .replace(/:\s*number/g, '')
   return new Function(`${src}\nreturn checkoutShipping;`)()
 }
@@ -94,8 +97,8 @@ test('P6 回帰ブロック: discount=0 の単体テストは通る回帰でも�
     targetPath: regPath,
     status: '停止',
     assurance_level: 'unverified',
-    proved: ['回帰版なので proved に載せてはいけない'],
-    ci_command: 'formal-method-core run-checks --adapter lemmascript',
+    proved: [PROVED],
+    ci_command: CI_COMMAND,
   })
   const end = driveToStop(s)
   assert.equal(end.stop, 'complete', JSON.stringify(end))
@@ -103,7 +106,7 @@ test('P6 回帰ブロック: discount=0 の単体テストは通る回帰でも�
   assert.deepEqual(end.report.report_quadrants.proved, [])
   assert.ok(end.report.report_quadrants.tested.some((x) => x.includes('単体テスト')))
   assert.ok(end.report.report_quadrants.out_of_scope.includes('画面描画・通貨換算レート取得'))
-  assert.equal(end.report.disclosures.some((x) => x.includes('run-checks --adapter lemmascript')), false)
+  assert.equal(end.report.disclosures.some((x) => x.includes(CI_COMMAND)), false)
   const st = readContract(s.state, KIND.LOOM_STATUS)
   assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
 })
@@ -120,16 +123,16 @@ test('P6 修正・再証明後: 修正版（checkout_fixed.ts）で 4 区分報�
     targetPath: fixedPath,
     status: '完了',
     assurance_level: 'independently_reviewed_proof',
-    proved: ['値引き後金額（subtotal - discount）が 50 ドル以上で送料無料、50 ドル未満で送料 5 ドル'],
-    ci_command: 'formal-method-core run-checks --adapter lemmascript',
+    proved: [PROVED],
+    ci_command: CI_COMMAND,
   })
   const end = driveToStop(s)
   assert.equal(end.stop, 'complete', JSON.stringify(end))
   assert.equal(end.report.assurance_level, 'independently_reviewed_proof')
-  assert.deepEqual(end.report.report_quadrants.proved, ['run-fixed: p1'])
+  assert.deepEqual(end.report.report_quadrants.proved, [`run-fixed: ${PROVED}`])
   assert.ok(end.report.report_quadrants.assumptions.includes('discount <= subtotal（事前条件）'))
   assert.ok(end.report.report_quadrants.out_of_scope.includes('画面描画・通貨換算レート取得'))
-  assert.ok(end.report.disclosures.some((x) => x.includes('formal-method-core run-checks --adapter lemmascript')))
+  assert.ok(end.report.disclosures.some((x) => x.includes(CI_COMMAND)))
   const st = readContract(s.state, KIND.LOOM_STATUS)
   assert.deepEqual(st.report, end.report)
   assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
@@ -143,8 +146,8 @@ test('P6 証明後の回帰検知: 証明完了後に対象ファイルを回帰
     targetPath: workingFile,
     status: '完了',
     assurance_level: 'independently_reviewed_proof',
-    proved: ['古い証明は対象変更後に無効化されるべき'],
-    ci_command: 'formal-method-core run-checks --adapter lemmascript',
+    proved: [PROVED],
+    ci_command: CI_COMMAND,
   })
   // 証明後に意図的な回帰を混入する
   writeFileSync(workingFile, readFileSync(path.join(FIXTURES, 'typescript/checkout_regressed.ts'), 'utf8'))
@@ -153,6 +156,6 @@ test('P6 証明後の回帰検知: 証明完了後に対象ファイルを回帰
   assert.equal(end.stop, 'complete', JSON.stringify(end))
   assert.equal(end.report.assurance_level, 'unverified')
   assert.deepEqual(end.report.report_quadrants.proved, [])
-  assert.equal(end.report.disclosures.some((x) => x.includes('run-checks --adapter lemmascript')), false)
+  assert.equal(end.report.disclosures.some((x) => x.includes(CI_COMMAND)), false)
   assert.ok(end.report.disclosures.some((x) => x.includes('fm-run run-stale の結果を使わない')))
 })

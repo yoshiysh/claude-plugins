@@ -94,16 +94,6 @@ echo '{"adapter":"lemmascript"}' | formal-method-core prepare-image
 | `verus` | fm-run の `verus` のモデル | 測っていない（Verus の配布物は圧縮で約 40 MB。ほかに Rust の image を取得する） | 約 4 GB |
 | `lemmascript` | fm-run の `lemmascript` のモデル | 測っていない（Lean の配布物が約 0.6 GB。ほかに Node の image、npm の依存、Mathlib などのソースを取得する。image は 4.61 GB。Lean のライブラリをソースから作り、4 CPU の amd64 で、Lean の取得を除いて約 12 分） | 約 21 GB |
 
-### 実コード直接検証（Verus / LemmaScript）
-
-`fm-run` と `loom:router` は、Rust（`verus`）および TypeScript（`lemmascript` → Lean 4）のソースコードに直接記述した事前・事後条件（`code_contract`）をコンテナ隔離で証明できます（手順の正本: [references/code-contract.md](references/code-contract.md)、設計正本: [verification-split.md](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#実コード直接検証572)）。
-
-- **標準経路（計画承認＋2 段階独立レビュー）**: `implement --annotate-only true` で仕様・具体例・型/事前事後条件の注釈だけを先に作成し、`fm-run` の `pre_plan` 独立レビューと利用者承認（`formal-method-core approve-plan` が `out/approval.json` へ計画指紋付きで記録）を経てから本体修正・証明へ進みます。`formal-method-core run-checks` は未承認の計画を機械的に拒みます。証明後は作成側と異なる 2 系統以上のモデルで `fidelity`・`callsite`（呼び出し元の仕様抜け）を独立確認します。
-- **軽量パスとの区別**: 利用者が独立レビューと承認の省略を明示的に許可した場合（依頼の `code_verification.review_policy.lightweight_unreviewed: true`）に限り軽量パスを実行でき、結果および `render` / `loom` 報告で `unreviewed_tool_proof` として独立レビュー済み証明（`independently_reviewed_proof`）と厳格に区別します。
-- **CI 組み込みと 4 区分報告**: 固定した goal が求めるときのみ CI 設定へ組み込み、それ以外では独立レビュー通過後の `code_target.ci_command` を報告へ組み込み候補として開示します（計画のみ・証明のみの依頼ではソース本体や CI を変えません）。最終報告（`report.md` および `out/loom/status.json` の `report`）は「数学的に証明できた範囲」「テスト／E2E で確認した範囲」「証明の前提（Assumptions）」「仕様の範囲外（Out of Scope）」の 4 区分を出力します。
-- **対応範囲と非対象**: 初期対応は Rust（単一ファイル）と TypeScript（`containers/lemmascript/subset.mjs` が受ける単一ファイルの構文範囲）です。C / C#（Pulse 等）や非対応構文は初期スコープ外で、未対応言語は `unsupported-code-language`（`未実行`）、非対応構文は `unsupported_syntax` として fail-closed に扱います。
-- **固定サンプルの通し検証**: 送料計算（境界誤り `>` vs `>=` とクーポン値引き前金額を渡す呼び出し元抜け）の固定サンプルは `crates/formal-method-core/tests/fixtures/code-verification/` にあり、`cargo test --manifest-path crates/formal-method-core/Cargo.toml --test p6_code_verification_e2e`（偽コンテナ）および `make test-verus`・`make test-lemmascript`（実コンテナ）で再現できます。
-
 実行環境は、PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。plugin の更新で材料が変わると、前の image は使われないので作り直してください。
 
 一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir は、実行環境に共有されている必要があります。`TMPDIR` が共有されていないと、実行の記録を受け取れず、道具は毎回「始まらなかった」になります。state dir が共有されていないと、道具が検査の入力を読めません。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
@@ -129,6 +119,18 @@ node <plugin root>/skills/audit/scripts/audit-cli.mjs candidates --target <任�
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
+
+### 実コード直接検証（Verus / LemmaScript）
+
+`fm-run` と `loom:router` は、Rust（`verus`）および TypeScript（`lemmascript` → Lean 4）のソースコードに直接記述した事前・事後条件（`code_contract`）をコンテナ隔離で証明できます（手順の正本: [references/code-contract.md](references/code-contract.md)、設計正本: [verification-split.md](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#実コード直接検証572)）。
+
+- **標準経路（計画承認＋2 段階独立レビュー）**: `implement --annotate-only true` で仕様・具体例・型/事前事後条件の注釈だけを先に作成し、`fm-run` の `pre_plan` 独立レビューと利用者承認（`formal-method-core approve-plan` が `out/approval.json` へ計画指紋付きで記録）を経てから本体を修正します。本体を書くと対象の指紋が変わり前の承認は効かないので、新しい run で `pre_plan` 独立レビューと利用者承認をもう一度経てから証明します（対象が 1 つも変わっていなければ、前の run の続きから証明します）。`formal-method-core run-checks` は未承認の計画を機械的に拒みます。証明後は作成側と異なる 2 系統以上のモデルで `fidelity`・`callsite`（呼び出し元の仕様抜け）を独立確認します。
+- **軽量パスとの区別**: 利用者が独立レビューと承認の省略を明示的に許可した場合（依頼の `code_verification.review_policy.lightweight_unreviewed: true`）に限り軽量パスを実行でき、結果および `render` / `loom` 報告で `unreviewed_tool_proof` として独立レビュー済み証明（`independently_reviewed_proof`）と厳格に区別します。
+- **CI 組み込みと 4 区分報告**: 固定した goal が求めるときのみ CI 設定へ組み込み、それ以外では独立レビュー通過後の `code_target.ci_command` を報告へ組み込み候補として開示します（計画のみ・証明のみの依頼ではソース本体や CI を変えません）。最終報告（`report.md` および `out/loom/status.json` の `report`）は「数学的に証明できた範囲」「テスト／E2E で確認した範囲」「証明の前提（Assumptions）」「仕様の範囲外（Out of Scope）」の 4 区分を出力します。
+- **対応範囲と非対象**: 初期対応は Rust（単一ファイル）と TypeScript（`containers/lemmascript/subset.mjs` が受ける単一ファイルの構文範囲）です。C / C#（Pulse 等）や非対応構文は初期スコープ外で、未対応言語は `unsupported-code-language`（`未実行`）、非対応構文は `unsupported_syntax` として fail-closed に扱います。
+- **固定サンプルの通し検証**: 送料計算（境界誤り `>` vs `>=` と、クーポン値引き前金額を渡す呼び出し元抜け）の固定サンプルは `crates/formal-method-core/tests/fixtures/code-verification/` にあります。確かめるのは、承認のゲート・差し戻し・4 区分の集約と、証明の成否です。`callsite` のレビュー結果はテストが固定値で与えるので、レビュアーが呼び出し元抜けを見つけることは確かめません。
+  - 偽コンテナ（証明の成否もテストが決める）: plugin ルートで `cargo test --manifest-path crates/formal-method-core/Cargo.toml --test p6_code_verification_e2e`
+  - 実コンテナ（検証器が証明の成否を決める）: このリポジトリの直下で `make test-verus`・`make test-lemmascript`（install した plugin の写しには `Makefile` が無い）
 
 ### Goal の Lean 検証器
 
