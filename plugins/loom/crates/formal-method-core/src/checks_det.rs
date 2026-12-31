@@ -4,6 +4,7 @@
 use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::missing_checks::{DETECTION_UNCONFIRMED, MissingCheck, PlanRecords};
+use crate::report_quadrants;
 use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::types;
@@ -394,6 +395,7 @@ fn compare_with_plan(
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 /// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
+/// 4 区分は、残った保証水準と状態空間から導く。
 /// 渡された保証水準は、完了し、全ての性質が検証済みで、sanity と変異のほかの検査が全て証明した run だけに残す。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
@@ -514,6 +516,9 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             "unverified".to_string()
         }
     });
+    let report_quadrants = assurance_level.as_deref().and_then(|level| {
+        report_quadrants::derive(Path::new(&parsed.state_dir), level, &prop_outputs).ok()
+    });
 
     Ok(json!({
         "status": status,
@@ -526,6 +531,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
         "verifiability": diagnosed.map(|d| d.listed),
         "assurance_level": assurance_level,
+        "report_quadrants": report_quadrants,
     }))
 }
 
@@ -546,6 +552,58 @@ fn return_to_line(item: &Value) -> Option<String> {
     let stage = rt.get("stage").and_then(Value::as_str).unwrap_or("");
     let rerun = rt.get("rerun").and_then(Value::as_str).unwrap_or("");
     Some(format!("  - 直す段: {stage}。{rerun}"))
+}
+
+/// 保証水準の表示用ラベル。軽量パス（未レビュー証明）を独立レビュー済み証明と厳格に区別する。
+fn assurance_level_label(level: &str) -> &'static str {
+    match level {
+        "independently_reviewed_proof" => "独立レビュー済み証明（independently_reviewed_proof）",
+        "unreviewed_tool_proof" => {
+            "軽量パス・未レビュー証明（unreviewed_tool_proof。独立レビュー未経由のため本証明と区別）"
+        }
+        "tested_only" => "テスト確認のみ（tested_only）",
+        "unverified" => "未検証（unverified）",
+        _ => "未検証（unverified）",
+    }
+}
+
+/// 4 区分レポート（`result.report_quadrants`）の Markdown 節を組み立てる。
+fn render_quadrants_section(r: &Value) -> Result<Vec<String>, InputError> {
+    let Some(q) = r.get("report_quadrants") else {
+        return Ok(Vec::new());
+    };
+    if q.is_null() {
+        return Ok(Vec::new());
+    }
+    let problems = crate::contract::validate_against_def("ReportQuadrants", q);
+    if !problems.is_empty() {
+        return Err(InputError::new(format!(
+            "result.report_quadrants がスキーマに合わない: {}",
+            problems.join("; ")
+        )));
+    }
+    let parsed: types::ReportQuadrants = types::parse(q.clone())?;
+    report_quadrants::check_proved(r, &parsed)?;
+    let mut out = vec![String::new(), "## 4 区分報告".into()];
+    let sections: [(&str, &[String]); 4] = [
+        ("### 数学的に証明できた範囲", &parsed.proved),
+        ("### テスト／E2E で確認した範囲", &parsed.tested),
+        ("### 証明の前提（Assumptions）", &parsed.assumptions),
+        ("### 仕様の範囲外（Out of Scope）", &parsed.out_of_scope),
+    ];
+    for (heading, items) in sections {
+        out.push(String::new());
+        out.push(heading.into());
+        out.push(String::new());
+        if items.is_empty() {
+            out.push("（なし）".into());
+        } else {
+            for item in items {
+                out.push(format!("- {item}"));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `render` サブコマンド（`scripts/lib/render.mjs` の Rust 移植、SP-FORMALMETHOD-003・AC-21）。
@@ -569,10 +627,20 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
         "# formal-method の結果".into(),
         String::new(),
         format!("状態: {status}"),
-        String::new(),
-        "## 性質".into(),
-        String::new(),
     ];
+    if let Some(level_val) = r.get("assurance_level")
+        && !level_val.is_null()
+    {
+        let level = level_val
+            .as_str()
+            .ok_or_else(|| InputError::new("result.assurance_level が文字列でない"))?;
+        schema::check_enum("ProofAssuranceLevel", level)?;
+        lines.push(format!("保証水準: {}", assurance_level_label(level)));
+    }
+    lines.extend(render_quadrants_section(r)?);
+    lines.push(String::new());
+    lines.push("## 性質".into());
+    lines.push(String::new());
     if props.is_empty() {
         lines.push("（必要な性質は無い）".into());
     }

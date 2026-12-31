@@ -117,6 +117,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `readAttached(stateDir, kind, name) → { path, text }` | `kind` の契約の `files` に挙がった添付を、symlink を通らない通常のファイルで中身の指紋が契約の `hash` と等しいときだけ返す。契約が無い、添付を持たない種類、挙がっていない名前、指紋の不一致は `LedgerError`（下の「添付」） |
 | `readLog(stateDir) → [row]` | 判断ログを読み、打ち消された行に `retracted_by` を付けて返す。行の `stage` は書いた手がかりの段（平らなら null）。人が読む写しで、ledger の外の scripts は参照しない（INV-4。下の「不変条件の静的な検査」） |
 | `readFindings(stateDir) → [{ stage, file, data }]` | 全ての指摘の記録（下の「指摘の契約」） |
+| `readFmRuns(stateDir) → [{ run_id, result, changed_targets, is_code, ci_commands, allowed_assumptions }]` | 黒板の `out/fm-run/<run_id>/` の契約の payload から報告に要る分を読む。`result` は無ければ null。`changed_targets` は検証した後に変わったか消えた対象の path（`manifest.json` が無ければ null）。`is_code` は、モデルが実コードの対象（`code_target`）を持つか、依頼が `code_verification` を持つか。別の run が `previous` に指す run と、どちらの契約も無いディレクトリは返さない。`out/fm-run` から先の path のどこかが symlink のとき、読めないとき、形が違うときは `LedgerError` |
 | `readTodo(stateDir) → object \| null` | 今の run の todo（下の「todo の契約」） |
 | `readRun(記録の場所)`・`listRuns(repo, { ref, env })`・`scanRuns(repo, { ref, env })`・`readParentRef(stateDir, { self })`・`readSelfRun(stateDir, owner)`・`runsParent(repo, { ref, env })`・`runRepoOf(raw, { flag })` | run の記録・run の一覧・読めない記録も返す一覧・親の参照・自分の束縛・共通の親・記録のための repo の照合（下の「run の記録（P2）」） |
 | `inputTexts(stateDir) → string[]` | 引用の照合元の文: `TRIAGE` の `sources` が指すファイルの本文と、`GOAL` の `goalQuotes`（`GOAL` が無ければ足さない）。`TRIAGE` が無い、ファイルが無い、控えた `sha256` と違うときは `LedgerError`（triage の `init` からやり直す） |

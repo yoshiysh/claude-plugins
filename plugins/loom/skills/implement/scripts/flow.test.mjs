@@ -473,3 +473,29 @@ test('設計の写し: 役の入力の design・architecture・depends[].design 
   assert.notEqual(seen2[0].code, 0)
   assert.match(seen2[0].error, /指紋/)
 })
+
+test('annotate-only: 担当に届き、書き終えても complete にならず、切り替えると差し戻しに数えず全単位を書き直す', async (t) => {
+  const s = setup(t, { args: ['--annotate-only', 'true'] })
+  const seen = []
+  const implement = ({ task, inputs, writeRepo }) => {
+    seen.push([task.id, inputs.annotate_only])
+    for (const rel of inputs.paths) writeRepo(rel, `// ${task.id} ${inputs.annotate_only}\n`)
+    return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+  }
+  const { stop } = await s.drive({ implement })
+  assert.deepEqual([stop.stop, stop.cause], ['blocked', 'annotate_only'], JSON.stringify(stop))
+  assert.equal(readContract(s.state, KIND.IMPLEMENT_STATUS).stopped.cause, 'annotate_only')
+  assert.equal(cli('next', '--state', s.state).cause, 'annotate_only')
+
+  assert.equal(cli('config', '--state', s.state, '--annotate-only', 'false').code, 0)
+  assert.equal((await s.drive({ implement })).stop.stop, 'complete')
+  assert.deepEqual(seen, [['U1', true], ['U2', true], ['U1', false], ['U2', false]])
+  assert.deepEqual(readContract(s.state, KIND.IMPLEMENT_STATUS).units.map((u) => u.rounds), [0, 0])
+})
+
+test('annotate-only: 真偽値でない値と、開いている呼び出しの途中の切り替えを拒む', (t) => {
+  assert.equal(setup(t, { args: ['--annotate-only', 'yes'] }).r.code, 2)
+  const s = setup(t)
+  assert.equal(cli('next', '--state', s.state).step, 'implement')
+  assert.equal(cli('config', '--state', s.state, '--annotate-only', 'true').code, 2)
+})

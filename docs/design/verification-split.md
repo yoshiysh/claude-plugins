@@ -857,8 +857,9 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 | 役割 | 実コード直接検証で担うこと | 担わないこと |
 |---|---|---|
-| `implement` | 仕様注釈（`requires`/`ensures` や `//@` コメント）・証明コードの執筆、計画承認後の実装修正、CI への証明検査組み込み（または手順案内） | 検証結果の自己判定、承認前の本体変更 |
-| `verify` | 実装後の固定検査・テスト実行と、実コード証明の結果を 4 区分レポートの `tested` / `proved` へ統合する証拠収集 | 仕様注釈・実装の修正 |
+| `implement` | 仕様注釈（`requires`/`ensures` や `//@` コメント）・証明コードの執筆、計画承認後の実装修正。依頼が CI への組み込みを求めるときは、設計が受け持ちに入れた CI の設定 | 検証結果の自己判定、承認前の本体変更 |
+| `verify` | 実装後の固定検査・テスト実行 | 仕様注釈・実装の修正、証明の結果の集約 |
+| `loom` | 証明・テストの結果を最終報告の 4 区分へまとめること、計画の承認の待ち | 判定の書き換え、CI の設定の変更 |
 | `fm-run` / `formal-method-core` | 性質の手法選定（`select-method`: `code_contract` + 言語 → `verus` / `lemmascript`）、コンテナ隔離での検証器実行、抜け道（未宣言の `admit`/`assume`/`sorry`/`external_body`/公理追加）の機械的拒否、契約検証と 4 区分・保証水準の集約 | 対象ソースコードの変更、ローカル検証器の起動 |
 | `fm-review` / `audit` | 計画承認前（`pre_plan`）と証明後（`post_proof`）の 2 段階独立レビュー、異系統 2 モデル確認、呼び出し元（`callsite`）の仕様抜け・開発者意図との乖離検出 | 作成側と同一モデルでの自己確認、対象の変更 |
 
@@ -892,17 +893,19 @@ image の入口の script は、道具を始める直前に「始めた」記録
     - 契約が弱いことは検査では分からず、`fidelity` 観点が見る。引数の `//@ type n nat` は `n ≥ 0` の前提なので、契約の一部として読む。
     - 2 回目は証明の olean を Lean の形式のまま読むので、読み込みの不具合を突く壊れたファイルまでは防がない。
     - arm64 の image は build していない。
-- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）と `approval_gate`（`$defs/ApprovalGate`: `draft` → `ready_to_prove` → `approved`）、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名は、従来の単一レビュー（`out/reviews/<aspect>.json`）との両立・上書き回避のため `out/reviews/<stage>--<aspect>--<model_family>.json` とする（P4 #576 で確定）。
+- **2 段階・異系統 2 モデルレビューと承認ゲート**: `$defs/ContractPlan.payload` に `review_policy`（`$defs/ReviewPolicy`）を、`$defs/ContractReviews.payload` に `review_stage`（`pre_plan` / `post_proof`）と `model_family` を持たせる。標準観点 `$defs/ReviewAspect` に `callsite` を加える。2 段階・複数系統のレビュー記録の保存ファイル名は、従来の単一レビュー（`out/reviews/<aspect>.json`）との両立・上書き回避のため `out/reviews/<stage>--<aspect>--<model_family>.json` とする（P4 #576 で確定）。
   - 作成側の系統は `review_policy.author_model_family` に置く。計画に残るので、再開した session でも復元できる。系統の値（`$defs/ModelFamily`）は閉じた列挙にし、表記の揺れで同じ系統が別に数えられるのを防ぐ。
   - 系統の数は段階と観点の組ごとに数える（必須の組は `$defs/ReviewPolicy`）。足し合わせると、2 系統が確かめた観点が 1 つも無くても充足に見える。
   - 段 8 の `check-det` は `review_policy_check` を返す。`satisfied` と `missing` はレビューの充足だけ、`assurance_level` は検査の成否との合成を表す（条件は schema の説明）。証明の無い・失敗した run を、レビューの充足だけで証明済みに見せないため。
   - run の保証水準は `aggregate` が決める（条件は `$defs/AggregateOutput` の説明）。`check-det` は渡された検査しか見ないので、止めた性質・記録の無い検査・範囲を限った検査が混じっても気づけない。
   - `status` は、軽量パスでない `review_policy` があれば、記録の足りない組を `problems` に挙げて `reviews` を `missing` にする。`pre_plan` の記録だけで `fresh` になると、再開したとき `post_proof` が飛ばされるため。レビューが成り立つかは見ない。
   - 指紋の合わないレビューは数えない。今の記録で足りていれば、系統を替えて残った古い記録では `stale` にせず、`problems` に示すだけにする。差し戻すと `post_proof` の記録も古くなり、段 5 の後まで作り直せないので、`fm-run` は `pre_plan` の不足だけを見て進む。古い記録は消さない（SP-FORMALMETHOD-014 が従う PR-BPDESIGNEDSKILL-034）。
+  - 利用者の承認は計画に書かず、`approve-plan` が `out/approval.json`（`$defs/PlanApproval`）に計画の指紋と結んで書く。計画に書くと、承認で計画の指紋が変わり、計画を見たレビューが全て古くなる。`run-checks` は、承認が要るのに今の計画の承認が無ければ、検査の記録に触れる前に拒む。要る条件と手順の正本は [code-contract.md](../../plugins/loom/references/code-contract.md#計画の承認)。
+  - 依頼の条件（`$defs/CodeVerification`）は `run-checks` と `approve-plan` が計画とモデルに照らし、依頼が述べない方針には標準の値を求める。計画の役が自分で軽量パスを選ぶか方針を弱めると、独立レビューと承認を利用者の知らないうちに省けるため。
   - `callsite` の不成立とレビューの不足は、`fm-run` が `aggregate` の `confirmations_unresolved` に渡して `完了` を止める。
   - **限界**: `model_family` と `author_model_family` は申告で、実際に動いたモデルとは照らさない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。
-- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせる。単一の純粋関数など規模が小さく低リスクな対象で計画書・独立レビューを省く軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
+- **4 区分レポートと軽量パスの区別**: `$defs/ContractResult.payload` に `report_quadrants`（`proved` / `tested` / `assumptions` / `out_of_scope`）と `assurance_level`（`$defs/ProofAssuranceLevel`）を持たせ、`render`（`report.md`）と `loom` の最終報告（`out/loom/status.json` の `report`）の双方で出力する。`report_quadrants` は `aggregate` が状態空間から導き、`render` は、検証済みでない性質を `proved` に載せた結果を拒む。loom の報告は、検証した後に対象が変わった run を使わない（[報告の形](../../plugins/loom/skills/loom/references/design.md#報告の形334)）。軽量パス（`lightweight_unreviewed: true`）は `unreviewed_tool_proof` として記録し、`independently_reviewed_proof` と混同しない。
 
 ### 段階別の実現範囲（P1〜P6）
 
@@ -913,8 +916,8 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | P1（#573、実装済み） | `core.schema.json` の契約・列挙定義、`methods.rs` の選定、`tools::ALL` による `未実行` 記録、`prepare-image` の未実装拒否、設計・仕様文書 |
 | P2（#574、実装済み） | Verus コンテナと `adapter_verus.rs` / `checks_verus.rs`、抜け道検出、`$defs/CodeTarget` の配置確定（モデルの性質 `code_target` 欄） |
 | P3（#575、実装済み） | LemmaScript・Lean・Lean のライブラリのコンテナと、`adapter_lemmascript.rs` / `lemmascript_run.rs` / `checks_lemmascript.rs`（証明ファイルを受ける入力契約、証明を作る起動と検査する起動の分離、命題と公理の照合）。残る限界は上の「LemmaScript の判定」 |
-| P4（#576、実装済み。`review_policy` を計画に書く役と、利用者の承認を待つ手順は P5 で接続する） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
-| P5（#577） | `implement`・`verify`・`loom` router への承認ゲート・軽量パス区別・CI 組み込み・4 区分報告統合 |
+| P4（#576、実装済み） | `fm-review`・`audit` への `callsite` 観点・2 段階・異系統 2 モデルレビュー統合、保存名規約（`out/reviews/<stage>--<aspect>--<model_family>.json`）確定、`check-det` の `review_policy_check` と `status` による不足の検出、段 4 と段 5 の間の `pre_plan` レビューの手順 |
+| P5（#577、実装済み） | 依頼の `code_verification` と `run-checks`・`approve-plan` による照合、計画の指紋に結んだ承認、`aggregate` の 4 区分の導出と `render` の出力、`implement` の `--annotate-only`、`loom` router・`implement`・`fm-plan`・`fm-run` への承認と軽量パスの統合、loom の報告（`out/loom/status.json` の `report`）の 4 区分・保証水準・CI の候補 |
 | P6（#578） | Rust / TypeScript 固定サンプルでの通し検証と README・設計文書同期 |
 
 ## 移行順序と並存戦略

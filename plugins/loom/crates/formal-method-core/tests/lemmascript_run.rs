@@ -68,6 +68,7 @@ impl Input<'_> {
         fs::write(dir.join(self.query), self.source).unwrap();
         fs::write(dir.join(self.proof_ref()), self.proof).unwrap();
         self.write_model(&dir);
+        common::allow_lightweight(&dir);
         write_contract(&dir, "out/plan.json", "plan", &self.plan());
         dir
     }
@@ -108,7 +109,8 @@ impl Input<'_> {
                 "depends_on": []
             }],
             "sanity": [],
-            "mutations": []
+            "mutations": [],
+            "review_policy": common::lightweight_policy()
         })
     }
 }

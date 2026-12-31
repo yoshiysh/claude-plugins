@@ -823,7 +823,8 @@
             "goals": { "type": "array", "minItems": 1, "items": {} },
             "known_requirements": { "type": "array", "items": {} },
             "scope": { "type": "object" },
-            "time_limit_seconds": { "type": ["integer", "null"], "minimum": 1 }
+            "time_limit_seconds": { "type": ["integer", "null"], "minimum": 1 },
+            "code_verification": { "$ref": "#/$defs/CodeVerification" }
           },
           "additionalProperties": false
         }
@@ -956,8 +957,7 @@
             "sanity": { "type": "array", "items": {} },
             "mutations": { "type": "array", "items": {} },
             "unavailable": { "type": "array", "items": {} },
-            "review_policy": { "$ref": "#/$defs/ReviewPolicy" },
-            "approval_gate": { "$ref": "#/$defs/ApprovalGate" }
+            "review_policy": { "$ref": "#/$defs/ReviewPolicy" }
           },
           "additionalProperties": false
         }
@@ -1154,7 +1154,8 @@
             }
           }
         },
-        "time_limit_seconds": { "type": "integer", "minimum": 1 }
+        "time_limit_seconds": { "type": "integer", "minimum": 1 },
+        "code_verification": { "$ref": "#/$defs/CodeVerification" }
       }
     },
     "IntakeInput": {
@@ -1659,7 +1660,7 @@
     "AggregateOutput": {
       "description": "aggregate サブコマンドの出力。properties[].detection は、変異で確かめた検出能力 {status, mutation_ids}（status は 検出を確認・検出せず・検出能力未確認、mutation_ids は計画の順）。入力の check_verdicts が空の性質は、記録によらず 検出能力未確認。計画が無いか照らせなければ null",
       "type": "object",
-      "required": ["status", "unmet", "properties", "missing_checks", "unproved_certificates", "unchecked_properties", "verifiability", "assurance_level"],
+      "required": ["status", "unmet", "properties", "missing_checks", "unproved_certificates", "unchecked_properties", "verifiability", "assurance_level", "report_quadrants"],
       "properties": {
         "status": { "type": "string", "enum": ["完了", "停止"] },
         "unmet": { "type": "array", "items": { "type": "string" } },
@@ -1668,12 +1669,13 @@
         "unproved_certificates": { "description": "無界の証明を主張するのに、今の入力で証明した検査が揃わず、渡された判定によらず検証の成功にしなかった性質の id（入力の順）。検証器が無い・上限に達して流せなかったときも載る。run-checks を流し直しても残るなら、計画かモデルの直しが要る。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
         "unchecked_properties": { "description": "当たる検査（計画の kind: property の検査で、inventory_property_ids にその性質があり、対象のモデルの性質が out/models にあり、その性質に inventory_property_ids の欄があれば同じ性質を含むもの）が計画に無いので、渡された 成功 を数えなかった性質の id（入力の順）。直すのは計画かモデル。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
         "verifiability": { "description": "検証を妨げる構造と、抜けた性質。null は out/inventory.json か out/manifest.json を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] },
-        "assurance_level": { "description": "run の最終の保証水準。status が 完了 で、全ての性質が 検証済み で、計画の sanity と変異のほかの検査が全て今の入力で性質を証明しているときだけ入力の値、それ以外は unverified。契約・合成の検査と範囲を限った検査は証明でないので、あれば unverified。入力に無ければ null", "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofAssuranceLevel" }] }
+        "assurance_level": { "description": "run の最終の保証水準。status が 完了 で、全ての性質が 検証済み で、計画の sanity と変異のほかの検査が全て今の入力で性質を証明しているときだけ入力の値、それ以外は unverified。契約・合成の検査と範囲を限った検査は証明でないので、あれば unverified。入力に無ければ null", "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofAssuranceLevel" }] },
+        "report_quadrants": { "description": "4 区分のうち、状態空間から決まる分。proved は assurance_level が証明を表すときの検証済みの性質（<id>: <性質の文>）、assumptions はモデルの code_target.allowed_assumptions、out_of_scope は依頼の scope.exclude。tested は fm-run がテストを流さないので空。assurance_level が null か、状態空間を読めなければ null", "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ReportQuadrants" }] }
       },
       "additionalProperties": false
     },
     "RenderInput": {
-      "description": "render サブコマンドの入力",
+      "description": "render サブコマンドの入力。result.report_quadrants.proved は、証明を表す assurance_level があり、どの項目も検証済みの性質の id で始まるときだけ受ける",
       "type": "object",
       "required": ["result"],
       "properties": { "result": { "type": "object" } },
@@ -1782,7 +1784,7 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
-        "ci_command": { "type": ["string", "null"] }
+        "ci_command": { "description": "対象の repo で同じ証明を検査するコマンド。loom が CI への組み込みの候補として報告する。無ければ null", "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1811,14 +1813,33 @@
       },
       "additionalProperties": false
     },
-    "ApprovalGate": {
-      "description": "実コード検証の計画承認ゲート。draft は仕様整理中、ready_to_prove は計画レビュー完了後の承認待ち、approved は利用者承認済み",
+    "PlanApproval": {
+      "description": "利用者による計画の承認（out/approval.json）。plan_digest は承認した out/plan.json の指紋で、計画が変われば承認は効かない",
       "type": "object",
-      "required": ["status", "spec_annotated_only"],
+      "required": ["plan_digest", "approved_at"],
       "properties": {
-        "status": { "enum": ["draft", "ready_to_prove", "approved"] },
-        "spec_annotated_only": { "type": "boolean" },
-        "approved_at": { "type": ["string", "null"] }
+        "plan_digest": { "$ref": "#/$defs/Digest" },
+        "approved_at": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "CodeVerification": {
+      "description": "実コードを直接検証する条件。language と allowed_assumptions は、書いたときだけ条件になる",
+      "type": "object",
+      "properties": {
+        "language": { "$ref": "#/$defs/CodeLanguage" },
+        "allowed_assumptions": { "description": "証明が前提にしてよいものの識別子（CodeTarget の allowed_assumptions）。書けば、この外の前提は使わない", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "review_policy": {
+          "description": "計画の review_policy に求める値。モデルに code_target があれば、書いていない欄は標準の値（stages は pre_plan と post_proof、min_distinct_model_families は 2、require_callsite_check は true、lightweight_unreviewed は false）を求める。run-checks と approve-plan は、違う計画を拒む",
+          "type": "object",
+          "properties": {
+            "stages": { "type": "array", "items": { "$ref": "#/$defs/ReviewStage" } },
+            "min_distinct_model_families": { "type": "integer", "minimum": 1 },
+            "require_callsite_check": { "type": "boolean" },
+            "lightweight_unreviewed": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },
@@ -2221,8 +2242,28 @@
         }
       ]
     },
+    "ApprovePlanInput": {
+      "description": "approve-plan サブコマンドの入力。利用者が承認した今の out/plan.json の指紋を out/approval.json に書く。計画前のレビューが揃っていない計画と、meta.input_digests が今の全てのモデルを挙げていない計画と、承認の要らない計画は拒む",
+      "type": "object",
+      "required": ["state_dir", "approved_at"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" },
+        "approved_at": { "description": "利用者が承認した時刻", "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "ApprovePlanOutput": {
+      "description": "approve-plan サブコマンドの出力",
+      "type": "object",
+      "required": ["path", "plan_digest"],
+      "properties": {
+        "path": { "const": "out/approval.json" },
+        "plan_digest": { "$ref": "#/$defs/Digest" }
+      },
+      "additionalProperties": false
+    },
     "RunChecksInput": {
-      "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）",
+      "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）。承認の要る計画（review_policy が軽量パスでなく stages に pre_plan を持つ）は、今の計画を承認した out/approval.json が無いか、承認の後にモデルが変わっていれば拒む",
       "type": "object",
       "required": ["state_dir"],
       "properties": {

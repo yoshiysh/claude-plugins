@@ -15,7 +15,7 @@ import {
 } from './calls.mjs'
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
-  afterFile, attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+  afterFile, attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readFmRuns, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_DOC_KIND, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, goalQuotes, isRel, norm, quoteFound, quoteProblem } from './canon.mjs'
@@ -473,7 +473,7 @@ export function preventionProblems(prev) {
   return p
 }
 
-export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
+export { readContract, listContracts, readAttached, readLog, readFindings, readFmRuns, readTodo, readLatestOwn, KIND, probeQueryKinds }
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, childRowsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
@@ -910,7 +910,7 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf', 'inputTexts']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readFmRuns', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf', 'inputTexts']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'switchedTestFiles', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'repoDocOf', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',

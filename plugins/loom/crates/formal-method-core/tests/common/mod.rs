@@ -33,7 +33,7 @@ pub const SCHEMA_PATH: &str = concat!(
 );
 pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-pub const SUBCOMMANDS: [&str; 27] = [
+pub const SUBCOMMANDS: [&str; 28] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -61,6 +61,7 @@ pub const SUBCOMMANDS: [&str; 27] = [
     "find-potential",
     "prepare-image",
     "check-evidence",
+    "approve-plan",
 ];
 
 pub struct Output {
@@ -221,6 +222,20 @@ pub fn put_models_of_plan(dir: &std::path::Path, formalism: &str) {
             payload,
         );
     }
+}
+
+/// 利用者が軽量パスを許した依頼を置き、それに合う計画の `review_policy` を返す。
+pub fn allow_lightweight(dir: &std::path::Path) -> Value {
+    let request = serde_json::json!({ "targets": [{ "id": "t1" }], "goals": [{ "id": "g1" }],
+        "code_verification": { "review_policy": { "lightweight_unreviewed": true } } });
+    write_contract(dir, "out/request.json", "request", request);
+    lightweight_policy()
+}
+
+pub fn lightweight_policy() -> Value {
+    serde_json::json!({ "author_model_family": "anthropic", "stages": ["pre_plan", "post_proof"],
+        "min_distinct_model_families": 2, "require_callsite_check": true,
+        "lightweight_unreviewed": true })
 }
 
 /// 性質ごとに、当たる検査だけの計画と、そのモデル・`成功` の記録を置く。`aggregate` に `成功` を渡すテストが使う。

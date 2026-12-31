@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, beforeFile, canon, caseCoverageProblems, checkRunRow, childRowsOf, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
-  listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry, switchedTestFiles,
+  listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readFmRuns, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry, switchedTestFiles,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
 import { CHECK_NEEDS, HAND1_DESIGN_PATHS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
@@ -143,6 +143,7 @@ function readSnapshot(stateDir) {
     review: todo ? readContract(stateDir, KIND.LOOM_REVIEW, { file: `review-${todo.run}.json` }) : null,
     followups: todo ? followupsOf(stateDir, todo.run) : [],
     after: todo ? STAGE_IDS.flatMap((stage) => listContracts(stateDir, KIND.VERIFY_AFTER, { stage }).filter(({ data }) => data.run === todo.run).map(({ data }) => ({ stage, data }))) : [],
+    fmRuns: readFmRuns(stateDir),
   }
 }
 
@@ -777,6 +778,16 @@ function contextFilesOf(L, snap, { stage, hand }) {
 
 // ---------------- 段の実装の後の実行の記録（VERIFY_AFTER）の照合 ----------------
 
+// 記録（VERIFY_AFTER）が照らした後に変わったファイル。
+function changedFiles(L, rec) {
+  const now = hashFiles(rec.files.map((f) => absIn(L, f)))
+  return rec.files.filter((f) => now[absIn(L, f)] !== f.hash).map((f) => f.path)
+}
+
+// 今の repo のファイルのまま verify が照らした実装の鍵。無ければ null。
+const verifiedImplKey = (L, snap) => snap.after.map(({ data }) => data)
+  .find((rec) => rec.impl_key === snap.verifyStatus?.impl_key && !changedFiles(L, rec).length)?.impl_key ?? null
+
 // 手 at（stage・entry・round・check）の記録が、台帳の定義か今の repo のファイルに合わない理由。合うか、full でない検査なら null。
 // 手を確定する 2 つの口（record-hand と settleOwn）と、確定した後の 2 つの照合（nextCheck と staleAuditStop）が同じこの式を使う。
 // 手の版は、対象を登録しない run の実装と boundary_test の変化を拾わない。
@@ -794,8 +805,7 @@ function fullRecordProblem(L, snap, { stage, entry, round, check }) {
     ...differ('--measure', rec.measure, L.measure.map(({ criterion, argv, runs = NUMERIC_MIN_RUNS }) => ({ criterion, argv, runs }))),
   ]
   if (flags.length) return `verify に渡した定義が loom の台帳と違う: ${flags.join('・')}`
-  const now = hashFiles(rec.files.map((f) => absIn(L, f)))
-  const changed = rec.files.filter((f) => now[absIn(L, f)] !== f.hash).map((f) => f.path)
+  const changed = changedFiles(L, rec)
   return changed.length ? `verify が照らした後にファイルが変わった: ${changed.join('・')}` : null
 }
 
@@ -1044,7 +1054,8 @@ const instructionsOf = (L, snap, runId) => listOf(snap.request && snap.request.p
   .map(({ id, quote }) => ({ id, quote, reported: listOf(L.instructions).find((r) => r.id === id && r.run_id === runId) || null }))
 
 // 停止の報告。checked は、今の入りと周で完了の照合をまだ確定していない停止が、判定の結果を持つとき。
-function playbookReport(H, L, snap, d, { checked = false } = {}) {
+function playbookReport(H, L, snapshot, d, { checked = false } = {}) {
+  const snap = { ...snapshot, verified_impl_key: verifiedImplKey(L, snapshot) }
   const { run_id } = H.ownRun()
   const expanded = !!snap.todo && !!L.run_todos && L.run_todos[run_id] === snap.todo.run
   if (isReview(L.playbook) || !snap.goal) return buildReport(L, snap, d)

@@ -114,6 +114,70 @@ fn review_record(contract: &Value, is_current: bool) -> Option<ReviewRecord> {
     })
 }
 
+/// 契約の `meta.input_digests` のうち、今の前段と合わないものの理由。
+pub(crate) fn changed_inputs(state_dir: &Path, rel: &str, contract: &Value) -> Vec<String> {
+    let mut reasons = Vec::new();
+    for dep in contract["meta"]["input_digests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let dep_path = dep.get("path").and_then(Value::as_str).unwrap_or("");
+        let dep_digest = dep.get("digest").and_then(Value::as_str).unwrap_or("");
+        let actual = resolve_in_state_dir(state_dir, dep_path)
+            .map_err(|e| e.line().to_string())
+            .and_then(|p| fs::read(p).map_err(|e| e.to_string()))
+            .map(|bytes| sha256_bytes(&bytes));
+        match actual {
+            Err(e) => reasons.push(format!("{rel}: 前段 {dep_path} を読めない（{e}）")),
+            Ok(actual) if actual != dep_digest => reasons.push(format!(
+                "{rel}: 前段 {dep_path} の指紋が変わった（記録={dep_digest}, 現在={actual}）"
+            )),
+            Ok(_) => {}
+        }
+    }
+    reasons
+}
+
+/// 計画前のレビューの不足。今の入力を見た記録だけを使い、`成り立つ` でないものが 1 つでもあれば不足とする。
+pub(crate) fn pre_plan_shortages(state_dir: &Path, mut policy: ReviewPolicy) -> Vec<String> {
+    policy.stages.retain(|stage| stage == "pre_plan");
+    let holds = schema::role("result_holds");
+    let mut missing = Vec::new();
+    let mut records = Vec::new();
+    for rel in collect_contract_files(state_dir, "reviews") {
+        let read = fs::read(state_dir.join(&rel)).map_err(|e| e.to_string());
+        let parsed =
+            read.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
+        let contract = match parsed {
+            Ok(contract) if validate_against_def("ContractReviews", &contract).is_empty() => {
+                contract
+            }
+            Ok(_) => {
+                missing.push(format!("{rel}: 契約スキーマに合わない"));
+                continue;
+            }
+            Err(e) => {
+                missing.push(format!("{rel}: 読めない（{e}）"));
+                continue;
+            }
+        };
+        if contract["payload"]["review_stage"] != "pre_plan"
+            || !changed_inputs(state_dir, &rel, &contract).is_empty()
+        {
+            continue;
+        }
+        let result = &contract["payload"]["result"];
+        if result == holds {
+            records.extend(review_record(&contract, true));
+        } else {
+            missing.push(format!("{rel}: 確認結果が {result}"));
+        }
+    }
+    missing.extend(shortages(&policy, &records));
+    missing
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StateDirInput {
@@ -179,28 +243,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 continue;
             }
             let known_stale = stale_reasons.len();
-            if let Some(digests) = val
-                .get("meta")
-                .and_then(|m| m.get("input_digests"))
-                .and_then(Value::as_array)
-            {
-                for dep in digests {
-                    let dep_path = dep.get("path").and_then(Value::as_str).unwrap_or("");
-                    let dep_digest = dep.get("digest").and_then(Value::as_str).unwrap_or("");
-                    let actual = resolve_in_state_dir(&state_dir, dep_path)
-                        .map_err(|e| e.line().to_string())
-                        .and_then(|p| fs::read(p).map_err(|e| e.to_string()))
-                        .map(|bytes| sha256_bytes(&bytes));
-                    match actual {
-                        Err(e) => stale_reasons
-                            .push(format!("{rel}: 前段 {dep_path} を読めない（{e}）")),
-                        Ok(actual) if actual != dep_digest => stale_reasons.push(format!(
-                            "{rel}: 前段 {dep_path} の指紋が変わった（記録={dep_digest}, 現在={actual}）"
-                        )),
-                        Ok(_) => {}
-                    }
-                }
-            }
+            stale_reasons.extend(changed_inputs(&state_dir, rel, &val));
             if space == "reviews" {
                 let is_current = stale_reasons.len() == known_stale;
                 let record = review_record(&val, is_current);

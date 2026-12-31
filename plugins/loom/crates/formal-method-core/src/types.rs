@@ -521,14 +521,12 @@ pub struct ReviewPolicy {
     pub lightweight_unreviewed: bool,
 }
 
-/// `$defs/ApprovalGate`。
+/// `$defs/PlanApproval`。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ApprovalGate {
-    pub status: String,
-    pub spec_annotated_only: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_at: Option<String>,
+pub struct PlanApproval {
+    pub plan_digest: String,
+    pub approved_at: String,
 }
 
 /// `$defs/ReportQuadrants`。

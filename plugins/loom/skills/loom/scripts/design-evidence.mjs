@@ -14,7 +14,7 @@ const CHECKER_VERSION = 'design-evidence/3'
 // core の check-plan（checks_plan.rs）と同じ、adapter を省いた検査の既定。
 const DEFAULT_ADAPTER = 'z3'
 // 定理を証明する道具。記録の proof.result を core の check-det は判定に使わないため、proved であることをここで照らす。
-const PROOF_ADAPTERS = ['isabelle', 'lean']
+const PROOF_ADAPTERS = ['isabelle', 'lean', 'verus', 'lemmascript']
 const CHAIN_FRESH = ['request', 'manifest', 'inventory', 'model', 'mapping', 'partitions', 'plan']
 
 const sha256 = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`

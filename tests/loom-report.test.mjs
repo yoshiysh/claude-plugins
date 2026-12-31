@@ -5,11 +5,12 @@
 // 頼まれたことごとの状態は完了の照合（loom-goal-coverage・loom-completion・loom-full-stage）が、子の問いの写しの通しは loom-child-halt が見る。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
-import { ASKED_STATES, LOOM_STATUS_SCHEMA, REPORT_ACTION, REPORT_ACTION_KINDS, REPORT_SCHEMA, check } from '../.agents/skills/ledger/scripts/contracts.mjs'
+import { KIND, readContract, readFmRuns } from '../.agents/skills/ledger/scripts/api.mjs'
+import { ASKED_STATES, LOOM_STATUS_SCHEMA, PROOF_ASSURANCE_LEVELS, REPORT_ACTION, REPORT_ACTION_KINDS, REPORT_SCHEMA, check } from '../.agents/skills/ledger/scripts/contracts.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { newLedger } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { CAUSE_ADVICE, buildReport } from '../.agents/skills/loom/scripts/loom-report.mjs'
@@ -257,5 +258,240 @@ test('status は、始めた直後も展開した後も playbook を持ち、読
     const { playbook, ...st } = readContract(state, KIND.LOOM_STATUS)
     assert.equal(playbook, 'create')
     assert.deepEqual(['mode', 'cycle_limit'].filter((k) => Object.hasOwn(st, k)), [])
+  }
+})
+
+// ---- (4) 4 区分報告・軽量パスの区別・CI へ組み込む候補 ----
+const REVIEWED = 'independently_reviewed_proof'
+const LIGHT = 'unreviewed_tool_proof'
+const quadrants = (over = {}) => ({ proved: [], tested: [], assumptions: [], out_of_scope: [], ...over })
+const verified = (id) => ({ id, verdict: ['検証済み'] })
+// readFmRuns が返す run。result の欄は over.result で差し替える。
+const fmRun = (run_id, over = {}) => ({
+  run_id, changed_targets: [], is_code: true, ci_commands: [], allowed_assumptions: [], ...over,
+  result: over.result === null ? null : { status: '完了', assurance_level: REVIEWED, report_quadrants: quadrants(), properties: [], unverified: [], ...over.result },
+})
+const reviewedRun = fmRun('run-reviewed', {
+  ci_commands: ['formal-method-core run-checks'],
+  allowed_assumptions: ['coupon_service_valid'],
+  result: {
+    report_quadrants: quadrants({ proved: ['P1: 注文額 50 ドル以上で送料無料'], assumptions: ['クーポンサービスが有効な値引き額を返す'], out_of_scope: ['ページの読み込み速度'] }),
+    properties: [verified('P1')],
+  },
+})
+const reportOf = (over, L = L0()) => {
+  const r = buildReport(L, snapWith(over), { stop: 'complete', reasons: [] })
+  assert.deepEqual(check(REPORT_SCHEMA, r), [])
+  return r
+}
+const discloses = (r, ...parts) => r.disclosures.some((line) => parts.every((x) => line.includes(x)))
+
+test('独立レビュー済みの証明: 4 区分と保証水準と CI の候補を載せる', () => {
+  const r = reportOf({ fmRuns: [reviewedRun] })
+  assert.equal(r.assurance_level, REVIEWED)
+  assert.deepEqual(r.report_quadrants, {
+    proved: ['run-reviewed: P1: 注文額 50 ドル以上で送料無料'],
+    tested: [],
+    assumptions: ['クーポンサービスが有効な値引き額を返す', 'coupon_service_valid'],
+    out_of_scope: ['ページの読み込み速度'],
+  })
+  assert.ok(discloses(r, 'formal-method-core run-checks', '計画のみ・証明のみ・ライブラリ単体'))
+  assert.equal(discloses(r, '軽量パス'), false)
+
+  const coreSchema = JSON.parse(readFileSync(path.join(ROOT, 'plugins/loom/skills/fm-run/references/core.schema.json'), 'utf8'))
+  assert.deepEqual([...PROOF_ASSURANCE_LEVELS], coreSchema.$defs.ProofAssuranceLevel.enum)
+  assert.notDeepEqual(check(REPORT_SCHEMA, { ...r, assurance_level: 'bogus' }), [])
+  assert.notDeepEqual(check(REPORT_SCHEMA, { ...r, report_quadrants: { proved: ['P1'] } }), [])
+})
+
+test('軽量パスが混ざる: 水準は弱いほうになり、証明した項目に区別が付き、CI の候補にしない', () => {
+  const light = fmRun('run-light', {
+    ci_commands: ['light-command'],
+    result: { assurance_level: LIGHT, report_quadrants: quadrants({ proved: ['P2: calc_fee の非負性'] }), properties: [verified('P2')] },
+  })
+  const r = reportOf({ fmRuns: [reviewedRun, light] })
+  assert.equal(r.assurance_level, LIGHT)
+  assert.ok(r.report_quadrants.proved.includes('run-light: P2: calc_fee の非負性（軽量パス・未レビュー）'))
+  assert.ok(discloses(r, LIGHT))
+  assert.equal(discloses(r, 'light-command'), false)
+})
+
+test('証明に数えない run: 止まった run・テストだけの run・検証済みでない性質を proved に入れず、未検証は開示に出す', () => {
+  const claims = (id) => ({ report_quadrants: quadrants({ proved: [`${id}: 主張`] }), properties: [verified(id)] })
+  const runs = [
+    reviewedRun,
+    fmRun('run-stopped', { ci_commands: ['no-ci'], result: { ...claims('P3'), status: '停止', unverified: ['P3 未実行'] } }),
+    fmRun('run-tested', { ci_commands: ['no-ci'], result: { ...claims('P4'), assurance_level: 'tested_only' } }),
+    fmRun('run-other', { result: { ...claims('P5'), properties: [{ id: 'P5', verdict: ['検証済み', '未実行'] }] } }),
+  ]
+  const r = reportOf({ fmRuns: runs })
+  assert.equal(r.assurance_level, 'unverified')
+  assert.deepEqual(r.report_quadrants.proved, ['run-reviewed: P1: 注文額 50 ドル以上で送料無料'])
+  assert.deepEqual(r.report_quadrants.out_of_scope, ['ページの読み込み速度'])
+  assert.ok(discloses(r, 'fm-run run-stopped の未検証', 'P3 未実行'))
+  assert.equal(discloses(r, 'no-ci'), false)
+})
+
+test('使えない run: 対象が変わった・記録が無い・結果が無い run は未検証とし、中身を使わずに理由を開示する', () => {
+  for (const [over, why] of [
+    [{ changed_targets: ['/r/a.rs'] }, '対象が変わった（/r/a.rs）'],
+    [{ changed_targets: null }, 'manifest.json'],
+    [{ result: null }, 'result.json'],
+  ]) {
+    const r = reportOf({ fmRuns: [{ ...reviewedRun, ...over }] })
+    assert.equal(r.assurance_level, 'unverified', why)
+    assert.deepEqual(r.report_quadrants, quadrants(), why)
+    assert.ok(discloses(r, 'fm-run run-reviewed の結果を使わない', why), JSON.stringify(r.disclosures))
+    assert.equal(discloses(r, 'CI 組み込み候補'), false, why)
+  }
+})
+
+test('水準の無い run: 抽象モデルの検証は水準に数えず、実コードの検証なら未検証とする', () => {
+  const plain = (is_code) => {
+    const run = fmRun('run-model', { is_code, result: { properties: [verified('P9')] } })
+    delete run.result.assurance_level
+    delete run.result.report_quadrants
+    return run
+  }
+  const mixed = reportOf({ fmRuns: [reviewedRun, plain(false)] })
+  assert.equal(mixed.assurance_level, REVIEWED)
+  assert.ok(mixed.report_quadrants.proved.includes('run-model: P9（独立レビューの対象外）'))
+  assert.equal(Object.hasOwn(reportOf({ fmRuns: [plain(false)] }), 'assurance_level'), false)
+  for (const over of [{ result: null }, { changed_targets: ['/r/spec.md'] }]) {
+    assert.equal(reportOf({ fmRuns: [reviewedRun, { ...plain(false), ...over }] }).assurance_level, REVIEWED)
+  }
+  const code = reportOf({ fmRuns: [plain(true)] })
+  assert.equal(code.assurance_level, 'unverified')
+  assert.deepEqual(code.report_quadrants.proved, [])
+})
+
+test('テストで確認した範囲: 今の実装の check・e2e の合格だけを数える', () => {
+  const tested = (over, top = {}) => reportOf({
+    fmRuns: [reviewedRun],
+    implementStatus: { boundary_test: { path: 'tests/boundary.test.mjs' } },
+    verified_impl_key: 'k2',
+    verifyStatus: { impl_key: 'k2', checks: { key: 'k2', passed: true }, e2e: { key: 'k2', outcome: 'passed' }, ...over },
+    ...top,
+  }).report_quadrants.tested
+  const CHECKS = ['固定 check コマンドを通過', '依存と分離のテスト（tests/boundary.test.mjs）']
+  const E2E = '通しの実行（e2e）を通過'
+  assert.deepEqual(tested({}).sort(), [...CHECKS, E2E].sort())
+  assert.deepEqual(tested({}, { verified_impl_key: null }), [])
+  assert.deepEqual(tested({ checks: { key: 'k1', passed: true } }), [E2E])
+  assert.deepEqual(tested({ checks: { key: 'k2', passed: false } }), [E2E])
+  assert.deepEqual(tested({ e2e: { key: 'k1', outcome: 'passed' } }), CHECKS)
+  assert.deepEqual(tested({ e2e: { key: 'k2', outcome: 'failed' } }), CHECKS)
+})
+
+test('前提: 利用者が訂正した判断の仮定を載せない', () => {
+  const judgment = (id, over = {}) => ({ id, question: 'q', step: 'judgment', chosen: 'c', grounds: [], assumptions: [`${id} の仮定`], ...over })
+  const { assumptions } = reportOf({ fmRuns: [reviewedRun] }, L0({ judgments: [judgment('J1'), judgment('J2', { corrected: '直した' })] })).report_quadrants
+  assert.ok(assumptions.includes('J1 の仮定'))
+  assert.equal(assumptions.includes('J2 の仮定'), false)
+})
+
+// ---- 黒板の out/fm-run/ を読む ----
+const fmDir = (state, id) => path.join(state, 'out', 'fm-run', id)
+function writeFm(state, id, rel, payload) {
+  const f = path.join(fmDir(state, id), 'out', rel)
+  mkdirSync(path.dirname(f), { recursive: true })
+  writeFileSync(f, JSON.stringify({ meta: {}, payload }))
+}
+function targetFile(dir, text = 'fn calc_fee() {}\n') {
+  const abs_path = path.join(dir, 'target.rs')
+  writeFileSync(abs_path, text)
+  return { abs_path, content_hash: `sha256:${createHash('sha256').update(text).digest('hex')}` }
+}
+const refuses = (dir, re) => assert.throws(() => readFmRuns(dir), (e) => e.name === 'LedgerError' && re.test(e.message), String(re))
+
+test('readFmRuns: 直す前の run を返さず、検証後に変わったか消えた対象を挙げる', (t) => {
+  const d = tmp(t)
+  const file = targetFile(d)
+  writeFm(d, 'run-1', 'manifest.json', { targets: [{ files: [file] }] })
+  writeFm(d, 'run-1', 'result.json', { status: '完了' })
+  writeFm(d, 'run-2', 'manifest.json', { targets: [{ files: [file] }], previous: { state_dir: fmDir(d, 'run-1') } })
+  mkdirSync(fmDir(d, 'run-empty'), { recursive: true })
+  assert.deepEqual(readFmRuns(d).map((r) => [r.run_id, r.result, r.changed_targets]), [['run-2', null, []]])
+  writeFileSync(file.abs_path, 'changed\n')
+  assert.deepEqual(readFmRuns(d)[0].changed_targets, [file.abs_path])
+  rmSync(file.abs_path)
+  assert.deepEqual(readFmRuns(d)[0].changed_targets, [file.abs_path])
+  assert.equal(readFmRuns(d)[0].is_code, false)
+  writeFm(d, 'run-2', 'request.json', { code_verification: {} })
+  assert.equal(readFmRuns(d)[0].is_code, true)
+  writeFm(d, 'run-3', 'result.json', { status: '完了' })
+  assert.equal(readFmRuns(d).find((r) => r.run_id === 'run-3').changed_targets, null)
+})
+
+test('readFmRuns: 読めない契約と形の違う契約を拒む', (t) => {
+  for (const [rel, text] of [
+    ['result.json', '{broken'], ['result.json', 'null'], ['result.json', '{"payload":[]}'], ['manifest.json', '{}'],
+    ['manifest.json', '{"payload":{}}'], ['manifest.json', '{"payload":{"targets":{}}}'], ['manifest.json', '{"payload":{"targets":[{}]}}'],
+    ['manifest.json', '{"payload":{"targets":[{"files":[{"abs_path":"/a"}]}]}}'],
+    ['models/m1.json', '{broken'], ['models/m1.json', '{"payload":{"properties":{}}}'],
+  ]) {
+    const d = tmp(t)
+    writeFm(d, 'run-1', 'result.json', { status: '完了' })
+    const f = path.join(fmDir(d, 'run-1'), 'out', rel)
+    mkdirSync(path.dirname(f), { recursive: true })
+    writeFileSync(f, text)
+    refuses(d, new RegExp(path.basename(rel)))
+  }
+})
+
+test('readFmRuns: run・途中のディレクトリ・ファイルのどれが symlink でも、指す先が無くても拒む', (t) => {
+  for (const [rel, exists] of [['', true], ['out', true], ['out', false], ['out/models', true], ['out/result.json', true], ['out/result.json', false]]) {
+    const d = tmp(t)
+    const outside = path.join(d, 'outside')
+    if (exists) mkdirSync(outside)
+    const link = path.join(fmDir(d, 'run-1'), rel)
+    if (rel === 'out/models') writeFm(d, 'run-1', 'result.json', { status: '完了' })
+    mkdirSync(path.dirname(link), { recursive: true })
+    symlinkSync(outside, link)
+    refuses(d, /symlink/)
+  }
+})
+
+test('4 区分報告の通し: 黒板の out/fm-run/ から 4 区分・保証水準・CI の候補が status.json に載る', (t) => {
+  const s = setup(t)
+  writeFm(s.state, 'run-1', 'manifest.json', { targets: [{ files: [targetFile(tmp(t))] }] })
+  writeFm(s.state, 'run-1', 'result.json', {
+    status: '完了',
+    assurance_level: REVIEWED,
+    report_quadrants: quadrants({ proved: ['P1: 送料計算の非負性'] }),
+    properties: [verified('P1')],
+    unverified: [],
+  })
+  writeFm(s.state, 'run-1', 'models/m1.json', {
+    properties: [{ code_target: { language: 'rust', allowed_assumptions: ['external_rate'], ci_command: 'verus src/shipping.rs' } }],
+  })
+  const end = driveToStop(s)
+  assert.equal(end.stop, 'complete', JSON.stringify(end))
+  assert.equal(end.report.assurance_level, REVIEWED)
+  assert.deepEqual(end.report.report_quadrants.proved, ['run-1: P1: 送料計算の非負性'])
+  assert.ok(end.report.report_quadrants.assumptions.includes('external_rate'))
+  assert.ok(discloses(end.report, 'verus src/shipping.rs'))
+  const st = readContract(s.state, KIND.LOOM_STATUS)
+  assert.deepEqual(st.report, end.report)
+  assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
+})
+
+test('テストで確認した範囲の通し: verify が照らした後に実装のファイルが変わった停止では、check の合格を載せない', (t) => {
+  for (const changes of [false, true]) {
+    const s = setup(t)
+    writeFm(s.state, 'run-1', 'manifest.json', { targets: [{ files: [targetFile(tmp(t))] }] })
+    writeFm(s.state, 'run-1', 'result.json', { status: '完了', properties: [], unverified: [] })
+    writeChild(s.state, 'verify', 'status.json', baseStatus({
+      mode: 'full', impl_key: 'k1', checks: { passed: true, key: 'k1', results: [] }, e2e: null,
+      repro: [], symptom: [], numeric: [], before: null, mutants: null, after: null,
+    }))
+    const end = driveToStop(s, (h) => {
+      if (h.check !== 'goal_coverage') return []
+      if (changes) writeFileSync(s.implFile, '// 後から変えた\n')
+      assert.equal(run(['config', '--state', s.state, '--max-agents-total', '1']).code, 0)
+      return []
+    })
+    assert.equal(end.stop, 'limit', JSON.stringify(end))
+    assert.deepEqual(end.report.report_quadrants.tested, changes ? [] : ['固定 check コマンドを通過'])
   }
 })

@@ -1,5 +1,6 @@
 //! 依頼の検査と正規化（`scripts/lib/request.mjs` の Rust 移植、SP-FORMALMETHOD-001）。
 
+use crate::contract::validate_against_def;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -291,6 +292,7 @@ pub fn check_request_shape(req: &Value) -> (Vec<RequestProblem>, Vec<String>) {
             "known_requirements",
             "scope",
             "time_limit_seconds",
+            "code_verification",
         ],
         "",
         &mut unknown_keys,
@@ -475,6 +477,15 @@ pub fn check_request_shape(req: &Value) -> (Vec<RequestProblem>, Vec<String>) {
                 "time_limit_invalid",
                 "時間の上限が 1 以上の整数でない",
                 Some("/time_limit_seconds".to_string()),
+            ));
+        }
+    }
+    if let Some(conditions) = obj.get("code_verification") {
+        for detail in validate_against_def("CodeVerification", conditions) {
+            problems.push(problem(
+                "shape_invalid",
+                detail,
+                Some("/code_verification".to_string()),
             ));
         }
     }
@@ -755,6 +766,9 @@ pub fn normalize_request(req: &Value, fixed_by_id: &BTreeMap<String, Value>) -> 
     out.insert("scope".into(), scope);
     if let Some(tl) = req.get("time_limit_seconds") {
         out.insert("time_limit_seconds".into(), tl.clone());
+    }
+    if let Some(cv) = req.get("code_verification") {
+        out.insert("code_verification".into(), cv.clone());
     }
     Value::Object(out)
 }

@@ -268,6 +268,92 @@ const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r
   + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
   + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
 
+const ASSURANCE_RANK = Object.freeze({
+  unverified: 0,
+  tested_only: 1,
+  unreviewed_tool_proof: 2,
+  independently_reviewed_proof: 3,
+})
+
+const uniqText = (xs) => [...new Set(arr(xs).filter((x) => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()))]
+
+// fm-run の結果を使えない理由。使えれば null。
+function unusableReason(run) {
+  if (!run.result) return '結果（out/result.json）を書いていない'
+  if (!run.changed_targets) return '検証した対象の記録（out/manifest.json）が無い'
+  if (run.changed_targets.length) return `検証した後に対象が変わった（${run.changed_targets.join('・')}）`
+  return null
+}
+
+// run の保証水準。水準を持たない run は、実コードの検証でなければ水準の外なので undefined。
+function runAssuranceLevel(run) {
+  const level = run.result?.assurance_level
+  if (level === undefined && !run.is_code) return undefined
+  if (unusableReason(run)) return 'unverified'
+  const { status } = run.result
+  return status === '完了' && Object.hasOwn(ASSURANCE_RANK, level ?? '') ? level : 'unverified'
+}
+
+// 水準を持つ run のうち、最も弱い保証水準。
+const deriveAssuranceLevel = (runs) => runs.map(runAssuranceLevel).filter((level) => level !== undefined)
+  .reduce((worst, level) => (worst === undefined || ASSURANCE_RANK[level] < ASSURANCE_RANK[worst] ? level : worst), undefined)
+
+// 証明できた範囲。検証済みの性質だけを、独立レビューを経ていなければその区別を付けて返す。
+function provedItems(run) {
+  const { status, properties, report_quadrants: quadrants } = run.result
+  const level = runAssuranceLevel(run)
+  if (status !== '完了' || !(level === undefined || ASSURANCE_RANK[level] >= ASSURANCE_RANK.unreviewed_tool_proof)) return []
+  const note = { undefined: '（独立レビューの対象外）', unreviewed_tool_proof: '（軽量パス・未レビュー）' }[level] || ''
+  const texts = new Map(arr(quadrants?.proved).map((text) => [String(text).split(': ')[0], text]))
+  return arr(properties)
+    .filter((p) => typeof p?.id === 'string' && arr(p.verdict).length === 1 && p.verdict[0] === '検証済み')
+    .map((p) => `${run.run_id}: ${texts.get(p.id) || p.id}${note}`)
+}
+
+// fm-run の結果・verify と implement の契約・判断ログから 4 区分レポートを組み立てる。
+function buildReportQuadrants(L, snap) {
+  const runs = arr(snap.fmRuns)
+  if (!runs.length) return undefined
+  const usable = runs.filter((run) => !unusableReason(run))
+  const listed = (key) => usable.flatMap((run) => arr(run.result.report_quadrants?.[key]))
+  const vs = snap.verifyStatus
+  const isCurrent = (x) => !!x && !!snap.verified_impl_key && x.key === snap.verified_impl_key
+  const checksPassed = isCurrent(vs?.checks) && vs.checks.passed === true
+  const boundary = snap.implementStatus?.boundary_test?.path
+  return {
+    proved: uniqText(usable.flatMap(provedItems)),
+    tested: uniqText([
+      ...listed('tested'),
+      ...(checksPassed ? ['固定 check コマンドを通過'] : []),
+      ...(isCurrent(vs?.e2e) && vs.e2e.outcome === 'passed' ? ['通しの実行（e2e）を通過'] : []),
+      ...(checksPassed && boundary ? [`依存と分離のテスト（${boundary}）`] : []),
+    ]),
+    assumptions: uniqText([
+      ...listed('assumptions'),
+      ...usable.flatMap((run) => arr(run.allowed_assumptions)),
+      ...arr(L.judgments).filter((j) => !j.corrected).flatMap((j) => arr(j.assumptions)),
+    ]),
+    out_of_scope: uniqText(listed('out_of_scope')),
+  }
+}
+
+// fm-run について開示する行: 使わなかった結果、未検証、軽量パスの区別、CI へ組み込む候補。
+function proofDisclosures(runs, assuranceLevel) {
+  const lines = runs.flatMap((run) => {
+    const reason = unusableReason(run)
+    if (reason) return [`fm-run ${run.run_id} の結果を使わない: ${reason}`]
+    return arr(run.result.unverified).map((u) => `fm-run ${run.run_id} の未検証: ${typeof u === 'string' ? u : JSON.stringify(u)}`)
+  })
+  if (assuranceLevel === 'unreviewed_tool_proof') {
+    lines.push('保証水準: 軽量パス・未レビュー証明（unreviewed_tool_proof。独立レビュー未経由のため本証明と区別する）')
+  }
+  const reviewed = runs.filter((run) => runAssuranceLevel(run) === 'independently_reviewed_proof')
+  for (const cmd of uniqText(reviewed.flatMap((run) => arr(run.ci_commands)))) {
+    lines.push(`証明検査の CI 組み込み候補: ${cmd}（repo の CI が自動で拾わない場合に追加する。計画のみ・証明のみ・ライブラリ単体の依頼では組み込まない）`)
+  }
+  return lines
+}
+
 // d は loom の停止（{ stop, reasons, cause?, halted_skill?, questions?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
@@ -319,6 +405,8 @@ export function buildReport(L, snap, d) {
   const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
   const followups = followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry)))
   const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups, unfinishedLines(snap.audits[auditPhaseOf({ stage: 'check', hand: 4 })], d.review_queries)) : null
+  const assurance_level = deriveAssuranceLevel(arr(snap.fmRuns))
+  const report_quadrants = buildReportQuadrants(L, snap)
   const disclosures = [
     ...conditionalLines,
     ...judgmentLines,
@@ -329,6 +417,7 @@ export function buildReport(L, snap, d) {
     ...lightLines,
     ...(review ? [] : followups),
     ...sourceChangeLines,
+    ...proofDisclosures(arr(snap.fmRuns), assurance_level),
     ...notes,
   ]
   return {
@@ -340,5 +429,7 @@ export function buildReport(L, snap, d) {
     actions,
     disclosures,
     ...(review ? { review } : {}),
+    ...(report_quadrants ? { report_quadrants } : {}),
+    ...(assurance_level ? { assurance_level } : {}),
   }
 }

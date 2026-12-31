@@ -1,10 +1,11 @@
 // 契約ファイル: 閉じた小さなスキーマの照合器、status の共通の欄、goal の契約、登録簿（KIND と種類ごとの置き場・スキーマ）と読み出し
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_DOC_KIND, STAGE_IDS, STAGE_RANK } from './canon.mjs'
-import { LedgerError, OWNER_RE, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
+import { LedgerError, OWNER_RE, attachedName, checkStage, noLinkPath, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -584,6 +585,13 @@ export const REPORT_REVIEW = obj({
   not_run: list(REVIEW_NOT_RUN),
   unfinished: list(text),
 })
+export const PROOF_ASSURANCE_LEVELS = Object.freeze(['independently_reviewed_proof', 'unreviewed_tool_proof', 'tested_only', 'unverified'])
+export const REPORT_QUADRANTS = obj({
+  proved: list(text),
+  tested: list(text),
+  assumptions: list(text),
+  out_of_scope: list(text),
+})
 export const REPORT_SCHEMA = obj({
   stop: { type: 'string', enum: [...STOP_KINDS] },
   headline: text,
@@ -591,7 +599,9 @@ export const REPORT_SCHEMA = obj({
   actions: list(REPORT_ACTION),
   disclosures: list(text),
   review: REPORT_REVIEW,
-}, ['review'])
+  report_quadrants: REPORT_QUADRANTS,
+  assurance_level: { type: 'string', enum: [...PROOF_ASSURANCE_LEVELS] },
+}, ['review', 'report_quadrants', 'assurance_level'])
 
 export const LOOM_STATUS_SCHEMA = {
   ...statusSchema({
@@ -1151,6 +1161,92 @@ export function readFindings(stateDir) {
     || a.data.run - b.data.run || a.data.entry - b.data.entry || a.data.round - b.data.round || a.data.hand - b.data.hand
     || (a.data.check < b.data.check ? -1 : a.data.check > b.data.check ? 1 : 0)
   return out.sort(order)
+}
+
+// base の下の通常ファイルを JSON として読む。無ければ undefined（JSON の null と分ける）。
+function readRegularJson(base, rel, label) {
+  const file = noLinkPath(base, rel, label)
+  let st = null
+  try { st = lstatSync(file) } catch (e) {
+    if (e.code === 'ENOENT') return undefined
+    throw new LedgerError(`${label} を確認できない: ${e.message}`)
+  }
+  if (!st.isFile()) throw new LedgerError(`${label} が通常ファイルでない`)
+  let raw
+  try { raw = readFileSync(file, 'utf8') } catch (e) { throw new LedgerError(`${label} を読めない: ${e.message}`) }
+  try { return JSON.parse(raw) } catch (e) { throw new LedgerError(`${label} が JSON として読めない: ${e.message}`) }
+}
+
+function listDir(dir, label) {
+  try { return readdirSync(dir, { withFileTypes: true }) } catch (e) { throw new LedgerError(`${label} を読めない: ${e.message}`) }
+}
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+
+// out/fm-run/<rel> の契約の payload。ファイルが無ければ null。
+function readFmPayload(base, rel) {
+  const label = `out/fm-run/${rel}`
+  const doc = readRegularJson(base, rel, label)
+  if (doc === undefined) return null
+  if (!isObject(doc) || !isObject(doc.payload)) throw new LedgerError(`${label} の payload が object でない`)
+  return doc.payload
+}
+
+// 1 つの run のモデルの実コードの対象（code_target）。
+function readCodeTargets(base, runId) {
+  const rel = `${runId}/out/models`
+  const label = `out/fm-run/${rel}`
+  const dir = noLinkPath(base, rel, label)
+  if (!existsSync(dir)) return []
+  if (!lstatSync(dir).isDirectory()) throw new LedgerError(`${label} がディレクトリでない`)
+  return listDir(dir, label).map((ent) => ent.name).filter((name) => name.endsWith('.json')).sort().flatMap((name) => {
+    const { properties = [] } = readFmPayload(base, `${rel}/${name}`) || {}
+    if (!Array.isArray(properties)) throw new LedgerError(`${label}/${name} の properties が配列でない`)
+    return properties.map((p) => p?.code_target).filter(isObject)
+  })
+}
+
+// 検証した後に中身が変わったか、消えた対象のファイル。
+function changedTargets(manifest, runId) {
+  const { targets } = manifest
+  const isFile = (f) => typeof f?.abs_path === 'string' && typeof f.content_hash === 'string'
+  if (!Array.isArray(targets) || !targets.length || !targets.every((t) => Array.isArray(t?.files) && t.files.every(isFile))) {
+    throw new LedgerError(`out/fm-run/${runId}/out/manifest.json の targets の形が違う`)
+  }
+  return targets.flatMap((t) => t.files).filter((f) => {
+    try { return `sha256:${createHash('sha256').update(readFileSync(f.abs_path)).digest('hex')}` !== f.content_hash } catch { return true }
+  }).map((f) => f.abs_path)
+}
+
+const textsOf = (xs) => [...new Set(xs.filter((x) => typeof x === 'string').map((x) => x.trim()).filter(Boolean))]
+
+// 黒板の out/fm-run/<run_id>/ に保存された形式検証の run を、報告のために読む（fm-run の台帳は書き換えない）。
+// 別の run が直す前の run として指すもの（manifest の previous）は、置き換えられているので返さない。
+// 読めないもの・契約の形でないもの・symlink を通るものは、黙殺せず LedgerError で拒む。
+export function readFmRuns(stateDir) {
+  const base = outArea(realState(stateDir), 'fm-run')
+  if (!base) return []
+  const runs = []
+  const replaced = new Set()
+  for (const ent of listDir(base, 'out/fm-run').sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (ent.isSymbolicLink()) throw new LedgerError(`out/fm-run/${ent.name} が symlink のため拒否する`)
+    if (!ent.isDirectory()) continue
+    const manifest = readFmPayload(base, `${ent.name}/out/manifest.json`)
+    const result = readFmPayload(base, `${ent.name}/out/result.json`)
+    if (typeof manifest?.previous?.state_dir === 'string') replaced.add(manifest.previous.state_dir)
+    if (manifest || result) runs.push({ run_id: ent.name, manifest, result })
+  }
+  return runs.filter((r) => !replaced.has(path.join(base, r.run_id))).map(({ run_id, manifest, result }) => {
+    const targets = readCodeTargets(base, run_id)
+    return {
+      run_id,
+      result,
+      changed_targets: manifest ? changedTargets(manifest, run_id) : null,
+      is_code: targets.length > 0 || !!readFmPayload(base, `${run_id}/out/request.json`)?.code_verification,
+      ci_commands: textsOf(targets.map((t) => t.ci_command)),
+      allowed_assumptions: textsOf(targets.flatMap((t) => (Array.isArray(t.allowed_assumptions) ? t.allowed_assumptions : []))),
+    }
+  })
 }
 
 // 今の run の todo（番号が最大のもの。無ければ null）。番号が 1 から抜けなく続いていなければ拒む（名前と中身の違いは listContracts が拒む）。

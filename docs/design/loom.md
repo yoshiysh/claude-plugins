@@ -683,10 +683,10 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 
 ## 実コード直接検証の責務境界（#572）
 
-実コード直接検証の契約・責務境界・承認ゲート・軽量パス・4 区分報告の正本は [verification-split.md の「実コード直接検証（#572）」](verification-split.md#実コード直接検証572) とする。`loom` 側の通しの流れでのみ決める統合点は次の 2 点（P5 #577 で実装）。
+実コード直接検証の契約・責務境界・4 区分報告の正本は [verification-split.md の「実コード直接検証（#572）」](verification-split.md#実コード直接検証572) とする。`loom` 側の通しの流れでのみ決める統合点は次の 2 点（P5 #577 で実装）。
 
-- 証明と独立レビューを通過した後の CI への証明検査組み込み（または手順案内）は、`implement` の既存 `boundary_test` と同じ位置づけで報告へ載せる。
-- `loom` router は、実コード検証を伴う変更で計画承認ゲートが `approved` になる前に `implement` の本体修正へ進ませない。
+- 条件・軽量パス・計画の承認・CI の扱いと、`impl` の段の中の順の正本は [code-contract.md](../../plugins/loom/references/code-contract.md) とする。CI の設定は loom が変えず、組み込みの候補を報告で開示する。
+- 計画の承認の前に本体を書かせないため、`implement` に注釈だけを書く設定（`--annotate-only`）を置き、その間は `complete` にしない。承認の無い計画の証明は `formal-method-core run-checks` が拒む。loom の `--hold` は `next` を止めないので、承認の待ちに使わない。
 
 ## やらないこと
 

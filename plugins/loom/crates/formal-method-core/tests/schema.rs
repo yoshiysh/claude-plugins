@@ -476,7 +476,7 @@ fn state_space_contracts_forbid_caller_fields_inv_v3() {
 #[test]
 fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
     use formal_method_core::contract::validate_against_def;
-    use formal_method_core::types::{ApprovalGate, CodeTarget, ReportQuadrants, ReviewPolicy};
+    use formal_method_core::types::{CodeTarget, PlanApproval, ReportQuadrants, ReviewPolicy};
 
     let digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let meta = |space: &str| {
@@ -489,7 +489,7 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
         })
     };
 
-    // 正常例: CodeTarget / ReviewPolicy / ApprovalGate / ReportQuadrants が schema と Rust 型の両方に適合する
+    // 正常例: CodeTarget / ReviewPolicy / PlanApproval / ReportQuadrants が schema と Rust 型の両方に適合する
     let code_target = json!({
         "language": "rust",
         "source_files": [{ "ref": "src/shipping.rs", "digest": digest }],
@@ -520,18 +520,14 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
         serde_json::from_value(review_policy.clone()).expect("ReviewPolicy parse");
     assert_eq!(parsed_policy.min_distinct_model_families, 2);
 
-    let approval_gate = json!({
-        "status": "ready_to_prove",
-        "spec_annotated_only": true,
-        "approved_at": null
-    });
+    let approval = json!({ "plan_digest": digest, "approved_at": "2026-12-30T00:00:00Z" });
     assert!(
-        validate_against_def("ApprovalGate", &approval_gate).is_empty(),
-        "valid ApprovalGate"
+        validate_against_def("PlanApproval", &approval).is_empty(),
+        "valid PlanApproval"
     );
-    let parsed_gate: ApprovalGate =
-        serde_json::from_value(approval_gate.clone()).expect("ApprovalGate parse");
-    assert!(parsed_gate.spec_annotated_only);
+    let parsed_approval: PlanApproval =
+        serde_json::from_value(approval.clone()).expect("PlanApproval parse");
+    assert_eq!(parsed_approval.plan_digest, digest);
 
     let quadrants = json!({
         "proved": ["注文額 50 ドル以上で送料無料（値引き後金額ベース）"],
@@ -555,13 +551,12 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
             "checks": [],
             "sanity": [],
             "mutations": [],
-            "review_policy": review_policy.clone(),
-            "approval_gate": approval_gate
+            "review_policy": review_policy.clone()
         }
     });
     assert!(
         validate_against_def("ContractPlan", &contract_plan).is_empty(),
-        "valid ContractPlan with review_policy & approval_gate"
+        "valid ContractPlan with review_policy"
     );
 
     let contract_review = json!({
@@ -652,11 +647,9 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
         assert!(!validate_against_def("ReviewPolicy", &unknown_author).is_empty());
     }
 
-    let bad_gate_status = json!({
-        "status": "unknown_status",
-        "spec_annotated_only": true
-    });
-    assert!(!validate_against_def("ApprovalGate", &bad_gate_status).is_empty());
+    let mut bad_digest = approval;
+    bad_digest["plan_digest"] = json!("approved");
+    assert!(!validate_against_def("PlanApproval", &bad_digest).is_empty());
 
     let empty_quadrant_item = json!({
         "proved": [""],

@@ -947,11 +947,14 @@ fn schema_defs_returns_the_definitions_and_everything_they_refer_to() {
         (
             &["IntakeRequest"],
             &[
+                "CodeLanguage",
+                "CodeVerification",
                 "Digest",
                 "Id",
                 "Pointer",
                 "RequestStatement",
                 "RequestTarget",
+                "ReviewStage",
                 "SourceRef",
                 "Span",
                 "TargetFilePath",
