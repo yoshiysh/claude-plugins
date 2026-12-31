@@ -1177,6 +1177,10 @@ function readRegularJson(base, rel, label) {
   try { return JSON.parse(raw) } catch (e) { throw new LedgerError(`${label} が JSON として読めない: ${e.message}`) }
 }
 
+function listDir(dir, label) {
+  try { return readdirSync(dir, { withFileTypes: true }) } catch (e) { throw new LedgerError(`${label} を読めない: ${e.message}`) }
+}
+
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 
 // out/fm-run/<rel> の契約の payload。ファイルが無ければ null。
@@ -1195,7 +1199,7 @@ function readCodeTargets(base, runId) {
   const dir = noLinkPath(base, rel, label)
   if (!existsSync(dir)) return []
   if (!lstatSync(dir).isDirectory()) throw new LedgerError(`${label} がディレクトリでない`)
-  return readdirSync(dir).filter((name) => name.endsWith('.json')).sort().flatMap((name) => {
+  return listDir(dir, label).map((ent) => ent.name).filter((name) => name.endsWith('.json')).sort().flatMap((name) => {
     const { properties = [] } = readFmPayload(base, `${rel}/${name}`) || {}
     if (!Array.isArray(properties)) throw new LedgerError(`${label}/${name} の properties が配列でない`)
     return properties.map((p) => p?.code_target).filter(isObject)
@@ -1203,12 +1207,16 @@ function readCodeTargets(base, runId) {
 }
 
 // 検証した後に中身が変わったか、消えた対象のファイル。
-const changedTargets = (manifest) => (Array.isArray(manifest.targets) ? manifest.targets : [])
-  .flatMap((t) => (Array.isArray(t?.files) ? t.files : []))
-  .filter((f) => {
+function changedTargets(manifest, runId) {
+  const { targets } = manifest
+  const isFile = (f) => typeof f?.abs_path === 'string' && typeof f.content_hash === 'string'
+  if (!Array.isArray(targets) || !targets.length || !targets.every((t) => Array.isArray(t?.files) && t.files.every(isFile))) {
+    throw new LedgerError(`out/fm-run/${runId}/out/manifest.json の targets の形が違う`)
+  }
+  return targets.flatMap((t) => t.files).filter((f) => {
     try { return `sha256:${createHash('sha256').update(readFileSync(f.abs_path)).digest('hex')}` !== f.content_hash } catch { return true }
-  })
-  .map((f) => String(f?.abs_path))
+  }).map((f) => f.abs_path)
+}
 
 const textsOf = (xs) => [...new Set(xs.filter((x) => typeof x === 'string').map((x) => x.trim()).filter(Boolean))]
 
@@ -1220,7 +1228,7 @@ export function readFmRuns(stateDir) {
   if (!base) return []
   const runs = []
   const replaced = new Set()
-  for (const ent of readdirSync(base, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  for (const ent of listDir(base, 'out/fm-run').sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (ent.isSymbolicLink()) throw new LedgerError(`out/fm-run/${ent.name} が symlink のため拒否する`)
     if (!ent.isDirectory()) continue
     const manifest = readFmPayload(base, `${ent.name}/out/manifest.json`)
@@ -1233,8 +1241,8 @@ export function readFmRuns(stateDir) {
     return {
       run_id,
       result,
-      changed_targets: manifest ? changedTargets(manifest) : null,
-      is_code: targets.length > 0,
+      changed_targets: manifest ? changedTargets(manifest, run_id) : null,
+      is_code: targets.length > 0 || !!readFmPayload(base, `${run_id}/out/request.json`)?.code_verification,
       ci_commands: textsOf(targets.map((t) => t.ci_command)),
       allowed_assumptions: textsOf(targets.flatMap((t) => (Array.isArray(t.allowed_assumptions) ? t.allowed_assumptions : []))),
     }

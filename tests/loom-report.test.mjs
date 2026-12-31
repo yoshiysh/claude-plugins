@@ -357,20 +357,26 @@ test('水準の無い run: 抽象モデルの検証は水準に数えず、実�
   assert.equal(mixed.assurance_level, REVIEWED)
   assert.ok(mixed.report_quadrants.proved.includes('run-model: P9（独立レビューの対象外）'))
   assert.equal(Object.hasOwn(reportOf({ fmRuns: [plain(false)] }), 'assurance_level'), false)
+  for (const over of [{ result: null }, { changed_targets: ['/r/spec.md'] }]) {
+    assert.equal(reportOf({ fmRuns: [reviewedRun, { ...plain(false), ...over }] }).assurance_level, REVIEWED)
+  }
   const code = reportOf({ fmRuns: [plain(true)] })
   assert.equal(code.assurance_level, 'unverified')
   assert.deepEqual(code.report_quadrants.proved, [])
 })
 
 test('テストで確認した範囲: 今の実装の check・e2e の合格だけを数える', () => {
-  const tested = (over) => reportOf({
+  const tested = (over, top = {}) => reportOf({
     fmRuns: [reviewedRun],
     implementStatus: { boundary_test: { path: 'tests/boundary.test.mjs' } },
+    verified_impl_key: 'k2',
     verifyStatus: { impl_key: 'k2', checks: { key: 'k2', passed: true }, e2e: { key: 'k2', outcome: 'passed' }, ...over },
+    ...top,
   }).report_quadrants.tested
   const CHECKS = ['固定 check コマンドを通過', '依存と分離のテスト（tests/boundary.test.mjs）']
   const E2E = '通しの実行（e2e）を通過'
   assert.deepEqual(tested({}).sort(), [...CHECKS, E2E].sort())
+  assert.deepEqual(tested({}, { verified_impl_key: null }), [])
   assert.deepEqual(tested({ checks: { key: 'k1', passed: true } }), [E2E])
   assert.deepEqual(tested({ checks: { key: 'k2', passed: false } }), [E2E])
   assert.deepEqual(tested({ e2e: { key: 'k1', outcome: 'passed' } }), CHECKS)
@@ -410,6 +416,9 @@ test('readFmRuns: 直す前の run を返さず、検証後に変わったか消
   assert.deepEqual(readFmRuns(d)[0].changed_targets, [file.abs_path])
   rmSync(file.abs_path)
   assert.deepEqual(readFmRuns(d)[0].changed_targets, [file.abs_path])
+  assert.equal(readFmRuns(d)[0].is_code, false)
+  writeFm(d, 'run-2', 'request.json', { code_verification: {} })
+  assert.equal(readFmRuns(d)[0].is_code, true)
   writeFm(d, 'run-3', 'result.json', { status: '完了' })
   assert.equal(readFmRuns(d).find((r) => r.run_id === 'run-3').changed_targets, null)
 })
@@ -417,6 +426,8 @@ test('readFmRuns: 直す前の run を返さず、検証後に変わったか消
 test('readFmRuns: 読めない契約と形の違う契約を拒む', (t) => {
   for (const [rel, text] of [
     ['result.json', '{broken'], ['result.json', 'null'], ['result.json', '{"payload":[]}'], ['manifest.json', '{}'],
+    ['manifest.json', '{"payload":{}}'], ['manifest.json', '{"payload":{"targets":{}}}'], ['manifest.json', '{"payload":{"targets":[{}]}}'],
+    ['manifest.json', '{"payload":{"targets":[{"files":[{"abs_path":"/a"}]}]}}'],
     ['models/m1.json', '{broken'], ['models/m1.json', '{"payload":{"properties":{}}}'],
   ]) {
     const d = tmp(t)
@@ -463,4 +474,24 @@ test('4 区分報告の通し: 黒板の out/fm-run/ から 4 区分・保証水
   const st = readContract(s.state, KIND.LOOM_STATUS)
   assert.deepEqual(st.report, end.report)
   assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
+})
+
+test('テストで確認した範囲の通し: verify が照らした後に実装のファイルが変わった停止では、check の合格を載せない', (t) => {
+  for (const changes of [false, true]) {
+    const s = setup(t)
+    writeFm(s.state, 'run-1', 'manifest.json', { targets: [{ files: [targetFile(tmp(t))] }] })
+    writeFm(s.state, 'run-1', 'result.json', { status: '完了', properties: [], unverified: [] })
+    writeChild(s.state, 'verify', 'status.json', baseStatus({
+      mode: 'full', impl_key: 'k1', checks: { passed: true, key: 'k1', results: [] }, e2e: null,
+      repro: [], symptom: [], numeric: [], before: null, mutants: null, after: null,
+    }))
+    const end = driveToStop(s, (h) => {
+      if (h.check !== 'goal_coverage') return []
+      if (changes) writeFileSync(s.implFile, '// 後から変えた\n')
+      assert.equal(run(['config', '--state', s.state, '--max-agents-total', '1']).code, 0)
+      return []
+    })
+    assert.equal(end.stop, 'limit', JSON.stringify(end))
+    assert.deepEqual(end.report.report_quadrants.tested, changes ? [] : ['固定 check コマンドを通過'])
+  }
 })

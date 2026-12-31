@@ -109,7 +109,8 @@ fn setup_state(
                 "depends_on": []
             }],
             "sanity": [],
-            "mutations": []
+            "mutations": [],
+            "review_policy": common::allow_lightweight(&dir)
         }
     });
     fs::write(

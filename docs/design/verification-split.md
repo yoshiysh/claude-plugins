@@ -857,8 +857,9 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 | 役割 | 実コード直接検証で担うこと | 担わないこと |
 |---|---|---|
-| `implement` | 仕様注釈（`requires`/`ensures` や `//@` コメント）・証明コードの執筆、計画承認後の実装修正、CI への証明検査組み込み（または手順案内） | 検証結果の自己判定、承認前の本体変更 |
-| `verify` | 実装後の固定検査・テスト実行と、実コード証明の結果を 4 区分レポートの `tested` / `proved` へ統合する証拠収集 | 仕様注釈・実装の修正 |
+| `implement` | 仕様注釈（`requires`/`ensures` や `//@` コメント）・証明コードの執筆、計画承認後の実装修正。依頼が CI への組み込みを求めるときは、設計が受け持ちに入れた CI の設定 | 検証結果の自己判定、承認前の本体変更 |
+| `verify` | 実装後の固定検査・テスト実行 | 仕様注釈・実装の修正、証明の結果の集約 |
+| `loom` | 証明・テストの結果を最終報告の 4 区分へまとめること、計画の承認の待ち | 判定の書き換え、CI の設定の変更 |
 | `fm-run` / `formal-method-core` | 性質の手法選定（`select-method`: `code_contract` + 言語 → `verus` / `lemmascript`）、コンテナ隔離での検証器実行、抜け道（未宣言の `admit`/`assume`/`sorry`/`external_body`/公理追加）の機械的拒否、契約検証と 4 区分・保証水準の集約 | 対象ソースコードの変更、ローカル検証器の起動 |
 | `fm-review` / `audit` | 計画承認前（`pre_plan`）と証明後（`post_proof`）の 2 段階独立レビュー、異系統 2 モデル確認、呼び出し元（`callsite`）の仕様抜け・開発者意図との乖離検出 | 作成側と同一モデルでの自己確認、対象の変更 |
 
@@ -900,7 +901,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
   - `status` は、軽量パスでない `review_policy` があれば、記録の足りない組を `problems` に挙げて `reviews` を `missing` にする。`pre_plan` の記録だけで `fresh` になると、再開したとき `post_proof` が飛ばされるため。レビューが成り立つかは見ない。
   - 指紋の合わないレビューは数えない。今の記録で足りていれば、系統を替えて残った古い記録では `stale` にせず、`problems` に示すだけにする。差し戻すと `post_proof` の記録も古くなり、段 5 の後まで作り直せないので、`fm-run` は `pre_plan` の不足だけを見て進む。古い記録は消さない（SP-FORMALMETHOD-014 が従う PR-BPDESIGNEDSKILL-034）。
   - 利用者の承認は計画に書かず、`approve-plan` が `out/approval.json`（`$defs/PlanApproval`）に計画の指紋と結んで書く。計画に書くと、承認で計画の指紋が変わり、計画を見たレビューが全て古くなる。`run-checks` は、承認が要るのに今の計画の承認が無ければ、検査の記録に触れる前に拒む。要る条件と手順の正本は [code-contract.md](../../plugins/loom/references/code-contract.md#計画の承認)。
-  - 依頼の条件（`$defs/CodeVerification`）は `run-checks` と `approve-plan` が計画とモデルに照らす。計画の役が自分で軽量パスを選ぶと、独立レビューと承認を利用者の知らないうちに省けるため。
+  - 依頼の条件（`$defs/CodeVerification`）は `run-checks` と `approve-plan` が計画とモデルに照らし、依頼が述べない方針には標準の値を求める。計画の役が自分で軽量パスを選ぶか方針を弱めると、独立レビューと承認を利用者の知らないうちに省けるため。
   - `callsite` の不成立とレビューの不足は、`fm-run` が `aggregate` の `confirmations_unresolved` に渡して `完了` を止める。
   - **限界**: `model_family` と `author_model_family` は申告で、実際に動いたモデルとは照らさない。
 - **`CodeTarget` の配置**: `$defs/CodeTarget` は `isabelle` と同じくモデルの性質の任意欄 `code_target` に置く（P2 #574 で確定）。

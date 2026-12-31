@@ -115,7 +115,7 @@ fn review_record(contract: &Value, is_current: bool) -> Option<ReviewRecord> {
 }
 
 /// 契約の `meta.input_digests` のうち、今の前段と合わないものの理由。
-fn changed_inputs(state_dir: &Path, rel: &str, contract: &Value) -> Vec<String> {
+pub(crate) fn changed_inputs(state_dir: &Path, rel: &str, contract: &Value) -> Vec<String> {
     let mut reasons = Vec::new();
     for dep in contract["meta"]["input_digests"]
         .as_array()

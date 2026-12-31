@@ -3,9 +3,9 @@
 
 use crate::contract::{contract_rel_path, validate_against_def};
 use crate::error::InputError;
-use crate::ledger::pre_plan_shortages;
+use crate::ledger::{changed_inputs, pre_plan_shortages};
 use crate::report_quadrants::code_targets;
-use crate::run_checks::read_json_file;
+use crate::run_checks::{model_paths, read_json_file};
 use crate::storage::{StateLock, write_checked};
 use crate::types::{self, PlanApproval, ReviewPolicy};
 use serde::Deserialize;
@@ -44,14 +44,21 @@ fn needs_approval(policy: &ReviewPolicy) -> bool {
     !policy.lightweight_unreviewed && policy.stages.iter().any(|s| s == "pre_plan")
 }
 
+/// 実コードを検証する計画に、依頼が書いていない欄で求める方針（`$defs/CodeVerification` の説明）。
+fn standard_policy() -> Value {
+    json!({
+        "stages": ["pre_plan", "post_proof"],
+        "min_distinct_model_families": 2,
+        "require_callsite_check": true,
+        "lightweight_unreviewed": false
+    })
+}
+
 /// モデルの `code_target` が、依頼の言語と前提の範囲にあるか。
-fn check_code_targets(state_dir: &Path, rel: &str, conditions: &Value) -> Result<(), InputError> {
+fn check_code_targets(targets: &[Value], rel: &str, conditions: &Value) -> Result<(), InputError> {
     let language = &conditions["language"];
     let allowed = conditions["allowed_assumptions"].as_array();
-    if language.is_null() && allowed.is_none() {
-        return Ok(());
-    }
-    for target in code_targets(state_dir)? {
+    for target in targets {
         if !language.is_null() && target["language"] != *language {
             return Err(InputError::new(format!(
                 "モデルの code_target.language（{}）が {rel} の code_verification.language（{language}）と違う",
@@ -73,7 +80,7 @@ fn check_code_targets(state_dir: &Path, rel: &str, conditions: &Value) -> Result
 }
 
 /// 計画とモデルが、依頼の `code_verification` に書かれた条件と合うか。
-/// 軽量パスは、依頼が許したときだけ受ける。
+/// 実コードのモデルがあれば、依頼が書いていない方針の欄は標準の値を求める。
 fn check_against_request(
     state_dir: &Path,
     policy: Option<&ReviewPolicy>,
@@ -85,7 +92,8 @@ fn check_against_request(
         let (request, _) = read_contract(state_dir, &rel, "ContractRequest")?;
         request["payload"]["code_verification"].clone()
     };
-    check_code_targets(state_dir, &rel, &conditions)?;
+    let targets = code_targets(state_dir)?;
+    check_code_targets(&targets, &rel, &conditions)?;
     let requested = &conditions["review_policy"];
     let is_lightweight = policy.is_some_and(|p| p.lightweight_unreviewed);
     if is_lightweight && requested["lightweight_unreviewed"] != json!(true) {
@@ -93,22 +101,52 @@ fn check_against_request(
             "計画の review_policy.lightweight_unreviewed が true だが、{rel} の code_verification.review_policy が軽量パスを許していない。計画を直すか、利用者が許した依頼で受け付け直す"
         )));
     }
-    let Some(wanted) = requested.as_object() else {
-        return Ok(());
+    let mut wanted = if targets.is_empty() {
+        json!({})
+    } else {
+        standard_policy()
     };
+    for (key, value) in requested.as_object().into_iter().flatten() {
+        wanted[key.as_str()] = value.clone();
+    }
     let planned = serde_json::to_value(policy)
         .map_err(|e| InputError::new(format!("review_policy を JSON にできない: {e}")))?;
-    let differing: Vec<&str> = wanted
-        .iter()
+    let differing: Vec<String> = wanted
+        .as_object()
+        .into_iter()
+        .flatten()
         .filter(|(key, value)| !is_same(&planned[key.as_str()], value))
-        .map(|(key, _)| key.as_str())
+        .map(|(key, value)| format!("{key}（求める値 {value}）"))
         .collect();
     if differing.is_empty() {
         return Ok(());
     }
     Err(InputError::new(format!(
-        "計画の review_policy が {rel} の code_verification.review_policy と違う: {}",
+        "計画の review_policy が、{rel} の code_verification.review_policy か、書かれていない欄の標準の値と違う: {}",
         differing.join("・")
+    )))
+}
+
+/// 承認する計画が、今の全てのモデルを見て作られているか。モデルが変われば、承認した仕様でなくなる。
+fn check_plan_inputs(state_dir: &Path, rel: &str, plan: &Value) -> Result<(), InputError> {
+    let mut problems = changed_inputs(state_dir, rel, plan);
+    let inputs = plan["meta"]["input_digests"].as_array();
+    for path in model_paths(state_dir)? {
+        let model = path
+            .strip_prefix(state_dir)
+            .unwrap_or(&path)
+            .to_string_lossy();
+        let is_listed = |dep: &Value| dep["path"] == *model;
+        if !inputs.into_iter().flatten().any(is_listed) {
+            problems.push(format!("{rel}: meta.input_digests に {model} が無い"));
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(InputError::new(format!(
+        "計画が今のモデルから作られていない: {}",
+        problems.join("; ")
     )))
 }
 
@@ -121,16 +159,13 @@ fn is_same(planned: &Value, wanted: &Value) -> bool {
 }
 
 /// `run-checks` が、検査の記録に触れる前に呼ぶ。
-pub(crate) fn require(
-    state_dir: &Path,
-    plan_payload: &Value,
-    plan_digest: &str,
-) -> Result<(), InputError> {
-    let policy = policy_of(plan_payload)?;
+pub(crate) fn require(state_dir: &Path, plan: &Value, plan_digest: &str) -> Result<(), InputError> {
+    let policy = policy_of(&plan["payload"])?;
     check_against_request(state_dir, policy.as_ref())?;
     if !policy.as_ref().is_some_and(needs_approval) {
         return Ok(());
     }
+    check_plan_inputs(state_dir, &contract_rel_path("plan", None)?, plan)?;
     let how = "計画のレビューと利用者の承認を得て approve-plan を呼ぶ";
     if matches!(state_dir.join(APPROVAL).try_exists(), Ok(false)) {
         return Err(InputError::new(format!(
@@ -164,6 +199,7 @@ pub fn run_approve_plan(input: Value) -> Result<Value, InputError> {
             "{plan_rel} は承認の要る計画でない（review_policy が無い、軽量パス、または stages に pre_plan が無い）"
         )));
     };
+    check_plan_inputs(state_dir, &plan_rel, &plan)?;
     let missing = pre_plan_shortages(state_dir, policy);
     if !missing.is_empty() {
         return Err(InputError::new(format!(

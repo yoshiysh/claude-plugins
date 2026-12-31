@@ -1784,7 +1784,7 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
-        "ci_command": { "type": ["string", "null"] }
+        "ci_command": { "description": "対象の repo で同じ証明を検査するコマンド。loom が CI への組み込みの候補として報告する。無ければ null", "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1824,13 +1824,13 @@
       "additionalProperties": false
     },
     "CodeVerification": {
-      "description": "実コードを直接検証する条件。書いた欄だけが条件になる",
+      "description": "実コードを直接検証する条件。language と allowed_assumptions は、書いたときだけ条件になる",
       "type": "object",
       "properties": {
         "language": { "$ref": "#/$defs/CodeLanguage" },
         "allowed_assumptions": { "description": "証明が前提にしてよいものの識別子（CodeTarget の allowed_assumptions）。書けば、この外の前提は使わない", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "review_policy": {
-          "description": "計画の review_policy に求める値。run-checks は、違う値の計画と、ここが lightweight_unreviewed: true でないのに軽量パスを選んだ計画を拒む",
+          "description": "計画の review_policy に求める値。モデルに code_target があれば、書いていない欄は標準の値（stages は pre_plan と post_proof、min_distinct_model_families は 2、require_callsite_check は true、lightweight_unreviewed は false）を求める。run-checks と approve-plan は、違う計画を拒む",
           "type": "object",
           "properties": {
             "stages": { "type": "array", "items": { "$ref": "#/$defs/ReviewStage" } },
@@ -2243,7 +2243,7 @@
       ]
     },
     "ApprovePlanInput": {
-      "description": "approve-plan サブコマンドの入力。利用者が承認した今の out/plan.json の指紋を out/approval.json に書く。計画前のレビューが揃っていない計画と、承認の要らない計画は拒む",
+      "description": "approve-plan サブコマンドの入力。利用者が承認した今の out/plan.json の指紋を out/approval.json に書く。計画前のレビューが揃っていない計画と、meta.input_digests が今の全てのモデルを挙げていない計画と、承認の要らない計画は拒む",
       "type": "object",
       "required": ["state_dir", "approved_at"],
       "properties": {
@@ -2263,7 +2263,7 @@
       "additionalProperties": false
     },
     "RunChecksInput": {
-      "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）。承認の要る計画（review_policy が軽量パスでなく stages に pre_plan を持つ）は、今の計画を承認した out/approval.json が無ければ拒む",
+      "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）。承認の要る計画（review_policy が軽量パスでなく stages に pre_plan を持つ）は、今の計画を承認した out/approval.json が無いか、承認の後にモデルが変わっていれば拒む",
       "type": "object",
       "required": ["state_dir"],
       "properties": {

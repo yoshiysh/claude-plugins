@@ -1576,7 +1576,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
-    approval::require(&state_dir, &plan_doc["payload"], &plan_digest)?;
+    approval::require(&state_dir, &plan_doc, &plan_digest)?;
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")

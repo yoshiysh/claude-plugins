@@ -287,9 +287,10 @@ function unusableReason(run) {
 
 // run の保証水準。水準を持たない run は、実コードの検証でなければ水準の外なので undefined。
 function runAssuranceLevel(run) {
-  if (unusableReason(run)) return 'unverified'
-  const { status, assurance_level: level } = run.result
+  const level = run.result?.assurance_level
   if (level === undefined && !run.is_code) return undefined
+  if (unusableReason(run)) return 'unverified'
+  const { status } = run.result
   return status === '完了' && Object.hasOwn(ASSURANCE_RANK, level ?? '') ? level : 'unverified'
 }
 
@@ -316,7 +317,7 @@ function buildReportQuadrants(L, snap) {
   const usable = runs.filter((run) => !unusableReason(run))
   const listed = (key) => usable.flatMap((run) => arr(run.result.report_quadrants?.[key]))
   const vs = snap.verifyStatus
-  const isCurrent = (x) => !!x && x.key === vs.impl_key
+  const isCurrent = (x) => !!x && !!snap.verified_impl_key && x.key === snap.verified_impl_key
   const checksPassed = isCurrent(vs?.checks) && vs.checks.passed === true
   const boundary = snap.implementStatus?.boundary_test?.path
   return {

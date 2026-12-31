@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const AT: &str = "2026-12-31T00:00:00Z";
+const MODEL: &str = "out/models/m1.json";
 const HOLDS: &str = "成り立つ";
 
 fn write_contract(state: &Path, rel: &str, kind: &str, digests: &Value, payload: &Value) {
@@ -25,7 +26,7 @@ fn policy() -> Value {
     json!({
         "author_model_family": "anthropic",
         "stages": ["pre_plan", "post_proof"],
-        "min_distinct_model_families": 1,
+        "min_distinct_model_families": 2,
         "require_callsite_check": true,
         "lightweight_unreviewed": false
     })
@@ -42,7 +43,11 @@ fn write_plan(state: &Path, policy: &Value) {
     if !policy.is_null() {
         payload["review_policy"] = policy.clone();
     }
-    write_contract(state, "out/plan.json", "plan", &json!([]), &payload);
+    let models: Vec<Value> = fs::read(state.join(MODEL))
+        .iter()
+        .map(|b| json!({ "contract": "model", "path": MODEL, "digest": sha256_bytes(b) }))
+        .collect();
+    write_contract(state, "out/plan.json", "plan", &json!(models), &payload);
 }
 
 fn plan_digest(state: &Path) -> String {
@@ -59,6 +64,11 @@ fn write_review(state: &Path, family: &str, result: &str) {
     });
     let rel = format!("out/reviews/pre_plan--extraction--{family}.json");
     write_contract(state, &rel, "reviews", &digests, &payload);
+}
+
+fn write_reviews(state: &Path) {
+    write_review(state, "openai", HOLDS);
+    write_review(state, "google", HOLDS);
 }
 
 fn write_request(state: &Path, conditions: &Value) {
@@ -86,14 +96,14 @@ fn write_code_model(state: &Path, language: &str, assumptions: &[&str]) {
             "entry_symbol": "f", "allowed_assumptions": assumptions
         } }]
     });
-    write_contract(state, "out/models/m1.json", "model", &json!([]), &payload);
+    write_contract(state, MODEL, "model", &json!([]), &payload);
 }
 
 /// 計画と、揃った計画前のレビューを持つ状態空間。
 fn reviewed(name: &str) -> PathBuf {
     let state = temp_path(name);
     write_plan(&state, &policy());
-    write_review(&state, "openai", HOLDS);
+    write_reviews(&state);
     state
 }
 
@@ -189,7 +199,7 @@ fn a_plan_without_current_holding_reviews_cannot_be_approved() {
     };
     refused("系統数が不足");
 
-    write_review(&state, "openai", HOLDS);
+    write_reviews(&state);
     write_plan(&state, &policy_with("require_callsite_check", json!(false)));
     refused("系統数が不足");
 
@@ -242,12 +252,14 @@ fn the_lightweight_path_needs_the_permission_of_the_request() {
 
 #[test]
 fn a_plan_that_differs_from_the_requested_conditions_is_refused() {
-    let state = reviewed("conditions");
-    call("approve-plan", &approve_input(&state));
+    let state = temp_path("conditions");
     write_code_model(&state, "rust", &["clock"]);
+    write_plan(&state, &policy());
+    write_reviews(&state);
+    call("approve-plan", &approve_input(&state));
     for (conditions, word) in [
         (
-            json!({ "review_policy": { "min_distinct_model_families": 2 } }),
+            json!({ "review_policy": { "min_distinct_model_families": 3 } }),
             "min_distinct_model_families",
         ),
         (
@@ -269,6 +281,50 @@ fn a_plan_that_differs_from_the_requested_conditions_is_refused() {
 
     write_plan(&state, &Value::Null);
     assert_run_refused(&state, "stages");
+}
+
+/// 実コードのモデルがあれば、依頼が述べていない方針を計画が弱めても、省いても通さない。
+#[test]
+fn a_code_plan_must_keep_the_standard_policy_unless_the_request_says_otherwise() {
+    let state = temp_path("standard-policy");
+    write_code_model(&state, "rust", &[]);
+    let weaker = [
+        ("stages", json!(["post_proof"])),
+        ("min_distinct_model_families", json!(1)),
+        ("require_callsite_check", json!(false)),
+    ];
+    for request in [Value::Null, json!({ "language": "rust" })] {
+        write_request(&state, &request);
+        for (key, value) in weaker.clone() {
+            write_plan(&state, &policy_with(key, value));
+            assert_run_refused(&state, key);
+        }
+        write_plan(&state, &Value::Null);
+        assert_run_refused(&state, "stages");
+    }
+    write_request(
+        &state,
+        &json!({ "review_policy": { "stages": ["post_proof"] } }),
+    );
+    write_plan(&state, &policy_with("stages", json!(["post_proof"])));
+    assert_run_accepted(&state);
+}
+
+#[test]
+fn an_approval_holds_only_while_the_models_are_those_of_the_plan() {
+    let state = temp_path("approval-models");
+    write_plan(&state, &policy());
+    write_reviews(&state);
+    write_code_model(&state, "rust", &[]);
+    let reason = refusal("approve-plan", &approve_input(&state));
+    assert!(reason.contains(MODEL), "{reason}");
+
+    write_plan(&state, &policy());
+    write_reviews(&state);
+    call("approve-plan", &approve_input(&state));
+    assert_run_accepted(&state);
+    write_code_model(&state, "rust", &["clock"]);
+    assert_run_refused(&state, "指紋が変わった");
 }
 
 #[test]
