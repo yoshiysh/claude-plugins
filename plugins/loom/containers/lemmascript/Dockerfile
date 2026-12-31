@@ -1,5 +1,5 @@
 # context は prepare-image が作る。URL・SHA256 は tools.json の、build する arch の値を渡す。
-FROM node:24-trixie-slim AS fetch-ls
+FROM node:26-trixie-slim AS fetch-ls
 ARG URL
 ARG SHA256
 ADD ${URL} /lemmascript.tgz
@@ -25,7 +25,7 @@ RUN set -eu; \
   rm /lean.tar.zst; \
   chmod -R a+rX /opt/lean
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 COPY --from=fetch-ls /opt/lemmascript /opt/lemmascript
 COPY --from=fetch-lean /opt/lean /opt/lean
 ENV PATH="/opt/lean/bin:${PATH}"
