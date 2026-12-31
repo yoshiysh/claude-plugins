@@ -48,6 +48,7 @@ pub mod tools;
 pub mod types;
 pub mod verdict;
 
+mod approval;
 mod check_evidence;
 mod complete_return;
 mod mapping_rows;
@@ -57,6 +58,7 @@ mod partition_assemble;
 mod partition_models;
 mod plan_skeleton;
 mod potential_search;
+mod report_quadrants;
 mod review_policy;
 mod review_tally;
 mod state_estimate;
@@ -70,7 +72,7 @@ use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 28] = [
+pub const SUBCOMMANDS: [&str; 29] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -99,6 +101,7 @@ pub const SUBCOMMANDS: [&str; 28] = [
     "prepare-image",
     "check-evidence",
     "find-potential",
+    "approve-plan",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -143,6 +146,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "prepare-image" => container::run_prepare_image,
         "check-evidence" => check_evidence::run,
         "find-potential" => potential_search::run,
+        "approve-plan" => approval::run_approve_plan,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)

@@ -11,6 +11,7 @@ use crate::adapter_isabelle::{self, ModelTarget, ProofReport, ProofResult, Rejec
 use crate::adapter_lean;
 use crate::adapter_lemmascript;
 use crate::adapter_verus;
+use crate::approval;
 use crate::checks_alloy;
 use crate::checks_clingo;
 use crate::checks_common::{exact_input_refs, expected_answer};
@@ -186,7 +187,7 @@ pub(crate) fn read_json_file(path: &Path, label: &str) -> Result<(Value, String)
 }
 
 /// `out/models/*.json` のパスを名前順に返す。無ければ空。
-fn model_paths(state_dir: &Path) -> Result<Vec<PathBuf>, InputError> {
+pub(crate) fn model_paths(state_dir: &Path) -> Result<Vec<PathBuf>, InputError> {
     let unreadable = |e: std::io::Error| InputError::new(format!("out/models を列挙できない: {e}"));
     let entries = match fs::read_dir(state_dir.join("out").join("models")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -1575,14 +1576,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
-    if let Some(gate) = plan_doc["payload"].get("approval_gate") {
-        let gate_status = gate.get("status").and_then(Value::as_str).unwrap_or("");
-        if gate_status != "approved" {
-            return Err(InputError::new(format!(
-                "out/plan.json の approval_gate.status が {gate_status}（未承認）のため検査を実行できない。計画レビューと利用者承認を得て approved に更新してから run-checks を実行する"
-            )));
-        }
-    }
+    approval::require(&state_dir, &plan_doc["payload"], &plan_digest)?;
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")

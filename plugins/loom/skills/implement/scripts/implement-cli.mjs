@@ -8,7 +8,7 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
-  statusOf, submitWrite, syncContracts, unitList,
+  setAnnotateOnly, statusOf, submitWrite, syncContracts, unitList,
 } from './implement-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -18,7 +18,7 @@ const NO_RESULT = '結果のファイルが無いか JSON でない'
 const BOUNDARY_TEST_TIMEOUT_MS = 60_000
 
 const FLAGS = {
-  init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total', 'annotate-only'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -27,7 +27,7 @@ const FLAGS = {
   rework: ['state', 'unit', 'cause', 'file'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
-  config: ['state', 'max-unit-rounds', 'max-agents-total'],
+  config: ['state', 'max-unit-rounds', 'max-agents-total', 'annotate-only'],
   hint: ['state', 'text'],
   status: ['state'],
 }
@@ -51,6 +51,7 @@ function parse(command, argv) {
 }
 const need = (o, k) => { if (typeof o[k] !== 'string' || !o[k]) throw fail(`--${k} が要る`); return o[k] }
 const posInt = (v, flag) => { if (!/^[1-9]\d*$/.test(String(v))) throw fail(`--${flag} は正の整数: ${v}`); return Number(v) }
+const bool = (v, flag) => { if (v !== 'true' && v !== 'false') throw fail(`--${flag} は true か false: ${v}`); return v === 'true' }
 const read = (f) => readFileSync(f, 'utf8')
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
@@ -157,6 +158,7 @@ function cmdInit(o) {
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
     max_unit_rounds: o['max-unit-rounds'] !== undefined ? posInt(o['max-unit-rounds'], 'max-unit-rounds') : DEFAULT_CONFIG.max_unit_rounds,
+    annotate_only: o['annotate-only'] !== undefined ? bool(o['annotate-only'], 'annotate-only') : DEFAULT_CONFIG.annotate_only,
   }
   const L = newLedger({ design, testStatus, repo, roles, config })
   const mt = missingTests(L)
@@ -481,6 +483,7 @@ function cmdQuery(o) {
         inputs: {
           repo: L.repo,
           unit: { id: u.id, kind: u.kind, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          annotate_only: L.config.annotate_only,
           paths: u.paths,
           tests: u.tests,
           depends,
@@ -627,7 +630,12 @@ function cmdConfig(o) {
     const changed = []
     if (o['max-agents-total'] !== undefined) { L.config.max_agents_total = posInt(o['max-agents-total'], 'max-agents-total'); changed.push(`max_agents_total=${L.config.max_agents_total}`) }
     if (o['max-unit-rounds'] !== undefined) { L.config.max_unit_rounds = posInt(o['max-unit-rounds'], 'max-unit-rounds'); changed.push(`max_unit_rounds=${L.config.max_unit_rounds}`) }
-    if (!changed.length) throw fail('変更する設定（--max-agents-total / --max-unit-rounds）が 1 つも無い')
+    if (o['annotate-only'] !== undefined) {
+      if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため --annotate-only を変えられない')
+      setAnnotateOnly(L, bool(o['annotate-only'], 'annotate-only'))
+      changed.push(`annotate_only=${L.config.annotate_only}`)
+    }
+    if (!changed.length) throw fail('変更する設定（--max-agents-total / --max-unit-rounds / --annotate-only）が 1 つも無い')
     L.stopped = null
     addEvent(L, { stage: 'config', kind: 'config_updated', text: changed.join(', ') })
     const ev = L.events.at(-1)

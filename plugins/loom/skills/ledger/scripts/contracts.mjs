@@ -1,10 +1,11 @@
 // 契約ファイル: 閉じた小さなスキーマの照合器、status の共通の欄、goal の契約、登録簿（KIND と種類ごとの置き場・スキーマ）と読み出し
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_DOC_KIND, STAGE_IDS, STAGE_RANK } from './canon.mjs'
-import { LedgerError, OWNER_RE, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
+import { LedgerError, OWNER_RE, attachedName, checkStage, noLinkPath, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -1162,61 +1163,82 @@ export function readFindings(stateDir) {
   return out.sort(order)
 }
 
-function readRegularJson(file, label) {
-  let st
+// base の下の通常ファイルを JSON として読む。無ければ undefined（JSON の null と分ける）。
+function readRegularJson(base, rel, label) {
+  const file = noLinkPath(base, rel, label)
+  let st = null
   try { st = lstatSync(file) } catch (e) {
-    if (e && e.code === 'ENOENT') return null
+    if (e.code === 'ENOENT') return undefined
     throw new LedgerError(`${label} を確認できない: ${e.message}`)
   }
-  if (st.isSymbolicLink() || !st.isFile()) throw new LedgerError(`${label} が通常ファイルでない（symlink は拒否する）`)
+  if (!st.isFile()) throw new LedgerError(`${label} が通常ファイルでない`)
   let raw
   try { raw = readFileSync(file, 'utf8') } catch (e) { throw new LedgerError(`${label} を読めない: ${e.message}`) }
   try { return JSON.parse(raw) } catch (e) { throw new LedgerError(`${label} が JSON として読めない: ${e.message}`) }
 }
 
-// 黒板の out/fm-run/<run_id>/ に保存された形式検証の結果（out/result.json）と、実コード対象モデルの ci_command / allowed_assumptions を読む。
-// 報告の 4 区分・保証水準・CI 組み込み案内を組むためだけに使い、fm-run の台帳は書き換えない。
-// symlink および破損した result.json / models/*.json は黙殺せず LedgerError（fail-closed）で拒む。
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+
+// out/fm-run/<rel> の契約の payload。ファイルが無ければ null。
+function readFmPayload(base, rel) {
+  const label = `out/fm-run/${rel}`
+  const doc = readRegularJson(base, rel, label)
+  if (doc === undefined) return null
+  if (!isObject(doc) || !isObject(doc.payload)) throw new LedgerError(`${label} の payload が object でない`)
+  return doc.payload
+}
+
+// 1 つの run のモデルの実コードの対象（code_target）。
+function readCodeTargets(base, runId) {
+  const rel = `${runId}/out/models`
+  const label = `out/fm-run/${rel}`
+  const dir = noLinkPath(base, rel, label)
+  if (!existsSync(dir)) return []
+  if (!lstatSync(dir).isDirectory()) throw new LedgerError(`${label} がディレクトリでない`)
+  return readdirSync(dir).filter((name) => name.endsWith('.json')).sort().flatMap((name) => {
+    const { properties = [] } = readFmPayload(base, `${rel}/${name}`) || {}
+    if (!Array.isArray(properties)) throw new LedgerError(`${label}/${name} の properties が配列でない`)
+    return properties.map((p) => p?.code_target).filter(isObject)
+  })
+}
+
+// 検証した後に中身が変わったか、消えた対象のファイル。
+const changedTargets = (manifest) => (Array.isArray(manifest.targets) ? manifest.targets : [])
+  .flatMap((t) => (Array.isArray(t?.files) ? t.files : []))
+  .filter((f) => {
+    try { return `sha256:${createHash('sha256').update(readFileSync(f.abs_path)).digest('hex')}` !== f.content_hash } catch { return true }
+  })
+  .map((f) => String(f?.abs_path))
+
+const textsOf = (xs) => [...new Set(xs.filter((x) => typeof x === 'string').map((x) => x.trim()).filter(Boolean))]
+
+// 黒板の out/fm-run/<run_id>/ に保存された形式検証の run を、報告のために読む（fm-run の台帳は書き換えない）。
+// 別の run が直す前の run として指すもの（manifest の previous）は、置き換えられているので返さない。
+// 読めないもの・契約の形でないもの・symlink を通るものは、黙殺せず LedgerError で拒む。
 export function readFmRuns(stateDir) {
   const base = outArea(realState(stateDir), 'fm-run')
-  if (!base || !existsSync(base)) return []
-  const baseStat = lstatSync(base)
-  if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) throw new LedgerError('out/fm-run がディレクトリでない（symlink は拒否する）')
-  const entries = readdirSync(base, { withFileTypes: true })
-  const out = []
-  for (const ent of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+  if (!base) return []
+  const runs = []
+  const replaced = new Set()
+  for (const ent of readdirSync(base, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (ent.isSymbolicLink()) throw new LedgerError(`out/fm-run/${ent.name} が symlink のため拒否する`)
     if (!ent.isDirectory()) continue
-    const dir = path.join(base, ent.name)
-    const resDoc = readRegularJson(path.join(dir, 'out', 'result.json'), `out/fm-run/${ent.name}/out/result.json`)
-    if (resDoc === null) continue
-    if (!resDoc || typeof resDoc !== 'object' || typeof resDoc.payload !== 'object' || !resDoc.payload || Array.isArray(resDoc.payload)) {
-      throw new LedgerError(`out/fm-run/${ent.name}/out/result.json の payload が object でない`)
-    }
-    const ci_commands = []
-    const allowed_assumptions = []
-    const modelsDir = path.join(dir, 'out', 'models')
-    if (existsSync(modelsDir)) {
-      const mstat = lstatSync(modelsDir)
-      if (mstat.isSymbolicLink() || !mstat.isDirectory()) throw new LedgerError(`out/fm-run/${ent.name}/out/models がディレクトリでない（symlink は拒否する）`)
-      const mEntries = readdirSync(modelsDir, { withFileTypes: true })
-      for (const me of mEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-        if (!me.name.endsWith('.json')) continue
-        if (me.isSymbolicLink() || !me.isFile()) throw new LedgerError(`out/fm-run/${ent.name}/out/models/${me.name} が通常ファイルでない（symlink は拒否する）`)
-        const mdoc = readRegularJson(path.join(modelsDir, me.name), `out/fm-run/${ent.name}/out/models/${me.name}`)
-        for (const prop of (mdoc?.payload?.properties || [])) {
-          const ct = prop?.code_target
-          if (!ct || typeof ct !== 'object') continue
-          if (typeof ct.ci_command === 'string' && ct.ci_command.trim()) ci_commands.push(ct.ci_command.trim())
-          for (const a of (Array.isArray(ct.allowed_assumptions) ? ct.allowed_assumptions : [])) {
-            if (typeof a === 'string' && a.trim()) allowed_assumptions.push(a.trim())
-          }
-        }
-      }
-    }
-    out.push({ run_id: ent.name, result: resDoc.payload, ci_commands: [...new Set(ci_commands)], allowed_assumptions: [...new Set(allowed_assumptions)] })
+    const manifest = readFmPayload(base, `${ent.name}/out/manifest.json`)
+    const result = readFmPayload(base, `${ent.name}/out/result.json`)
+    if (typeof manifest?.previous?.state_dir === 'string') replaced.add(manifest.previous.state_dir)
+    if (manifest || result) runs.push({ run_id: ent.name, manifest, result })
   }
-  return out
+  return runs.filter((r) => !replaced.has(path.join(base, r.run_id))).map(({ run_id, manifest, result }) => {
+    const targets = readCodeTargets(base, run_id)
+    return {
+      run_id,
+      result,
+      changed_targets: manifest ? changedTargets(manifest) : null,
+      is_code: targets.length > 0,
+      ci_commands: textsOf(targets.map((t) => t.ci_command)),
+      allowed_assumptions: textsOf(targets.flatMap((t) => (Array.isArray(t.allowed_assumptions) ? t.allowed_assumptions : []))),
+    }
+  })
 }
 
 // 今の run の todo（番号が最大のもの。無ければ null）。番号が 1 から抜けなく続いていなければ拒む（名前と中身の違いは listContracts が拒む）。

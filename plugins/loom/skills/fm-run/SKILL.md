@@ -31,7 +31,7 @@ user-invocable: false
 
 ## 依頼の受け方（SP-FORMALMETHOD-001）
 
-依頼の項目は 5 つ（対象 `targets`・目標 `goals`・既知の要求 `known_requirements`・検証範囲 `scope`・時間の上限 `time_limit_seconds`）とする。形は `$defs/IntakeRequest` に従う。
+依頼の項目は 6 つ（対象 `targets`・目標 `goals`・既知の要求 `known_requirements`・検証範囲 `scope`・時間の上限 `time_limit_seconds`・実コードの検証の条件 `code_verification`）とする。`code_verification` に書くものは [実コードの検証の進め方](../../references/code-contract.md#依頼の条件)に従う。形は `$defs/IntakeRequest` に従う。
 
 1. **別のスキルが依頼 JSON を渡したとき**: 依頼 JSON を書き換えずに `intake` 入力の `request` 欄へ入れて呼ぶ。
 2. **人が自然文で頼んだとき**: 文に書かれた値だけで依頼の下書きを作り、依頼元に確認を得てから `intake` を呼ぶ。文に無い任意の項目・時間上限・範囲を推測で補わない。
@@ -97,14 +97,13 @@ JSON
 
 ### 計画承認前の独立レビューと承認ゲート（段 4 と段 5 の間）
 
-`out/plan.json` に `review_policy` があり `lightweight_unreviewed` が `false` で、`stages` に `pre_plan` があるときに行う。証明の後に回すと、誤った仕様のまま証明を作る。
+`out/plan.json` に `review_policy` があり `lightweight_unreviewed` が `false` で、`stages` に `pre_plan` があるときに行う。証明の後に回すと、誤った仕様のまま証明を作る。`lightweight_unreviewed` が `true` の計画は、この節を飛ばして段 5 に進む（[実コードの検証の進め方](../../references/code-contract.md#軽量パス)）。
 
 1. [別モデルの割り当て](#独立確認段-6と原因分類段-7の-router-責務)に従い、`/loom:fm-review` を `review_stage: "pre_plan"` で起動する。観点は `extraction` が必須で、渡すのは段 0〜4 の契約と対象ファイル（検査の記録はまだ無い）。
 2. `formal-method-core status` の `reviews` が `invalid` でなく、`problems` に `pre_plan` の不足が無いことを確かめる。差し戻した後は、段 6 まで作り直せない `post_proof` の古い記録で `stale` になるが、`pre_plan` の不足が無ければ進んでよい。`next_space` は `checks` を先に示すので、不足の判断に使わない。不足があれば、足りない系統のレビューを起動する。
-3. `pre_plan` の[有効な記録](#独立確認段-6と原因分類段-7の-router-責務)を `check-det` の `reviews` に渡す（`review_policy` は渡さない）。全ての `result` が `成り立つ` なら手順 4 に進む。
-4. `成り立たない` があれば、段 5 に進まず、出力の `return_to` の段（`null` なら指摘の対象の段）へ戻して直し、1 からやり直す。`確認できず` が残るか、直しても同じ指摘が残るなら、[レビューが揃わないとき](#独立確認段-6と原因分類段-7の-router-責務)に従う。
-5. **計画承認ゲート（`approval_gate`）**: `out/plan.json` に `approval_gate` がある場合、`pre_plan` レビュー通過後に `approval_gate.status` を `"ready_to_prove"` として仕様・具体例・事前事後条件の注釈（`spec_annotated_only: true` の間は関数本体を変えない）を利用者へ提示し、明示的な承認を得る。承認前に司令塔が自分で `approved` にしない。利用者の承認を得たら `approval_gate` を `{"status": "approved", "spec_annotated_only": false, "approved_at": "<ISO8601>"}` に更新して `validate-contract` で確定してから段 5 へ進む。`run-checks` は `approval_gate.status` が `"approved"` でない計画を機械的に拒む。
-6. **軽量パス（`lightweight_unreviewed: true`）**: 単一の純粋関数など小規模・低リスクな対象で計画書と独立レビューを省く場合は、`pre_plan` と承認ゲート待ちを経ずに段 5 へ進める。段 8 の `check-det`・`aggregate`・`render` が保証水準を `unreviewed_tool_proof` として出力し、独立レビュー済み証明（`independently_reviewed_proof`）と厳格に区別する。
+3. `pre_plan` の[有効な記録](#独立確認段-6と原因分類段-7の-router-責務)を `check-det` の `reviews` に渡す（`review_policy` は渡さない）。全ての `result` が `成り立つ` なら手順 5 に、そうでなければ手順 4 に進む。
+4. `成り立たない` があれば、出力の `return_to` の段（`null` なら指摘の対象の段）へ戻して直し、1 からやり直す。`確認できず` が残るか、直しても同じ指摘が残るなら、[レビューが揃わないとき](#独立確認段-6と原因分類段-7の-router-責務)に従う。
+5. [実コードの検証の進め方](../../references/code-contract.md#計画の承認)のとおり利用者の承認を得て `formal-method-core approve-plan` を呼び、段 5 へ進む。承認を得られなければ、段 5 に進まずに止まる。`run-checks` は、今の計画の承認が無ければ拒む。
 
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
 
@@ -123,7 +122,7 @@ JSON
   - `extraction` の記録が無いか、`result` が `成り立つ` でない `extraction` の記録がある（形式化しない性質だけの run でも同じ）。
   - `callsite` の確認を求められたのに記録が無いか、`result` が `成り立つ` でない `callsite` の記録がある。
   - `review_policy_check.satisfied` が `false` である。軽量パス（`lightweight_unreviewed` が `true`）は、独立レビューを求めず保証水準で区別するので除く。
-- `out/plan.json` に `review_policy` があれば、段 8 の `check-det` にそのまま渡し、出力の `review_policy_check.assurance_level` を `aggregate` の `assurance_level` に渡し、`missing` を `result.unverified` に載せる。`result.assurance_level` には `aggregate` の出力の値を写す。`check-det` の値は渡した検査しか見ないので、停止した run や一部しか証明していない run でも証明済みになりうる。
+- `out/plan.json` に `review_policy` があれば、段 8 の `check-det` にそのまま渡し、出力の `review_policy_check.assurance_level` を `aggregate` の `assurance_level` に渡し、`missing` を `result.unverified` に載せる。`result.assurance_level` と `result.report_quadrants` には `aggregate` の出力の値を写し、`null` の欄は書かない。`check-det` の値は渡した検査しか見ないので、停止した run や一部しか証明していない run でも証明済みになりうる。
 - `callsite` を確かめたら、`targets` の外の呼び出し元は確かめていないことを `result.unverified` に載せる。確認役は対象の外を読めず、残っていても気づけない。
 - 助言 `check-state-count-first` の付いた性質を確かめる `kind: property` の検査だけは、記録に `state_estimate` を持つ（契約・合成・sanity・変異の検査には無い）。`count` が状態数（`exhausted` が `false` なら下限）、`reason` が見積もれなかった理由、`properties[].agrees` が計画の判断と合うか。判定の入力ではないので、`check-det`・`aggregate` には渡さず、`検証済み` の根拠にしない。`agrees` が `false` の食い違いは `run-checks` の出力の `performance.findings` にも候補つきで出るので、`result.performance` の `findings` に写して依頼元に示す。再利用した検査（出力の `reused`）の食い違いはそこに出ないので、記録の `state_estimate.properties[].agrees` を読んで同じく示す。この run の計画と判定は変えない。
 - `out/partitions.json` の `adopted` を `check-det` の `partitions_adopted` と `aggregate` の `composition_applies` に、payload をそのまま `result.decomposition` に渡す。
@@ -161,4 +160,4 @@ JSON
 
 ## 結果の提示（SP-FORMALMETHOD-003）
 
-段 8 で `check-det` → `aggregate` → `render` を通して確定した `out/result.json`（`validate-contract` 済み）への参照と `render` 出力の Markdown 要約（`report.md`）を依頼元へ提示する。実コード直接検証または `review_policy` を持つ run では、`result.assurance_level`（`aggregate` の出力値）と `result.report_quadrants`（`proved`・`tested`・`assumptions`・`out_of_scope` の 4 区分）を `out/result.json` に載せて `render` へ渡し、保証水準（特に軽量パス `unreviewed_tool_proof` と本証明 `independently_reviewed_proof` の区別）と 4 区分を明示する。結果の数値・判定・未検証項目・反例・原因・問い・保証水準・4 区分を router の裁量で書き換えたり省略したりしない。
+段 8 で `check-det` → `aggregate` → `render` を通して確定した `out/result.json`（`validate-contract` 済み）への参照と `render` 出力の Markdown 要約（`report.md`）を依頼元へ提示する。結果の数値・判定・未検証項目・反例・原因・問い・保証水準・4 区分を router の裁量で書き換えたり省略したりしない。

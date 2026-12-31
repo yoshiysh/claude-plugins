@@ -14,7 +14,7 @@ return { LIMITS, isStr, arr, canon, norm, WRITE_SCHEMA, shapeProblems }`)()
 export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo }
 
 export const MAX_FAIL_STREAK = 2
-export const DEFAULT_CONFIG = { max_agents_total: 200, max_unit_rounds: 2 }
+export const DEFAULT_CONFIG = { max_agents_total: 200, max_unit_rounds: 2, annotate_only: false }
 
 export const arr = (a) => (Array.isArray(a) ? a : [])
 export const unitList = (L) => Object.values(L.units || {}).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
@@ -220,6 +220,13 @@ export function applyRework(L, { units = [], causes = {} } = {}) {
   return { touched }
 }
 
+// 注釈だけを書くかを切り替え、書き終えた単位を書き直しに戻す。欠陥の差し戻しではないので rounds は増やさない。
+export function setAnnotateOnly(L, value) {
+  if (L.config.annotate_only === value) return
+  L.config.annotate_only = value
+  for (const u of unitList(L)) Object.assign(u, { impl_for: null, impl_hash: {}, impl_tests: {}, tries: 0 })
+}
+
 export const openHuman = (L) => {
   const answered = new Set(arr(L.answers).map((a) => a.target))
   return arr(L.human).filter((h) => !answered.has(h.id))
@@ -251,6 +258,7 @@ export function decide(L, { tamperedTests = [] } = {}) {
 
   if (implTodo(L).length) return { step: 'implement' }
   if (implPending(L).length) return { stop: 'blocked', cause: 'failure', reasons: ['依存関係が解消できず実装を進められない単位が残っている'] }
+  if (L.config.annotate_only) return { stop: 'blocked', cause: 'annotate_only', reasons: ['注釈だけの実装を終えた。計画の承認を得てから config --annotate-only false で本体の実装に移る'] }
   return { stop: 'complete', reasons: ['全単位の実装が完了した'] }
 }
 

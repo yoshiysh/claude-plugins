@@ -107,6 +107,7 @@ const GUIDES = {
   implement: `## あなたの役: 実装の担当（implementer、担当ごとに単位 1 つ）
 query の inputs の design（単位の設計の写し）に沿って受け持ちのファイルを書く。inputs の tests（別の担当が先に書いたテスト）は読むだけで変えない（CLI が変更を照らす）。依存する単位（depends）は読むだけ。前の回の欠陥と原因（causes）があれば、指摘の箇所だけを繕わず、原因を除くように受け持ち全体を設計に合わせて作り直す。
 - 書いてよいのは inputs の paths（repo からの相対。repo は inputs の repo）だけ。他のファイルは書かない・消さない。
+- inputs の annotate_only が true なら、計画の承認を待つ段階なので、仕様の注釈（型・事前条件・事後条件）と具体例だけを書き、在る関数の本体を変えない。新しい関数は、署名と注釈と、未実装を示す本体だけを書く。
 - 書いた path を written に、果たせなかったことを unresolved に返す。`,
 }
 

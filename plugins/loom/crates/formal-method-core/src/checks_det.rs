@@ -4,6 +4,7 @@
 use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::missing_checks::{DETECTION_UNCONFIRMED, MissingCheck, PlanRecords};
+use crate::report_quadrants;
 use crate::review_policy::{ReviewRecord, shortages};
 use crate::schema;
 use crate::types;
@@ -394,6 +395,7 @@ fn compare_with_plan(
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 /// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
+/// 4 区分は、残った保証水準と状態空間から導く。
 /// 渡された保証水準は、完了し、全ての性質が検証済みで、sanity と変異のほかの検査が全て証明した run だけに残す。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
@@ -514,6 +516,9 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             "unverified".to_string()
         }
     });
+    let report_quadrants = assurance_level.as_deref().and_then(|level| {
+        report_quadrants::derive(Path::new(&parsed.state_dir), level, &prop_outputs).ok()
+    });
 
     Ok(json!({
         "status": status,
@@ -526,6 +531,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
         "verifiability": diagnosed.map(|d| d.listed),
         "assurance_level": assurance_level,
+        "report_quadrants": report_quadrants,
     }))
 }
 
@@ -577,6 +583,7 @@ fn render_quadrants_section(r: &Value) -> Result<Vec<String>, InputError> {
         )));
     }
     let parsed: types::ReportQuadrants = types::parse(q.clone())?;
+    report_quadrants::check_proved(r, &parsed)?;
     let mut out = vec![String::new(), "## 4 区分報告".into()];
     let sections: [(&str, &[String]); 4] = [
         ("### 数学的に証明できた範囲", &parsed.proved),

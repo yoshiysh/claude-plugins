@@ -30,13 +30,13 @@ user-invocable: false
 - `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須。テストの設計から始めた run では、`out/test/design.json` とともにテストのファイルの path で実装の単位に結ぶ）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
 - 受け持ち外のファイル変更は `ledger` の `outsideChanges` で拒否し、テストファイルの変更は `outsideChanges` と `out/test/status.json` の `tests_hash` の二重で拒否する。
 - 設計の指紋（`design_hash`）が変わると `impl_for !== design_hash` となり自動で再実装対象になる。
-- 実コード直接検証（`code_contract`: `verus`・`lemmascript`）を対象とする単位では、計画承認ゲート（`approval_gate.status === "approved"`）を通過する前（`spec_annotated_only: true`）は型・事前事後条件の注釈と具体例の作成にとどめ、関数本体を変更しない。承認後に証明コードと本体修正を実装する。証明と独立レビューを通過した後、ビルド／CI への証明検査組み込み（`code_target.ci_command`）を行うか、`boundary_test` と同様に CI へ追加すべきコマンドとパスを報告へ明記する。ライブラリ単体・「計画のみ（`plan only`）」・「証明のみ」の依頼では、ソース本体変更や CI 組み込みを行わない。
+- 実コードの証明の計画が承認されるまでは、`--annotate-only true` で注釈と具体例だけを書かせる。切り替えると、書き終えた単位を全て書き直す（差し戻しの回数には数えない）。使う時機は [実コードの検証の進め方](../../references/code-contract.md#loom-の-run-の中の順)に従う。
 
 ## 手順
 
 CLI は `node [SKILL_DIR]/scripts/implement-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合、テストの割り当てが設計と合わない場合は拒否する。
+1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`・`--annotate-only true|false`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合、テストの割り当てが設計と合わない場合は拒否する。
 2. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'implement'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。
@@ -68,7 +68,7 @@ Workflow({
 | `complete` | `out/implement/status.json`（全単位の `impl_for`・`impl_hash`）と、書いて通した依存と分離のテスト `boundary_test`（`{ path, hash, unchecked }`。書くものが無ければ null） | 設計が変わったか `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:<unit>#<cycle>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`・`test`・`input`・`boundary_test`）と理由 | 設計の契約（`out/design/design.json`）が無い（`input`）なら先に design を完了させて `next`。テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。割り当ての食い違い（`reasons` に出る）なら、design で出し直すか test の設計を直してから `next`。環境失敗なら原因を直して `next`。`boundary_test` は、依存と分離のテストを引き継げないか、書いたテストが通らないとき。`reasons` が挙げるファイルを直して（使わないテストなら消して）`next` |
+| `blocked` | `cause`（`failure`・`test`・`input`・`boundary_test`・`annotate_only`）と理由 | 設計の契約（`out/design/design.json`）が無い（`input`）なら先に design を完了させて `next`。テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。割り当ての食い違い（`reasons` に出る）なら、design で出し直すか test の設計を直してから `next`。環境失敗なら原因を直して `next`。`annotate_only` は注釈だけを書き終えたとき。計画の承認を得てから `CLI config --state <stateDir> --annotate-only false` を流して `next`。`boundary_test` は、依存と分離のテストを引き継げないか、書いたテストが通らないとき。`reasons` が挙げるファイルを直して（使わないテストなら消して）`next` |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 

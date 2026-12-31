@@ -2037,6 +2037,13 @@ fn a_fully_proved_run_keeps_the_given_assurance_level() {
         let out = aggregate_with_level("level-kept", json!(level), &["p1"], NO_EDIT);
         assert_eq!(out["status"], json!("完了"), "{out}");
         assert_eq!(out["assurance_level"], json!(level), "{out}");
+        let is_proof = level != "unverified";
+        let proved = if is_proof {
+            json!(["p1: 性質"])
+        } else {
+            json!([])
+        };
+        assert_eq!(out["report_quadrants"]["proved"], proved, "{out}");
     }
     // sanity と変異は証明でないが、保証水準を下げない
     let out = aggregate_with_level("level-sanity", json!(REVIEWED), &["p1"], |s, c| {
@@ -2053,6 +2060,7 @@ fn the_assurance_level_is_null_unless_given_and_must_be_known() {
     Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
     let out = s.aggregate(&[("p1", SUCCESS)]);
     assert_eq!(out["assurance_level"], Value::Null);
+    assert_eq!(out["report_quadrants"], Value::Null);
     let mut input = s.aggregate_input(&[("p1", SUCCESS)]);
     input["assurance_level"] = json!("proved");
     common::assert_input_error_value("aggregate", &input);
@@ -2073,6 +2081,7 @@ fn a_verified_property_without_a_proof_lowers_the_level() {
         "{out}"
     );
     assert_eq!(out["assurance_level"], json!("unverified"), "{out}");
+    assert_eq!(out["report_quadrants"]["proved"], json!([]), "{out}");
 }
 
 #[test]

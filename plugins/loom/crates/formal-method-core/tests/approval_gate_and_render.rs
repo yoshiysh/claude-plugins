@@ -1,117 +1,341 @@
-//! P5 (#577): 計画承認ゲート（`approval_gate`）の `run-checks` 拒否と、
-//! `render` の保証水準（`assurance_level`）・4 区分報告（`report_quadrants`）の検証テスト。
+//! 計画の承認（`approve-plan` と `run-checks` の拒否）・依頼の `code_verification`・4 区分報告（`aggregate`・`render`）。
+mod common;
 
-use formal_method_core::checks_det::run_render;
-use formal_method_core::run_checks::run_checks;
+use common::{assert_conforms, call, run, temp_path};
+use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-struct TempDir(PathBuf);
+const AT: &str = "2026-12-31T00:00:00Z";
+const HOLDS: &str = "成り立つ";
 
-impl TempDir {
-    fn new() -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("fm-p5-test-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn write_plan(state_dir: &Path, approval_gate: Option<Value>) {
-    let mut payload = json!({
-        "selection": [],
-        "checks": [],
-        "sanity": [],
-        "mutations": []
-    });
-    if let Some(gate) = approval_gate {
-        payload["approval_gate"] = gate;
-    }
-    let plan = json!({
-        "meta": {
-            "schema_version": "1",
-            "contract_kind": "plan",
-            "run_id": "run-p5",
-            "created_at": "2026-12-31T00:00:00Z",
-            "input_digests": []
-        },
+fn write_contract(state: &Path, rel: &str, kind: &str, digests: &Value, payload: &Value) {
+    let path = state.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let contract = json!({
+        "meta": { "schema_version": "1", "contract_kind": kind, "run_id": "run-p5",
+            "created_at": AT, "input_digests": digests },
         "payload": payload
     });
-    let out = state_dir.join("out");
-    fs::create_dir_all(&out).unwrap();
-    fs::write(
-        out.join("plan.json"),
-        serde_json::to_vec_pretty(&plan).unwrap(),
-    )
-    .unwrap();
+    fs::write(path, contract.to_string()).unwrap();
 }
 
-#[test]
-fn run_checks_rejects_unapproved_approval_gate_fail_closed() {
-    for status in ["draft", "ready_to_prove"] {
-        let dir = TempDir::new();
-        write_plan(
-            dir.path(),
-            Some(json!({
-                "status": status,
-                "spec_annotated_only": true,
-                "approved_at": null
-            })),
-        );
-        // 既存のチェック記録があっても未承認なら消さないことを確認する
-        let checks_dir = dir.path().join("out/checks");
-        fs::create_dir_all(&checks_dir).unwrap();
-        let sentinel = checks_dir.join("existing.json");
-        fs::write(&sentinel, b"{}").unwrap();
+fn policy() -> Value {
+    json!({
+        "author_model_family": "anthropic",
+        "stages": ["pre_plan", "post_proof"],
+        "min_distinct_model_families": 1,
+        "require_callsite_check": true,
+        "lightweight_unreviewed": false
+    })
+}
 
-        let err = run_checks(json!({
-            "state_dir": dir.path().to_str().unwrap(),
-        }))
-        .expect_err("未承認の approval_gate は run-checks が拒むべき");
-        assert!(
-            err.line().contains("approval_gate") && err.line().contains(status),
-            "エラー文に approval_gate と状態 {status} が含まれるべき: {}",
-            err.line()
-        );
-        assert!(
-            sentinel.exists(),
-            "未承認で拒むときに既存記録を消してはならない"
-        );
+fn policy_with(key: &str, value: Value) -> Value {
+    let mut policy = policy();
+    policy[key] = value;
+    policy
+}
+
+fn write_plan(state: &Path, policy: &Value) {
+    let mut payload = json!({ "selection": [], "checks": [], "sanity": [], "mutations": [] });
+    if !policy.is_null() {
+        payload["review_policy"] = policy.clone();
     }
+    write_contract(state, "out/plan.json", "plan", &json!([]), &payload);
+}
+
+fn plan_digest(state: &Path) -> String {
+    sha256_bytes(&fs::read(state.join("out/plan.json")).unwrap())
+}
+
+/// 今の計画を見た、計画前の抽出のレビュー。
+fn write_review(state: &Path, family: &str, result: &str) {
+    let digests =
+        json!([{ "contract": "plan", "path": "out/plan.json", "digest": plan_digest(state) }]);
+    let payload = json!({
+        "aspect": "extraction", "reviewer_model": "model-x", "model_family": family,
+        "review_stage": "pre_plan", "passed_inputs": [], "items": [], "result": result
+    });
+    let rel = format!("out/reviews/pre_plan--extraction--{family}.json");
+    write_contract(state, &rel, "reviews", &digests, &payload);
+}
+
+fn write_request(state: &Path, conditions: &Value) {
+    let mut payload = json!({
+        "targets": [{ "id": "t1" }],
+        "goals": [{ "id": "g1" }],
+        "scope": { "include": [{ "kind": "target", "id": "t1" }], "exclude": [
+            { "item": { "kind": "goal", "id": "g2" }, "reason": "別の依頼で扱う" },
+            { "item": { "kind": "location", "target_id": "t1", "file": "a.rs", "span": "L1-L3" },
+              "reason": "生成したコード" }
+        ] }
+    });
+    if !conditions.is_null() {
+        payload["code_verification"] = conditions.clone();
+    }
+    write_contract(state, "out/request.json", "request", &json!([]), &payload);
+}
+
+fn write_code_model(state: &Path, language: &str, assumptions: &[&str]) {
+    let digest = format!("sha256:{}", "0".repeat(64));
+    let payload = json!({
+        "model_id": "m1", "formalism": "verus", "states": [], "events": [], "transitions": [],
+        "queries": [], "properties": [{ "id": "mp1", "code_target": {
+            "language": language, "source_files": [{ "ref": "a.rs", "digest": digest }],
+            "entry_symbol": "f", "allowed_assumptions": assumptions
+        } }]
+    });
+    write_contract(state, "out/models/m1.json", "model", &json!([]), &payload);
+}
+
+/// 計画と、揃った計画前のレビューを持つ状態空間。
+fn reviewed(name: &str) -> PathBuf {
+    let state = temp_path(name);
+    write_plan(&state, &policy());
+    write_review(&state, "openai", HOLDS);
+    state
+}
+
+fn state_input(state: &Path) -> Value {
+    json!({ "state_dir": state.to_str().unwrap() })
+}
+
+fn approve_input(state: &Path) -> Value {
+    json!({ "state_dir": state.to_str().unwrap(), "approved_at": AT })
+}
+
+/// 拒んだときの stderr の 1 行。
+fn refusal(sub: &str, input: &Value) -> String {
+    let out = run(&[sub], &input.to_string());
+    assert_eq!(out.code, Some(2), "{sub}: {}", out.stdout);
+    out.stderr
+}
+
+/// `run-checks` が理由に `word` を含めて拒み、既にある検査の記録を消さないこと。
+fn assert_run_refused(state: &Path, word: &str) {
+    let record = state.join("out/checks/existing.json");
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, "{}").unwrap();
+    let reason = refusal("run-checks", &state_input(state));
+    assert!(reason.contains(word), "{word}: {reason}");
+    assert!(record.exists(), "拒むときに記録を消した");
+    fs::remove_file(record).unwrap();
+}
+
+fn assert_run_accepted(state: &Path) {
+    assert_eq!(
+        call("run-checks", &state_input(state))["executed"],
+        json!([])
+    );
+}
+
+fn reviews_state(state: &Path) -> Value {
+    let out = call("status", &state_input(state));
+    let spaces = out["spaces"].as_array().unwrap();
+    let reviews = spaces.iter().find(|s| s["space"] == "reviews").unwrap();
+    reviews.clone()
 }
 
 #[test]
-fn run_checks_allows_approved_gate_and_omitted_gate() {
-    for gate in [
-        Some(json!({
-            "status": "approved",
-            "spec_annotated_only": false,
-            "approved_at": "2026-12-31T00:00:00Z"
-        })),
-        None,
+fn run_checks_needs_an_approval_of_the_current_plan() {
+    let state = reviewed("approval");
+    assert_run_refused(&state, "out/approval.json");
+
+    let out = call("approve-plan", &approve_input(&state));
+    assert_conforms(&out, "ApprovePlanOutput");
+    assert_eq!(out["plan_digest"], json!(plan_digest(&state)));
+    let approval: Value =
+        serde_json::from_slice(&fs::read(state.join("out/approval.json")).unwrap()).unwrap();
+    assert_conforms(&approval, "PlanApproval");
+    assert_run_accepted(&state);
+
+    write_plan(&state, &policy_with("require_callsite_check", json!(false)));
+    assert_run_refused(&state, "今の計画の承認でない");
+}
+
+#[test]
+fn a_broken_approval_is_refused() {
+    let state = reviewed("approval-broken");
+    for broken in [
+        "{".to_string(),
+        json!({ "plan_digest": plan_digest(&state) }).to_string(),
     ] {
-        let dir = TempDir::new();
-        write_plan(dir.path(), gate);
-        let out = run_checks(json!({
-            "state_dir": dir.path().to_str().unwrap(),
-        }))
-        .expect("承認済みまたは gate 省略時は run-checks が通るべき");
-        assert_eq!(out["executed"], json!([]));
+        fs::write(state.join("out/approval.json"), broken).unwrap();
+        assert_run_refused(&state, "out/approval.json");
     }
+}
+
+#[test]
+fn approving_keeps_the_pre_plan_reviews_current() {
+    let state = reviewed("approval-reviews");
+    let before = reviews_state(&state);
+    call("approve-plan", &approve_input(&state));
+    let after = reviews_state(&state);
+    assert_eq!(before, after);
+    let problems = after["problems"].to_string();
+    assert!(!problems.contains("pre_plan"), "{problems}");
+    assert!(!problems.contains("指紋が変わった"), "{problems}");
+}
+
+#[test]
+fn a_plan_without_current_holding_reviews_cannot_be_approved() {
+    let state = temp_path("approval-unreviewed");
+    write_plan(&state, &policy());
+    let refused = |word: &str| {
+        let reason = refusal("approve-plan", &approve_input(&state));
+        assert!(reason.contains(word), "{word}: {reason}");
+        assert!(!state.join("out/approval.json").exists());
+    };
+    refused("系統数が不足");
+
+    write_review(&state, "openai", HOLDS);
+    write_plan(&state, &policy_with("require_callsite_check", json!(false)));
+    refused("系統数が不足");
+
+    write_review(&state, "openai", HOLDS);
+    write_review(&state, "google", "成り立たない");
+    refused("google.json");
+}
+
+#[test]
+fn plans_that_need_no_approval_run_and_cannot_be_approved() {
+    for policy in [
+        Value::Null,
+        policy_with("stages", json!(["post_proof"])),
+        policy_with("lightweight_unreviewed", json!(true)),
+    ] {
+        let state = temp_path("approval-unneeded");
+        write_plan(&state, &policy);
+        write_request(
+            &state,
+            &json!({ "review_policy": { "lightweight_unreviewed": policy["lightweight_unreviewed"] == true } }),
+        );
+        if policy.is_null() {
+            write_request(&state, &Value::Null);
+        }
+        assert_run_accepted(&state);
+        let reason = refusal("approve-plan", &approve_input(&state));
+        assert!(reason.contains("承認の要る計画でない"), "{reason}");
+    }
+}
+
+#[test]
+fn the_lightweight_path_needs_the_permission_of_the_request() {
+    let state = temp_path("lightweight");
+    write_plan(&state, &policy_with("lightweight_unreviewed", json!(true)));
+    assert_run_refused(&state, "軽量パスを許していない");
+    for conditions in [
+        Value::Null,
+        json!({ "language": "rust" }),
+        json!({ "review_policy": { "lightweight_unreviewed": false } }),
+    ] {
+        write_request(&state, &conditions);
+        assert_run_refused(&state, "軽量パスを許していない");
+    }
+    write_request(
+        &state,
+        &json!({ "review_policy": { "lightweight_unreviewed": true } }),
+    );
+    assert_run_accepted(&state);
+}
+
+#[test]
+fn a_plan_that_differs_from_the_requested_conditions_is_refused() {
+    let state = reviewed("conditions");
+    call("approve-plan", &approve_input(&state));
+    write_code_model(&state, "rust", &["clock"]);
+    for (conditions, word) in [
+        (
+            json!({ "review_policy": { "min_distinct_model_families": 2 } }),
+            "min_distinct_model_families",
+        ),
+        (
+            json!({ "review_policy": { "stages": ["post_proof"] } }),
+            "stages",
+        ),
+        (json!({ "language": "typescript" }), "language"),
+        (json!({ "allowed_assumptions": [] }), "clock"),
+    ] {
+        write_request(&state, &conditions);
+        assert_run_refused(&state, word);
+    }
+    write_request(
+        &state,
+        &json!({ "language": "rust", "allowed_assumptions": ["clock", "coupon"],
+            "review_policy": { "stages": ["post_proof", "pre_plan"] } }),
+    );
+    assert_run_accepted(&state);
+
+    write_plan(&state, &Value::Null);
+    assert_run_refused(&state, "stages");
+}
+
+#[test]
+fn intake_keeps_the_code_verification_conditions_and_rejects_unknown_ones() {
+    let workspace = temp_path("conditions-workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::write(workspace.join("a.rs"), "fn f() {}\n").unwrap();
+    let intake = |conditions: Value| {
+        let state = temp_path("conditions-intake");
+        let out = call(
+            "intake",
+            &json!({ "state_dir": state.to_str().unwrap(), "run_id": "run-1",
+                "workspace": workspace.to_str().unwrap(), "created_at": AT,
+                "request": { "targets": [{ "id": "t1", "location": "a.rs" }],
+                    "goals": [{ "id": "g1", "text": "x" }], "code_verification": conditions } }),
+        );
+        (state, out)
+    };
+    let conditions = json!({ "language": "rust", "allowed_assumptions": ["clock"],
+        "review_policy": { "lightweight_unreviewed": true } });
+    let (state, out) = intake(conditions.clone());
+    assert_eq!(out["ok"], json!(true), "{out}");
+    let request: Value =
+        serde_json::from_slice(&fs::read(state.join("out/request.json")).unwrap()).unwrap();
+    assert_eq!(request["payload"]["code_verification"], conditions);
+
+    for wrong in [
+        json!({ "language": "python" }),
+        json!({ "review_policy": { "lightweight": true } }),
+        json!([]),
+    ] {
+        let (_, out) = intake(wrong);
+        assert_eq!(out["ok"], json!(false), "{out}");
+        assert_eq!(out["problems"][0]["field"], json!("/code_verification"));
+    }
+}
+
+#[test]
+fn aggregate_derives_the_quadrants_of_an_unproved_run() {
+    let state = temp_path("quadrants-stopped");
+    write_request(&state, &Value::Null);
+    write_code_model(&state, "rust", &["coupon", "clock", "coupon"]);
+    let mut input = json!({ "state_dir": state.to_str().unwrap(), "properties": [],
+        "confirmations_unresolved": false, "uncovered_combinations": 0, "pending_questions": 0,
+        "all_records_saved": true, "detection_unconfirmed": 0, "has_counterexample": false,
+        "has_unrunnable": false });
+    assert_eq!(call("aggregate", &input)["report_quadrants"], Value::Null);
+
+    input["assurance_level"] = json!("independently_reviewed_proof");
+    let out = call("aggregate", &input);
+    assert_conforms(&out, "AggregateOutput");
+    assert_eq!(out["assurance_level"], json!("unverified"));
+    assert_eq!(
+        out["report_quadrants"],
+        json!({ "proved": [], "tested": [], "assumptions": ["clock", "coupon"],
+            "out_of_scope": ["goal g2（別の依頼で扱う）", "t1/a.rs#L1-L3（生成したコード）"] })
+    );
+}
+
+fn render(result: &Value) -> String {
+    let out = call("render", &json!({ "result": result }));
+    out["markdown"].as_str().unwrap().to_string()
+}
+
+fn assert_render_refused(result: &Value, word: &str) {
+    let reason = refusal("render", &json!({ "result": result }));
+    assert!(reason.contains(word), "{word}: {reason}");
 }
 
 fn minimal_result() -> Value {
@@ -141,17 +365,16 @@ fn render_outputs_assurance_level_and_four_quadrants() {
     let mut res = minimal_result();
     res["assurance_level"] = json!("independently_reviewed_proof");
     res["report_quadrants"] = json!({
-        "proved": ["注文額 50 ドル以上で送料無料（値引き後金額ベース）"],
+        "proved": ["P1: 注文額 50 ドル以上で送料無料（値引き後金額ベース）"],
         "tested": ["E2E で送料表示が 0 ドルであることを確認"],
         "assumptions": ["クーポンサービスが有効な値引き額を返す"],
         "out_of_scope": ["ページの読み込み速度"]
     });
-    let out = run_render(json!({ "result": res })).expect("render should succeed");
-    let md = out["markdown"].as_str().unwrap();
+    let md = render(&res);
     assert!(md.contains("保証水準: 独立レビュー済み証明（independently_reviewed_proof）"));
     assert!(md.contains("## 4 区分報告"));
     assert!(md.contains("### 数学的に証明できた範囲"));
-    assert!(md.contains("- 注文額 50 ドル以上で送料無料（値引き後金額ベース）"));
+    assert!(md.contains("- P1: 注文額 50 ドル以上で送料無料（値引き後金額ベース）"));
     assert!(md.contains("### テスト／E2E で確認した範囲"));
     assert!(md.contains("- E2E で送料表示が 0 ドルであることを確認"));
     assert!(md.contains("### 証明の前提（Assumptions）"));
@@ -165,13 +388,12 @@ fn render_distinguishes_lightweight_unreviewed_proof_and_handles_empty_quadrants
     let mut res = minimal_result();
     res["assurance_level"] = json!("unreviewed_tool_proof");
     res["report_quadrants"] = json!({
-        "proved": ["calc_fee の非負性"],
+        "proved": ["P1: calc_fee の非負性"],
         "tested": [],
         "assumptions": [],
         "out_of_scope": []
     });
-    let out = run_render(json!({ "result": res })).expect("render should succeed");
-    let md = out["markdown"].as_str().unwrap();
+    let md = render(&res);
     assert!(
         md.contains("軽量パス・未レビュー証明（unreviewed_tool_proof"),
         "軽量パスは未レビュー証明として明示区別すべき: {md}"
@@ -182,21 +404,17 @@ fn render_distinguishes_lightweight_unreviewed_proof_and_handles_empty_quadrants
 
 #[test]
 fn render_rejects_invalid_assurance_level_or_quadrants_and_omits_when_absent() {
-    // 省略時は保証水準・4 区分とも出さない（既存出力互換）
-    let plain = run_render(json!({ "result": minimal_result() })).unwrap();
-    let md = plain["markdown"].as_str().unwrap();
+    let md = render(&minimal_result());
     assert!(!md.contains("保証水準:"));
     assert!(!md.contains("## 4 区分報告"));
 
-    // 未知の assurance_level は fail-closed
     let mut bad_level = minimal_result();
     bad_level["assurance_level"] = json!("totally_proved");
-    assert!(run_render(json!({ "result": bad_level })).is_err());
+    assert_render_refused(&bad_level, "totally_proved");
 
-    // 必須欄が欠けた report_quadrants と空文字列要素は fail-closed
     let mut bad_quad = minimal_result();
     bad_quad["report_quadrants"] = json!({ "proved": ["P1"] });
-    assert!(run_render(json!({ "result": bad_quad })).is_err());
+    assert_render_refused(&bad_quad, "スキーマに合わない");
 
     let mut empty_item = minimal_result();
     empty_item["report_quadrants"] = json!({
@@ -205,5 +423,27 @@ fn render_rejects_invalid_assurance_level_or_quadrants_and_omits_when_absent() {
         "assumptions": [],
         "out_of_scope": []
     });
-    assert!(run_render(json!({ "result": empty_item })).is_err());
+    assert_render_refused(&empty_item, "スキーマに合わない");
+}
+
+#[test]
+fn render_rejects_proved_items_that_are_not_verified_properties() {
+    let with = |level: Value, proved: &str, verdict: &[&str]| {
+        let mut result = minimal_result();
+        result["properties"][0]["verdict"] = json!(verdict);
+        result["assurance_level"] = level;
+        result["report_quadrants"] = json!({ "proved": [proved], "tested": [],
+            "assumptions": [], "out_of_scope": [] });
+        result
+    };
+    let level = json!("unreviewed_tool_proof");
+    let verified = &["検証済み"][..];
+    render(&with(level.clone(), "P1", verified));
+    let not_named = "検証済みの性質の id で始まらない";
+    assert_render_refused(&with(level.clone(), "P2: 別の性質", verified), not_named);
+    assert_render_refused(&with(level.clone(), "P10", verified), not_named);
+    assert_render_refused(&with(level, "P1", &["検証済み", "未実行"]), not_named);
+    for level in [Value::Null, json!("unverified"), json!("tested_only")] {
+        assert_render_refused(&with(level, "P1", verified), "証明を表さない");
+    }
 }
