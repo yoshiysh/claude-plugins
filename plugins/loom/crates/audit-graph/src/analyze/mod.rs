@@ -9,7 +9,7 @@ use crate::{
         principles::{PrincipleFinding, analyze_principles},
         structure::{StructureReport, analyze_structure},
     },
-    extract::markdown::slugify,
+    extract::markdown::{UnitKind, slugify, unit_kind},
     ir::{
         BoundaryRule, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds,
     },
@@ -790,26 +790,14 @@ fn share<'a>(
 // Compare only unambiguous, single integer durations. Keep the finer of the
 // two units in the evidence. No rounding, calendar months or overflow fallback.
 type Quantities = BTreeMap<String, BTreeSet<String>>;
-fn millis(unit: &str) -> Option<u128> {
-    Some(match unit {
-        "週" | "週間" => 604_800_000,
-        "日" | "day" | "days" => 86_400_000,
-        "時間" | "hr" | "h" => 3_600_000,
-        "分" | "min" => 60_000,
-        "秒" | "sec" | "s" => 1_000,
-        "ms" => 1,
-        _ => return None,
-    })
-}
-fn time_unit(unit: &str) -> bool {
-    matches!(unit, "年" | "か月" | "ヶ月") || millis(unit).is_some()
-}
-fn mixed_time(values: &Quantities) -> bool {
-    values.keys().filter(|s| time_unit(s)).nth(1).is_some()
-}
 fn duration(values: &Quantities) -> Option<(&str, u128, u128)> {
-    let (unit, vs) = values.iter().find(|(unit, _)| time_unit(unit))?;
-    let factor = millis(unit)?;
+    let mut times = values
+        .iter()
+        .map(|(unit, vs)| (unit, vs, unit_kind(unit)))
+        .filter(|(_, _, kind)| *kind != UnitKind::Other);
+    let (Some((unit, vs, UnitKind::Millis(factor))), None) = (times.next(), times.next()) else {
+        return None;
+    };
     if vs.len() != 1 {
         return None;
     }
@@ -877,15 +865,13 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
             continue;
         };
         // Comparing only the minute component of "1時間30分" with "90分"
-        // would invent a mismatch. Keep unrelated dimensions comparable.
-        let mixed = mixed_time(qa) || mixed_time(qb);
-        // If both sides use exactly the same components we can still compare each.
-        let different_components = mixed
-            && !qa
-                .keys()
-                .filter(|k| time_unit(k))
-                .eq(qb.keys().filter(|k| time_unit(k)));
-        let conversion = if mixed { None } else { converted(qa, qb) };
+        // would invent a mismatch, unless both sides split durations alike.
+        let compounds = [a, b].map(|node| ir.features.doc_compound_units.get(&node));
+        let partial = |unit: &str| {
+            compounds[0] != compounds[1]
+                && compounds.iter().flatten().any(|units| units.contains(unit))
+        };
+        let conversion = converted(qa, qb);
         if let Some((unit, va, vb)) = conversion
             && va != vb
         {
@@ -921,7 +907,7 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
             check_candidates(out.requirement_overlaps.len())?;
         }
         for (unit, vals_a) in qa {
-            if different_components && time_unit(unit) {
+            if partial(unit) {
                 continue;
             }
             if let Some(vals_b) = qb.get(unit)
@@ -1046,7 +1032,7 @@ pub fn candidates(
     }
     // After the loop above, which bounds the number of edges to walk here.
     // Pairs without an edge: a link or import to a file holding nothing indexed, a link to a
-    // missing anchor, and documents stating different numbers.
+    // missing anchor, and documents whose quantities conflict, match, or differ only in the bound.
     let file_of = |node: usize| current.nodes[node].file;
     let related_files = documents
         .requirement_overlaps

@@ -812,7 +812,7 @@ export function graphLeadsFromScan(L, scan, textOf) {
     pushStatic('numeric', at, msg, 'MEDIUM')
   }
 
-  for (const [a, b, left, right] of scan.bound_mismatches || []) {
+  for (const [a, b, left, right] of scan.bound_mismatches) {
     const at = [[a, left], [b, right]].map(([n, bound]) => ({ ...sitesOf([n])[0], bound })).sort(byKey)
     const msg = `境界条件の相違候補（${at.map((s) => `${s.label}: ${s.bound}`).join(' vs ')}）。同じ処理の条件か、相補的な処理かを照合する`
     for (const s of at) addHint(s.rel, msg)
@@ -820,7 +820,7 @@ export function graphLeadsFromScan(L, scan, textOf) {
   }
 
   // 同じ量と語彙を共有しても、適用範囲が違えば別の規則。確定指摘にはしない。
-  for (const pair of scan.requirement_overlaps || []) {
+  for (const pair of scan.requirement_overlaps) {
     const at = sitesOf(pair)
     const msg = `要求の重複候補（${at.map((s) => s.label).join(' ↔ ')}）。数量と用語が共通。対象・条件・例外を原文で照合する`
     for (const s of at) addHint(s.rel, msg)

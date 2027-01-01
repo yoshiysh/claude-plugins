@@ -323,7 +323,7 @@ test('DRY 候補は全担当へ配り、各担当の例示を4件に抑える', 
   const files = Array.from({ length: 100 }, (_, i) => `file${i}.rs`)
   const sites = files.map((_, file) => ({ file, name: `fn${file}`, start: 1, end: 1 }))
   const scan = {
-    files, sites, unresolved_links: [], numeric_conflicts: [],
+    files, sites, unresolved_links: [], numeric_conflicts: [], bound_mismatches: [], requirement_overlaps: [],
     principles: [{ sites: sites.map((s) => s.file), principle: 'DRY', rule: 'dry_magic_number', certainty: 'lead', detail: '5000' }],
     structure: { cycles: [], boundary_violations: [], layer_orphans: [], file_neighbors: {} },
   }
