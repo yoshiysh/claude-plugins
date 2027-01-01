@@ -520,7 +520,9 @@ fn kanji_part(rest: &str) -> Option<(usize, &str)> {
 /// Text after a `半` adding half a unit, as in `1時間半`, but not one starting a word (`3日半額`).
 fn strip_half(tail: &str) -> Option<&str> {
     tail.strip_prefix('半').filter(|after| {
-        !after.starts_with(['額', '数', '径', '角', '期', '年', '月', '日', '分', '減'])
+        !after.starts_with([
+            '額', '数', '径', '角', '期', '年', '月', '日', '分', '減', '休', 'ば',
+        ])
     })
 }
 
@@ -635,9 +637,7 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
     if !totals.is_empty() {
         let compounds = out.compounds.insert(Compounds::default());
         compounds.lengths.extend(totals.into_iter().flatten());
-        if half {
-            compounds.units.insert("半");
-        }
+        compounds.half = half;
         for (unit, number, compound) in &found {
             if compound.is_some() {
                 compounds.units.insert(unit);

@@ -229,8 +229,9 @@ pub struct NameUses {
 /// Durations written in several parts, such as `1時間30分` or `1時間半`, within one document node.
 #[derive(Debug, Default, PartialEq)]
 pub struct Compounds {
-    /// Includes `半` when a part is half a unit.
     pub units: BTreeSet<&'static str>,
+    /// Whether any part is half a unit, which no other field shows when `lengths` lacks it.
+    pub half: bool,
     /// The node's quantities that are not part of such a duration (`unit -> values`).
     pub standalone: BTreeMap<String, BTreeSet<String>>,
     /// Total milliseconds of each such duration, unless a part has no exact length.
