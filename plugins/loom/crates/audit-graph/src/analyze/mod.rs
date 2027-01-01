@@ -81,7 +81,7 @@ pub struct Scan {
     pub ignored_common_integers: usize,
     pub ignored_common_strings: usize,
     /// 4-char windows and identifiers skipped when comparing document nodes for
-    /// `numeric_conflicts` and `same_file_overlaps`.
+    /// `numeric_conflicts`, `bound_mismatches`, `requirement_overlaps` and `same_file_overlaps`.
     pub ignored_common_doc_grams: usize,
     pub ignored_common_identifiers: usize,
     pub sites: BTreeMap<usize, Site>,
@@ -864,13 +864,6 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         let (Some(qa), Some(qb)) = (quantities.get(&a), quantities.get(&b)) else {
             continue;
         };
-        // Comparing only the minute component of "1時間30分" with "90分"
-        // would invent a mismatch, unless both sides split durations alike.
-        let compounds = [a, b].map(|node| ir.features.doc_compound_units.get(&node));
-        let partial = |unit: &str| {
-            compounds[0] != compounds[1]
-                && compounds.iter().flatten().any(|units| units.contains(unit))
-        };
         let conversion = converted(qa, qb);
         if let Some((unit, va, vb)) = conversion
             && va != vb
@@ -906,10 +899,19 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
             out.requirement_overlaps.push((a, b));
             check_candidates(out.requirement_overlaps.len())?;
         }
+        // Comparing only the minute component of "1時間30分" with "90分" would invent a
+        // mismatch, so unless both sides split durations alike, leave the components out.
+        let compounds = [a, b].map(|node| ir.features.doc_compounds.get(&node));
+        let alike = compounds[0].map(|c| &c.units) == compounds[1].map(|c| &c.units);
+        let (qa, qb) = if alike {
+            (qa, qb)
+        } else {
+            (
+                compounds[0].map_or(qa, |c| &c.standalone),
+                compounds[1].map_or(qb, |c| &c.standalone),
+            )
+        };
         for (unit, vals_a) in qa {
-            if partial(unit) {
-                continue;
-            }
             if let Some(vals_b) = qb.get(unit)
                 && vals_a != vals_b
             {

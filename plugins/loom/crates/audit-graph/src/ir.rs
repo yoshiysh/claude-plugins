@@ -226,6 +226,14 @@ pub struct NameUses {
     pub qualified: BTreeMap<String, BTreeSet<usize>>,
 }
 
+/// Durations written in several units, such as `1時間30分`, within one document node.
+#[derive(Debug, Default)]
+pub struct Compounds {
+    pub units: BTreeSet<&'static str>,
+    /// The node's quantities that are not part of such a duration (`unit -> values`).
+    pub standalone: BTreeMap<String, BTreeSet<String>>,
+}
+
 /// Inverted feature indices used for similarity / conflict / DRY / SSoT / KISS candidate generation.
 #[derive(Debug, Default)]
 pub struct FeatureIndex {
@@ -239,8 +247,8 @@ pub struct FeatureIndex {
     pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
     /// Explicit comparator for nodes containing a single quantity occurrence.
     pub doc_bounds: BTreeMap<usize, &'static str>,
-    /// Units of durations written in several units, such as `1時間30分`.
-    pub doc_compound_units: BTreeMap<usize, BTreeSet<&'static str>>,
+    /// Present only for document nodes stating a compound duration.
+    pub doc_compounds: BTreeMap<usize, Compounds>,
     /// Integer literal (and simple sum/diff) occurrences for code functions (legacy `dry` pair index).
     pub code_integers: BTreeMap<String, Vec<usize>>,
     /// Values of the outermost constant integer expressions (`+`, `-`, `*`, `/`), excluding `0`/`1`/`2`.

@@ -335,3 +335,15 @@ test('DRY 候補は全担当へ配り、各担当の例示を4件に抑える', 
     assert.equal(hint.match(/\.rs「/g).length, 4)
   }
 })
+
+for (const field of ['bound_mismatches', 'requirement_overlaps']) {
+  test(`解析器の出力に ${field} が無ければ、候補なしとせず例外にする`, () => {
+    const scan = {
+      files: [], sites: [], unresolved_links: [], numeric_conflicts: [], bound_mismatches: [], requirement_overlaps: [], principles: [],
+      structure: { cycles: [], boundary_violations: [], layer_orphans: [], file_neighbors: {} },
+    }
+    graphLeadsFromScan({ assets: {} }, scan, () => '')
+    delete scan[field]
+    assert.throws(() => graphLeadsFromScan({ assets: {} }, scan, () => ''), TypeError)
+  })
+}

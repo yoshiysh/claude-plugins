@@ -479,6 +479,13 @@ mod tests {
             ("唯一時間", "2日", None),
             ("統一時間", "2日", None),
             ("万が一時間", "2日", None),
+            ("平均一時間", "30分", None),
+            ("十二時間", "30分", None),
+            ("第二週間", "6日", None),
+            ("原則二時間", "30分", Some(("分", "120", "30"))),
+            ("連続八時間", "30分", Some(("分", "480", "30"))),
+            ("連続一時間", "30分", Some(("分", "60", "30"))),
+            ("到着一週間", "6日", Some(("日", "7", "6"))),
             ("最大一時間", "30分", Some(("分", "60", "30"))),
             ("約一時間", "30分", Some(("分", "60", "30"))),
             ("直近一週間", "6日", Some(("日", "7", "6"))),
@@ -492,6 +499,7 @@ mod tests {
             ("1か月と2時間", "30分", None),
             ("1日間と2時間", "3時間", None),
             ("1時間 30分", "90分", None),
+            ("limit_30分", "90分", None),
             ("1時間30分", "90分", None),
             ("1時間30分", "1時間20分", Some(("分", "30", "20"))),
             ("90分", "1時間30分", None),
@@ -516,6 +524,22 @@ mod tests {
     }
 
     #[test]
+    fn compound_durations_are_not_compared_by_one_component() {
+        for left in [
+            "1時間＋30分",
+            "1時間 + 30分",
+            "1時間および30分",
+            "1時間及び30分",
+            "**1時間**30分",
+            "_1時間_ _30分_",
+        ] {
+            let req = format!("PR-B01 待機は{left}。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", "SP-C01 PR-B01 90分後に開始。")]);
+            assert!(scan.numeric_conflicts.is_empty(), "{left}");
+        }
+    }
+
+    #[test]
     fn unrelated_durations_do_not_hide_a_conflict_in_the_same_unit() {
         for (left, right, expected) in [
             (
@@ -532,6 +556,16 @@ mod tests {
                 "保存期間は30日。処理は1時間30分。",
                 "保存期間は14日。処理は90分。",
                 ("日", "30", "14"),
+            ),
+            (
+                "保存期間は30日。停止は1日と2時間以内。",
+                "保存期間は14日。",
+                ("日", "30", "14"),
+            ),
+            (
+                "処理は1時間30分。応答は30分以内。",
+                "応答は60分以内。",
+                ("分", "30", "60"),
             ),
         ] {
             let scan = scan_targets(&[
@@ -571,6 +605,11 @@ mod tests {
                 assert!(scan.numeric_conflicts.is_empty());
             }
         }
+        let strict = scan_targets(&[
+            ("one.md", "PR-A01 連続稼働の下限は30分間以上。"),
+            ("two.md", "PR-B01 連続稼働の下限は30分超。"),
+        ]);
+        assert_eq!(strict.bound_mismatches, [(0, 1, "以上", "超")]);
         for duration in ["7日間", "7 日間 ", "1週間"] {
             let req = format!("PR-A01 返品受付期限は{duration}以内。");
             let scan = scan_targets(&[
@@ -624,6 +663,7 @@ mod tests {
         for spec in [
             "SP-B01 PR-A01 旧版は14日。現在は30日。",
             "SP-B01（PR-A01）: 旧版は14日。現在は30日。",
+            "SP-B01 (PR-A01, PR-A01) 旧版は14日。現在は30日。",
             "#### SP-B01 保存\nPR-A01 に従い30日。\n- 旧版は14日。",
             "#### SP-B01 保存\nPR-A01 に従い30日。\n  1. **旧版は14日**。",
             "#### SP-B01 保存\nPR-A01 に従い30日。\n- PR-A01 旧版は14日。",
@@ -631,12 +671,32 @@ mod tests {
             let scan = scan_targets(&[("a.md", "PR-A01 期間は30日。"), ("b.md", spec)]);
             assert!(scan.numeric_conflicts.is_empty(), "{spec}");
         }
+        for (spec, value) in [
+            ("SP-B01 PR-A01 （旧版は14日）現在は7日。", "14,7"),
+            ("SP-B01 （PR-A01 旧版は14日）現在は7日。", "14,7"),
+            (
+                "#### SP-B01 保存\nPR-A01 に従う。\n| 旧版は14日 | 現在は7日 |",
+                "14,7",
+            ),
+            (
+                "#### SP-B01 保存\nPR-A01 に従う。\n- ~~旧版は14日~~ 7日",
+                "14,7",
+            ),
+        ] {
+            let scan = scan_targets(&[("a.md", "PR-A01 期間は30日。"), ("b.md", spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(got, [("30", value)], "{spec}");
+        }
         let inline = scan_targets(&[
             ("a.md", "PR-A01 割引は20%。"),
             ("b.md", "SP-B01 PR-A01 30%（旧版は14%）。"),
         ]);
         assert_eq!(inline.numeric_conflicts.len(), 1);
-        assert!(inline.numeric_conflicts[0].value_b.contains("30"));
+        assert_eq!(inline.numeric_conflicts[0].value_b, "14,30");
     }
 
     #[test]
