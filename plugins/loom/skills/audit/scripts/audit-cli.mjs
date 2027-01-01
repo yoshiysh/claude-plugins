@@ -13,7 +13,7 @@ import {
   dropOpenGoalJudgments,
   basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
+  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, layersFor,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -176,6 +176,12 @@ const basisProblemOf = (L, layer, basis) => {
   return p ? `照らす先の文: ${p}` : null
 }
 const basisProblemFor = (L) => (L.stage_hand ? (layer, basis) => basisProblemOf(L, layer, basis) : null)
+// 段の手で使える層が空なら、どの指摘も提出で拒まれるので、読む役を起こす前に入力の誤りとして止める（照らす先を対象に昇格させない）。
+function checkUsableLayers(rules, stageHand) {
+  if (!stageHand || layersFor(rules, stageHand).length) return
+  const targeted = LAYER_IDS.filter((l) => C.arr(stageHand.targets_rel[l]).length)
+  throw fail(`段の手で使える層が無い: 束の規則の層（${(rules ? rules.layers : LAYER_IDS).join('・')}）に、この手の対象のある層（${targeted.join('・') || '無し'}）が 1 つも無い`, { stop: 'blocked', cause: 'input' })
+}
 const statusFileOf = (L) => `status-${L.phase || 'default'}.json`
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
@@ -347,6 +353,7 @@ function cmdInit(o) {
   const stageHand = stageHandOf(o['stage-hand'], repo, goalContract)
   const graphEnabled = checkGraphArg(o.graph)
   const { lenses, rules } = lensesOf(o.lenses)
+  checkUsableLayers(rules, stageHand)
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
   const config = {
@@ -390,6 +397,7 @@ function cmdReframe(o) {
     // --lenses を省けば観点も規則も保つ。
     const nextUserLenses = bundle ? bundle.lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
     const nextRules = bundle ? bundle.rules : L.lens_rules
+    checkUsableLayers(nextRules, nextStageHand)
     const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link, frame: L.stage_hand?.frame })
     const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: nextRules, link, frame: nextStageHand?.frame })
     const kept = L.phase === phase && prevSig === nextSig

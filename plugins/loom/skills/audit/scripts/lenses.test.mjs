@@ -512,3 +512,128 @@ test('使える layer: 静的な指摘（層が null）は、rules のある run
   assert.ok(f, `静的な指摘が確定しない: ${JSON.stringify(st.references)}`)
   assert.equal(f.layer, 'impl')
 })
+
+// ---------------- 段の手の使える層（#594） ----------------
+// 段の手では、束の規則の層のうち、この手に対象のファイルがある層だけを使える層にする。照らす先（basis）にだけある層は対象の文を引けないので使わない。
+const GOAL_REL = 'out/goal/goal.json'
+const handLayers = (o) => Object.fromEntries(LAYER_IDS.map((l) => [l, o[l] || []]))
+const PRD_TEXT = '# 要求\n\nエラー時に終了状態 2 を返す。\n'
+const SPEC_TEXT = '# 仕様\n\nエラー時に終了状態 2 を返す。\n終了状態は標準出力に書かない。\n'
+// PRD の手 4 の形: 対象は goal の本文と PRD、spec は照らす先にだけ PRD を持つ（WSL の lenses-prd-h4.json・sh.json と同じ層の配置）。
+const prdHand = (s, extra = {}) => ({
+  frame: 'b1|c1', runnable: false, goal_text_rel: GOAL_REL,
+  basis: handLayers({ prd: [GOAL_REL], spec: [path.join(s.repo, 'prd.md')] }),
+  targets: handLayers({ goal: [GOAL_REL], prd: [path.join(s.repo, 'prd.md')] }),
+  ...extra,
+})
+function setupHand(t, { hand, lenses = DOC_LENSES, files = { 'prd.md': PRD_TEXT }, stage = 'prd' }) {
+  const s = setup(t, { init: false, files, phase: stage })
+  const r = cli(...s.initArgv, '--stage', stage, '--lenses', lenses, '--stage-hand', JSON.stringify(hand(s)))
+  return { s, r }
+}
+const layerListOf = (g) => [...g.matchAll(/layer（([^）]*)）|layer は ([^。]*)。/g)].map((m) => m[1] ?? m[2])
+
+test('#594: PRD の手（spec は照らす先にだけある）では、読み手の規則が spec を層の候補に出さず、spec の指摘の提出をファイルの段も全文レビューも拒む', async (t) => {
+  const rulesText = readDocLenses().rules.text
+  const specReview = (unit) => ({ findings: [{ claim: '終了状態の記述の誤り', locations: [{ unit, quote: QUOTE }], obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'spec', claim_kind: 'doc_mismatch', evidence_level: 2 }], references: [] })
+  for (const phase of ['file', 'full_review']) {
+    const { s, r } = setupHand(t, { hand: prdHand })
+    assert.equal(r.code, 0, JSON.stringify(r))
+    const rules = []
+    const log = []
+    await s.drive({
+      file: ({ task }) => { rules.push(task.rules); return phase === 'file' ? fileFinding(task, 'spec') : defaultFile(task) },
+      full_review: ({ inputs }) => { rules.push(inputs.rules); return specReview(inputs.units.find((u) => !u.context).id) },
+    }, { maxSteps: 4, log, onProbe: () => null })
+    assert.ok(rules.length >= 1, '読み手に届いていない')
+    for (const x of rules) {
+      assert.deepEqual(x.layers, ['goal', 'prd'])
+      assert.ok(x.text.startsWith(rulesText), '束の規則の文が落ちた')
+      assert.match(x.text, /この手で付けてよい層は goal・prd だけ/)
+    }
+    const subs = log.filter((e) => e.opts && e.opts.phase === phase).flatMap((e) => e.submits)
+    assert.ok(subs.length >= 1, `${phase} の提出が無い`)
+    assert.equal(subs[0].ok, false, `${phase} で spec の指摘が通った`)
+    assert.ok(subs[0].problems.some((p) => p.includes('layer')), JSON.stringify(subs[0].problems))
+  }
+})
+
+test('#594: PRD の手の probe の手引きは、使える層を goal・prd だけ並べ、prd の正しい引用の指摘は確定する', async (t) => {
+  const { s, r } = setupHand(t, { hand: prdHand })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const guides = []
+  const res = await s.drive({ file: ({ task }) => fileFinding(task, 'prd') }, {
+    maxSteps: 12,
+    onProbe: (n) => {
+      const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
+      guides.push(q.group.guide, ...q.intents.map((it) => it.guide))
+      return answerAll(q, 'prd')
+    },
+  })
+  const lists = guides.filter(Boolean).flatMap(layerListOf)
+  assert.ok(lists.length >= 2, '層を並べる手引きが無い')
+  for (const l of lists) assert.equal(l, 'goal・prd')
+  assert.ok(guides.some((g) => g && g.includes('この手で付けてよい層は goal・prd だけ')), '手引きに実効の層の文が無い')
+  assert.notEqual(res.stop.code, 2, JSON.stringify(res.stop))
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' })
+  assert.deepEqual(st.findings.confirmed.map((f) => f.layer), ['prd'])
+})
+
+test('#594: Spec の手（spec を対象に持つ）では、spec の正しい引用の指摘を受けて確定する', async (t) => {
+  const specHand = (s) => ({
+    frame: 'b1|c1', runnable: false, goal_text_rel: GOAL_REL,
+    basis: handLayers({ spec: [path.join(s.repo, 'prd.md')] }),
+    targets: handLayers({ goal: [GOAL_REL], prd: [path.join(s.repo, 'prd.md')], spec: [path.join(s.repo, 'spec.md')] }),
+  })
+  const { s, r } = setupHand(t, { hand: specHand, files: { 'spec.md': SPEC_TEXT, 'prd.md': PRD_TEXT }, stage: 'spec' })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const tasks = []
+  const res = await s.drive({ file: ({ task }) => { tasks.push(task); return task.unit.path === 'spec.md' ? fileFinding(task, 'spec') : defaultFile(task) } }, {
+    maxSteps: 12,
+    onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), 'spec'),
+  })
+  assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
+  assert.deepEqual(tasks[0].rules.layers, ['goal', 'prd', 'spec'])
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-spec.json' })
+  assert.deepEqual(st.findings.confirmed.map((f) => [f.layer, f.paths[0]]), [['spec', 'spec.md']])
+})
+
+test('#594: 規則の層と対象のある層の共通部分が空なら、init も reframe も推論の前に入力の誤り（blocked・input）で止める', (t) => {
+  const pre = setup(t, { init: false })
+  const onlySpec = lensesFile(pre, { lenses: [], rules: { layers: ['spec'], text: 'spec だけを付ける。' } }, 'only-spec.json')
+  const { s, r } = setupHand(t, { hand: prdHand, lenses: onlySpec })
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.deepEqual([r.stop, r.cause], ['blocked', 'input'], JSON.stringify(r))
+  for (const rel of ['audit', 'out/audit']) assert.equal(existsSync(path.join(s.state, rel)), false, `init が ${rel} を作った`)
+
+  // 通る init の後の reframe も、同じ組なら台帳を変えずに止める。
+  const ok = setupHand(t, { hand: prdHand })
+  assert.equal(ok.r.code, 0, JSON.stringify(ok.r))
+  assert.equal(existsSync(path.join(ok.s.state, 'audit')), true, '通る init の台帳の置き場が違う（上の不在の検査が空振りする）')
+  const before = readContract(ok.s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' })
+  const rf = cli('reframe', '--state', ok.s.state, '--repo', ok.s.repo, '--phase', 'prd', '--target', ok.s.targetPaths[0], '--lenses', lensesFile(ok.s, { lenses: [], rules: { layers: ['spec'], text: 'spec だけを付ける。' } }, 'only-spec.json'), '--stage-hand', JSON.stringify(prdHand(ok.s)))
+  assert.equal(rf.code, 2, JSON.stringify(rf))
+  assert.deepEqual([rf.stop, rf.cause], ['blocked', 'input'], JSON.stringify(rf))
+  assert.deepEqual(readContract(ok.s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' }), before, 'reframe が台帳を変えた')
+})
+
+test('#594: 枠を保つ reframe で対象に spec が加わると、読み手の規則・提出の照合が新しい対象に従い、読んだ単位も読み直す', async (t) => {
+  const { s, r } = setupHand(t, { hand: prdHand })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const first = []
+  await s.drive({ file: ({ task }) => { first.push(task); return defaultFile(task) } }, { maxSteps: 3, onProbe: () => null })
+  assert.deepEqual(first.map((x) => x.rules.layers), [['goal', 'prd']])
+
+  const spec = putFile(s.repo, 'spec.md', SPEC_TEXT)
+  const wider = (x) => ({ ...prdHand(x), targets: handLayers({ goal: [GOAL_REL], prd: [s.targetPaths[0]], spec: [spec] }) })
+  const rf = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'prd', '--target', s.targetPaths[0], '--target', spec, '--stage-hand', JSON.stringify(wider(s)))
+  assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
+  const after = []
+  const log = []
+  await s.drive({ file: ({ task }) => { after.push(task); return task.unit.path === 'spec.md' ? fileFinding(task, 'spec') : defaultFile(task) } }, { maxSteps: 3, log, onProbe: () => null })
+  assert.deepEqual([...new Set(after.map((x) => x.unit.path))].sort(), ['prd.md', 'spec.md'], '規則が変わった単位を読み直していない')
+  for (const x of after) assert.deepEqual(x.rules.layers, ['goal', 'prd', 'spec'])
+  const subs = log.filter((e) => e.opts && e.opts.phase === 'file').flatMap((e) => e.submits)
+  assert.ok(subs.length >= 1 && subs.every((x) => x.ok), JSON.stringify(subs.map((x) => x.problems)))
+})

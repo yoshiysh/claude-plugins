@@ -110,13 +110,15 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 | 読み手 | 届くもの |
 |---|---|
-| ファイルの段の担当（`claim` の task） | `rules`（規則があるときだけ）と `context`（参照の単位の `{ id, path, file, start, end }` の列） |
-| 全文レビュー（`query` の inputs） | `rules`（規則があるときだけ）。`context` は今までどおり `units` に `context: true` で入る |
-| probe（問いの束の判定手引き） | 使える層を並べた手引き（`added_findings` の要素と群の文）に、`rules.text` を束の共通の規則として足す。`PROBE_QUERY` のスキーマは変えない（手引きの文は audit の持ち物） |
+| ファイルの段の担当（`claim` の task） | `rules`（規則か段の手があるときだけ）と `context`（参照の単位の `{ id, path, file, start, end }` の列） |
+| 全文レビュー（`query` の inputs） | `rules`（規則か段の手があるときだけ）。`context` は今までどおり `units` に `context: true` で入る |
+| probe（問いの束の判定手引き） | 使える層を並べた手引き（`added_findings` の要素と群の文）に、読み手に渡す `rules.text` を束の共通の規則として足す。`PROBE_QUERY` のスキーマは変えない（手引きの文は audit の持ち物） |
+
+読み手に渡す `rules` は `rulesFor` の 1 か所で組む。段の手の無い台帳では `lens_rules` そのもの。段の手の台帳では `layers` を使える層（下）にし、`text` の末尾に「この手で付けてよい層は…だけ」の文を足す（束の規則が無ければその文だけ）。束の文は層を名前で挙げうるので、文を書き換えずに、使える層を言う文で上書きする。台帳の `lens_rules` と `frame_sig` は束のまま保つ（対象が変わっても計画を保つ）。
 
 単位の読みの版（`read.lens_version`）は、観点の指紋に `context` の単位の hash を足したもの（`readVersion`）。`context` か規則が変われば対象の単位を読み直す。グラフで絞った `context` は、読みごとに渡した単位の id（`read.context`）を記録し、今渡す `context` にそれに無い単位が加わったとき（`--graph off`、近傍の増加、フォールバック）だけ、その単位を読み直す（`rereadWidened`。減っただけなら読みを持ち越す）。全文レビューの `sig` にも規則と `context` の hash を入れる。
 
-**使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `LAYER_IDS`）に限る（`usableLayers`）。
+**使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `LAYER_IDS`）に限る（`usableLayers`）。段の手の台帳では、そのうち `targets_rel` に対象のファイルがある層だけに限る。照らす先（`basis_rel`）にだけある層は対象の文を引けず、提出の照合（[段の手](#段の手p2c)の受け付け）が必ず拒むので、候補にも出さない。照らす先を対象に昇格させない。使える層が空になる組は、`init`・`reframe` が読む役を起こす前に `blocked`（`input`）で拒み、台帳を変えない。使える層は今の `stage_hand` から毎回導くので、`reframe` で対象が変われば提出の照合も手引きも従い、読み手に渡す規則が変わった単位と全文レビューは読み直す（観点の指紋と全文レビューの `sig` は読み手に渡す規則で作る）。
 
 - ファイルの段と全文レビューの `submit` は、外れた指摘を拒む（読み手が直して出し直す）。
 - probe の答えは層を理由に拒まない。probe は答えを出し直す経路を持たず、拒むと `next` が同じ答えを取り込もうとして落ち続ける。代わりに、使える層の外の値を使わない。
@@ -224,7 +226,7 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - **入り。** `basis`・`targets` の path を repo からの相対にして `basis_rel`・`targets_rel` を作り、読めなければ `blocked`（`input`）。goal の本文は、照合済みの goal の契約の文字列値を深さ優先で改行でつないだもの（`goalText`）で、stateDir を fs で読まない。
 - **読む役。** 照らす先のファイルを context として読ませ（対象と重ねない）、goal の本文は `goal_text_rel` の名前の context の単位にする。`file`・`full_review` の prompt の末尾に「照らす先の文（段の手）」の節を足す。文書の不一致の指摘に `basis: { path, quote }` を付けてよく、`basis.quote` だけは context から引ける。path は指摘の層の照らす先に限る。
 - **対象でも照らす先でもあるファイル（`shared`）。** 呼び手が path の配列で示したときだけ、その対象の単位を context としても渡す。path の重なりからは推さないので、`shared` の無い手の動きは変わらない。ファイルの段では、担当が受け持つ単位をその担当の context から除く。全文レビューでは、読む範囲に入った単位を重ねず、入らなかった単位だけを context として渡す。
-- **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
+- **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。対象の無い層は使える層から外すので、読み手と probe の層の候補に出ない（[使える層の静的な検査](#観点の束--lenses)）。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
 - **必要性（`need`）。** 読む役（`file`・`full_review`）は basis を付けた指摘に `need` を付け、無ければ提出ごと拒む。`counterexample` は対象の文が照らす先の文に反する場合を示す指摘、`proposal` は照らす先の文が求めていないことを足す・改める提案。どちらも引用は同じく照らすので、2 つを分けるのはこの印だけで、印は格下げにだけ使う（`counterexample` でも照合の外れは段の記録に入らない）。`need` は事実にだけ写し、probe の問いと答えの契約（閉じた形）には写さない。probe の足した指摘は `need` を持たず、`counterexample` と同じに扱う（probe は 2 つの文が食い違うものだけを足す）。
 - **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。`need` が `proposal` の事実は問いの facts に basis を写さない（照らす先の文に反しない提案を、食い違わないとして drop させない）。
 - **decide。** 上の層・検証不能の `needs_input` を出さない（follow-up にする。層 goal の合格を止める指摘は loom の driver が返す）。

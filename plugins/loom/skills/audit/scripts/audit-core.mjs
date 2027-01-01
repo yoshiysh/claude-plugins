@@ -234,10 +234,22 @@ export function layerFilesProblems(layerFiles) {
   }
   return p
 }
-// 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
-export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : LAYER_IDS)
-// 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
-export const rulesFor = (L) => (L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {})
+// 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。段の手では、そのうちこの手に対象のファイルがある層だけ
+// （照らす先にだけある層は対象の文を引けず、提出の引用の照合が必ず拒むため）。init・reframe は空になる組を入力の誤りとして拒む。
+export const layersFor = (rules, stageHand) => {
+  const base = rules ? rules.layers : LAYER_IDS
+  return stageHand ? base.filter((l) => C.arr(stageHand.targets_rel[l]).length) : base
+}
+export const usableLayers = (L) => layersFor(L.lens_rules, L.stage_hand)
+// 束の規則を読み手（ファイルの段・全文レビュー・probe の手引き）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
+// 段の手では層を使える層にし、束の文が挙げる層と食い違わないよう、使える層を言う文を足す（束の規則が無くても渡す）。
+export const rulesFor = (L) => {
+  const r = L.lens_rules
+  if (!L.stage_hand) return r ? { rules: { layers: r.layers, text: r.text } } : {}
+  const layers = usableLayers(L)
+  const note = `この手で付けてよい層は ${layers.join('・')} だけ（この手に対象のファイルがある層）。${r ? 'この規則のほかの文が挙げる層でも、ここに無い層は付けない。' : ''}`
+  return { rules: { layers, text: r ? `${r.text}${note}` : note } }
+}
 const goalOf = (goalContract) => ({
   version: goalContract.version,
   text: goalContract.text,
@@ -389,7 +401,8 @@ export const phaseEvents = (L) => L.events.slice(L.phase_start ? L.phase_start.e
 export const targetLenses = (L) => L.lenses
 export const isTarget = (a) => !!a && !a.context
 export const lensesFor = (L) => targetLenses(L)
-export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: L.lens_rules })).slice(0, 16)
+// 規則は読み手に渡す形（段の手では対象で変わる使える層を含む）で入れる。段の手でなければ lens_rules と同じ値。
+export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: rulesFor(L).rules || null })).slice(0, 16)
 // 単位の読みの版。ファイルの段の担当は context を参照として読むので、観点・規則に加えて context の中身が変われば読み直す。
 export const readVersion = (L) => sha(canon([lensSetVersion(L), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
 export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
@@ -879,7 +892,7 @@ export function fullReviewScope(L) {
 }
 export function syncFullReview(L) {
   const scope = fullReviewScope(L)
-  const sig = sha(canon({ goal: L.goal.version, rules: L.lens_rules, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
+  const sig = sha(canon({ goal: L.goal.version, rules: rulesFor(L).rules || null, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
   if (!scope.read.length) { L.full_review = null; return }
   if (!L.full_review || L.full_review.sig !== sig) {
     L.full_review = { state: 'open', sig, read: scope.read, unread: scope.unread, attempts: 0, read_id: null, reason: null, cause: null }
@@ -903,7 +916,7 @@ export const sampled = (f) => f.severity === 'HIGH' || parseInt(sha(f.id).slice(
 export const fileFacts = (L) => L.facts.filter((f) => f.origin === 'file' && (() => { const a = L.assets[f.unit]; return a && !a.context && a.read && a.read.id === f.read })())
 export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filter(([, a]) => isTarget(a)).map(([id, a]) => [id, a.read ? a.read.id : null]).sort())).slice(0, 16)
 
-// audit が所有する probe への判定手引きの文。層は台帳の束の規則（lens_rules）から組み、規則の文を束の共通の規則として足す。
+// audit が所有する probe への判定手引きの文。層は使える層（usableLayers）から組み、読み手に渡す規則の文（rulesFor）を束の共通の規則として足す。
 const SEV_LIST = C.SEVERITIES.join('・')
 const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
 // 段の手だけで足す文（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。2 つの文が食い違うかは probe が判じる。
@@ -922,7 +935,8 @@ const GOAL_ROWS_GUIDE = [
 ].join('')
 export function probeGuides(L) {
   const layerList = usableLayers(L).join('・')
-  const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
+  const { rules } = rulesFor(L)
+  const rulesText = rules ? ` 束の共通の規則: ${rules.text}` : ''
   const sh = L.stage_hand
   const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}${sh ? ` ${BASIS_ADD}${basisList(sh)}` : ''}`
   const judge = (kind) => (sh ? ` ${BASIS_JUDGE[kind]}` : '')
