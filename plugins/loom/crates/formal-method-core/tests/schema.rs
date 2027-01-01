@@ -496,7 +496,7 @@ fn p1_code_verification_contracts_accept_valid_and_reject_invalid() {
         "entry_symbol": "shipping::calc_fee",
         "spec_files": [{ "ref": "docs/spec.md", "digest": digest }],
         "allowed_assumptions": ["coupon_service_valid_amount"],
-        "ci_command": "formal-method-core run-checks"
+        "ci_command": "verus --crate-type=lib src/shipping.rs"
     });
     assert!(
         validate_against_def("CodeTarget", &code_target).is_empty(),
