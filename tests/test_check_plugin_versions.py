@@ -84,8 +84,11 @@ class CheckPluginVersionsTests(unittest.TestCase):
 
     def test_version_of_another_form_is_rejected(self) -> None:
         self.set_version("0.1.8-rc.1")
-        with self.assertRaisesRegex(ValueError, "0.1.8-rc.1"):
-            self.problems()
+        self.set_version("0.1.0-rc.1", plugin="new")
+        problems = self.problems()
+        self.assertEqual([p.split(":")[0] for p in problems], ["new", "p"])
+        self.assertIn("0.1.0-rc.1", problems[0])
+        self.assertIn("0.1.8-rc.1", problems[1])
 
     def test_command_exit_code_from_any_directory(self) -> None:
         self.write("plugins/p/skills/test/SKILL.md", "new")

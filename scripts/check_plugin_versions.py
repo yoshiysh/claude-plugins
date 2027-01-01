@@ -67,7 +67,13 @@ def check(repo: Path, base: str, head: str) -> list[str]:
             problems.append(f"{plugin}: 2 つの plugin.json の version が違う（{' と '.join(after)}）。同じ値に揃える")
             continue
         before = versions(repo, base, plugin)
-        if before is None or parse(after[0]) > max(map(parse, before)):
+        try:
+            current = parse(after[0])
+            bumped = before is None or current > max(map(parse, before))
+        except ValueError as error:
+            problems.append(f"{plugin}: {error}。plugins/{plugin}/ の {' と '.join(MANIFESTS)} をこの形に直す")
+            continue
+        if bumped:
             continue
         problems.append(
             f"{plugin}: 配布物が変わったのに、version が {before[0]} から上がっていない（今は {after[0]}）。"
