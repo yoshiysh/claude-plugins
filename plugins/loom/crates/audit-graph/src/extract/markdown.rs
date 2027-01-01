@@ -3,46 +3,73 @@
 use crate::{
     extract::code,
     ir::{
-        EdgeKind, GraphIr, Layer, Node, NodeKind, PendingCodePath, PendingLink, RefTarget, Scope,
-        Source,
+        Compounds, EdgeKind, GraphIr, Layer, Node, NodeKind, PendingCodePath, PendingLink,
+        RefTarget, Scope, Source,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PENDING_REFS: usize = 10_000;
 
-const UNITS: &[&str] = &[
-    "ヶ月",
-    "か月",
-    "週間",
-    "時間",
-    "文字",
-    "バイト",
-    "days",
-    "day",
-    "sec",
-    "min",
-    "ms",
-    "hr",
-    "KB",
-    "MB",
-    "GB",
-    "日",
-    "分",
-    "秒",
-    "年",
-    "週",
-    "回",
-    "件",
-    "個",
-    "人",
-    "字",
-    "行",
-    "s",
-    "h",
-    "B",
-    "%",
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum UnitKind {
+    /// A fixed duration, as its length in milliseconds.
+    Millis(u128),
+    /// A duration whose length depends on the date.
+    Calendar,
+    Other,
+}
+use UnitKind::{Calendar, Millis, Other};
+
+/// Longer units precede their own prefixes.
+const UNITS: &[(&str, UnitKind)] = &[
+    ("ヶ月", Calendar),
+    ("か月", Calendar),
+    ("週間", Millis(604_800_000)),
+    ("時間", Millis(3_600_000)),
+    ("文字", Other),
+    ("バイト", Other),
+    ("days", Millis(86_400_000)),
+    ("day", Millis(86_400_000)),
+    ("sec", Millis(1_000)),
+    ("min", Millis(60_000)),
+    ("ms", Millis(1)),
+    ("hr", Millis(3_600_000)),
+    ("KB", Other),
+    ("MB", Other),
+    ("GB", Other),
+    ("日", Millis(86_400_000)),
+    ("分", Millis(60_000)),
+    ("秒", Millis(1_000)),
+    ("年", Calendar),
+    ("週", Millis(604_800_000)),
+    ("回", Other),
+    ("件", Other),
+    ("円", Other),
+    ("個", Other),
+    ("人", Other),
+    ("字", Other),
+    ("行", Other),
+    ("s", Millis(1_000)),
+    ("h", Millis(3_600_000)),
+    ("B", Other),
+    ("%", Other),
 ];
+
+pub(crate) fn unit_kind(unit: &str) -> UnitKind {
+    UNITS
+        .iter()
+        .find(|(name, _)| *name == unit)
+        .map_or(Other, |&(_, kind)| kind)
+}
+
+/// Exact length of an integer duration, without rounding decimals or calendar units.
+pub(crate) fn millis(unit: &str, number: &str) -> Option<u128> {
+    let Millis(factor) = unit_kind(unit) else {
+        return None;
+    };
+    number.parse::<u128>().ok()?.checked_mul(factor)
+}
 
 pub(crate) fn is_item_id(s: &str) -> bool {
     let Some((kind, tail)) = s.split_once('-') else {
@@ -381,7 +408,7 @@ fn strip_date(s: &str) -> Option<&str> {
 
 /// Unit following `number`, unless the pair is an ordinal such as `3 行目` or a calendar year.
 fn quantity_unit(number: &str, rest: &str) -> Option<&'static str> {
-    let (unit, after) = UNITS.iter().find_map(|&unit| {
+    let (unit, after) = UNITS.iter().find_map(|&(unit, _)| {
         let after = rest.strip_prefix(unit)?;
         // An ASCII unit must not be a prefix of a longer word.
         let whole = !unit.is_ascii() || !after.starts_with(|c: char| c.is_ascii_alphanumeric());
@@ -399,19 +426,149 @@ fn quantity_unit(number: &str, rest: &str) -> Option<&'static str> {
     (!ordinal && !calendar_year).then_some(unit)
 }
 
-fn extract_quantities(lines: &[&str], fenced: &[bool]) -> BTreeMap<String, BTreeSet<String>> {
-    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (&line, &is_fenced) in lines.iter().zip(fenced) {
-        if is_fenced {
-            continue;
+/// Whether `clause` opens with an old version, past list markers, emphasis and item IDs.
+/// Other punctuation is kept: the current value may follow `（旧版は…）`, `~~旧版は…~~` or `|`.
+fn is_historical(clause: &str) -> bool {
+    fn bare(s: &str) -> &str {
+        s.trim_start_matches(|c: char| c.is_whitespace() || "-*+・>#_:：,/".contains(c))
+    }
+    fn skip_ids(mut s: &str) -> &str {
+        while let Some(id) = item_id_on_line(s) {
+            s = bare(&s[id.len()..]);
         }
+        s
+    }
+    let mut clause = bare(clause);
+    let number = clause.trim_start_matches(|c: char| c.is_ascii_digit());
+    if number.len() < clause.len() && (number.starts_with(". ") || number.starts_with(") ")) {
+        clause = bare(&number[1..]);
+    }
+    loop {
+        clause = skip_ids(clause);
+        let bracketed = [('(', ')'), ('（', '）'), ('[', ']'), ('［', '］')]
+            .into_iter()
+            .find_map(|(open, close)| {
+                let inner = clause.strip_prefix(open)?;
+                item_id_on_line(inner)?;
+                skip_ids(inner).strip_prefix(close)
+            });
+        match bracketed {
+            Some(after) => clause = bare(after),
+            None => return clause.starts_with("旧版は"),
+        }
+    }
+}
+
+/// Value of the single kanji numeral starting `rest`, when it counts weeks or hours.
+/// `一日` is usually a calendar date. `一` also ends ordinary words (`単一時間`), so after a kanji
+/// it is read only when that kanji commonly precedes a duration.
+fn kanji_number(before: &str, rest: &str) -> Option<usize> {
+    let c = rest.chars().next()?;
+    let value = "一二三四五六七八九".chars().position(|n| n == c)? + 1;
+    let after = &rest[c.len_utf8()..];
+    if !after.starts_with("週間") && !after.starts_with("時間") {
+        return None;
+    }
+    let separate = before.chars().next_back().is_none_or(|prev| {
+        if value == 1 {
+            !matches!(prev, '\u{4e00}'..='\u{9fff}' | '々' | '〇')
+                || "約毎各計大長短低小高後前去近限間日週月続着則".contains(prev)
+        } else {
+            !"〇零一二三四五六七八九十百千万億兆数何第".contains(prev)
+        }
+    });
+    (separate && !before.ends_with("万が")).then_some(value)
+}
+
+/// Whether `gap` joins two durations into one, as in `1時間30分` or `**1日**と2時間`.
+fn joins_durations(gap: &str) -> bool {
+    let gap: String = gap
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '*' | '_'))
+        .collect();
+    matches!(gap.as_str(), "" | "と" | "+" | "＋" | "および" | "及び")
+}
+
+/// Kanji numeral up to 99 starting `rest` when a duration follows, as in `三十分`, with the text
+/// after it. Callers accept it only right after another duration.
+fn kanji_part(rest: &str) -> Option<(usize, &str)> {
+    let end = rest
+        .find(|c| !"〇零一二三四五六七八九十百千万億兆".contains(c))
+        .unwrap_or(rest.len());
+    let (run, after) = rest.split_at(end);
+    let digit = |s: &str| {
+        let mut chars = s.chars();
+        let c = chars.next()?;
+        let value = "一二三四五六七八九".chars().position(|n| n == c)? + 1;
+        chars.next().is_none().then_some(value)
+    };
+    let value = match run.split_once('十') {
+        None => digit(run)?,
+        Some((tens, ones)) => {
+            let tens = if tens.is_empty() { 1 } else { digit(tens)? };
+            let ones = if ones.is_empty() { 0 } else { digit(ones)? };
+            tens * 10 + ones
+        }
+    };
+    // `十分な` and `十分に` mean "enough".
+    if run == "十" && (after.starts_with("分な") || after.starts_with("分に")) {
+        return None;
+    }
+    Some((value, after))
+}
+
+/// Text after a `半` adding half a unit, as in `1時間半`, but not one starting a word (`3日半額`).
+fn strip_half(tail: &str) -> Option<&str> {
+    tail.strip_prefix('半').filter(|after| {
+        !after.starts_with(['額', '数', '径', '角', '期', '年', '月', '日', '分', '減'])
+    })
+}
+
+#[derive(Default)]
+struct Quantities {
+    values: BTreeMap<String, BTreeSet<String>>,
+    bound: Option<&'static str>,
+    compounds: Option<Compounds>,
+}
+
+fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
+    let mut out = Quantities::default();
+    // Every quantity as `(unit, number, index in totals when part of a compound duration)`.
+    let mut found: Vec<(&'static str, String, Option<usize>)> = Vec::new();
+    let mut totals: Vec<Option<u128>> = Vec::new();
+    let mut half = false;
+    for line in lines
+        .iter()
+        .zip(fenced)
+        .filter(|(_, fenced)| !**fenced)
+        .flat_map(|(line, _)| line.split(['。', '！', '？', '、', '；']))
+        .filter(|line| !is_historical(line))
+    {
         let mut rest = line;
         let mut prev = ' ';
+        // Index in `found` of the last duration in this clause, and the text after it.
+        let mut last_time: Option<(usize, &str)> = None;
         while let Some(c) = rest.chars().next() {
+            let before = &line[..line.len() - rest.len()];
+            let kanji = kanji_number(before, rest)
+                .map(|value| (value, &rest[c.len_utf8()..]))
+                .or_else(|| {
+                    let (last, gap) = last_time?;
+                    let (value, after) = kanji_part(rest)?;
+                    let unit = quantity_unit(&value.to_string(), after)?;
+                    (unit_kind(unit) != Other
+                        && unit != found[last].0
+                        && joins_durations(gap.strip_suffix(rest)?))
+                    .then_some((value, after))
+                });
             // Skip digits embedded in identifiers or dates (e.g. PR-AUTH-01, 2026-12-27).
-            if !c.is_ascii_digit()
+            if (!c.is_ascii_digit() && kanji.is_none())
                 || prev.is_ascii_alphanumeric()
-                || matches!(prev, '-' | '_' | '.')
+                || matches!(prev, '-' | '.')
+                || (prev == '_'
+                    && before
+                        .trim_end_matches('_')
+                        .ends_with(|c: char| c.is_ascii_alphanumeric()))
             {
                 prev = c;
                 rest = &rest[c.len_utf8()..];
@@ -422,15 +579,77 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> BTreeMap<String, BTree
                 rest = after;
                 continue;
             }
-            let (number, after) = split_number(rest);
-            let before = line[..line.len() - rest.len()].trim_end_matches(' ');
+            let (number, after) = match kanji {
+                Some((value, after)) => (value.to_string(), after),
+                None => split_number(rest),
+            };
+            let before = before.trim_end_matches(' ');
             let ordinal = before.ends_with('第') && !before.ends_with("次第");
             if !ordinal && let Some(unit) = quantity_unit(&number, after.trim_start_matches(' ')) {
-                out.entry(unit.to_owned()).or_default().insert(number);
+                let mut tail = &after.trim_start_matches(' ')[unit.len()..];
+                let mut compound = None;
+                if unit_kind(unit) != Other {
+                    // `7日間` is read as the unit `日`.
+                    tail = tail.strip_prefix('間').unwrap_or(tail);
+                    if let Some((last, gap)) = last_time
+                        && found[last].0 != unit
+                        && gap.strip_suffix(rest).is_some_and(joins_durations)
+                    {
+                        let (first, value, of) = &mut found[last];
+                        let of = *of.get_or_insert_with(|| {
+                            totals.push(millis(first, value));
+                            totals.len() - 1
+                        });
+                        totals[of] = totals[of]
+                            .zip(millis(unit, &number))
+                            .and_then(|(total, part)| total.checked_add(part));
+                        compound = Some(of);
+                    }
+                    if let Some(after) = strip_half(tail) {
+                        tail = after;
+                        let of = *compound.get_or_insert_with(|| {
+                            totals.push(millis(unit, &number));
+                            totals.len() - 1
+                        });
+                        totals[of] = totals[of]
+                            .zip(millis(unit, "1").filter(|ms| ms % 2 == 0))
+                            .and_then(|(total, ms)| total.checked_add(ms / 2));
+                        half = true;
+                    }
+                    last_time = Some((found.len(), tail));
+                }
+                // Multiple quantities (including repetitions) can govern different predicates.
+                out.bound = if found.is_empty() {
+                    ["以上", "以下", "未満", "以内", "超過", "超"]
+                        .into_iter()
+                        .find(|word| tail.trim_start().starts_with(word))
+                } else {
+                    None
+                };
+                found.push((unit, number, compound));
             }
             prev = '0';
             rest = after;
         }
+    }
+    if !totals.is_empty() {
+        let compounds = out.compounds.insert(Compounds::default());
+        compounds.lengths.extend(totals.into_iter().flatten());
+        compounds.half = half;
+        for (unit, number, compound) in &found {
+            if compound.is_some() {
+                compounds.units.insert(unit);
+            } else {
+                let values = compounds.standalone.entry((*unit).to_owned()).or_default();
+                values.insert(number.clone());
+            }
+        }
+    }
+    for (unit, number, _) in found {
+        out.values
+            .entry(unit.to_owned())
+            .or_default()
+            .insert(number);
     }
     out
 }
@@ -460,8 +679,14 @@ fn index_doc_node(
         }
     }
     let quantities = extract_quantities(lines, fenced);
-    if !quantities.is_empty() {
-        ir.features.doc_quantities.insert(index, quantities);
+    if let Some(bound) = quantities.bound {
+        ir.features.doc_bounds.insert(index, bound);
+    }
+    if let Some(compounds) = quantities.compounds {
+        ir.features.doc_compounds.insert(index, compounds);
+    }
+    if !quantities.values.is_empty() {
+        ir.features.doc_quantities.insert(index, quantities.values);
     }
     let start = ir.nodes[index].start;
     for (offset, raw_target) in extract_markdown_links(lines, fenced) {
@@ -642,4 +867,13 @@ pub fn extract(
     }
     register_anchors(file, &lines, &headings, first_node..ir.nodes.len(), ir);
     Ok(())
+}
+
+#[cfg(test)]
+mod quantity_tests {
+    #[test]
+    fn retain_both_parts_of_a_calendar_duration_for_other_analyzers() {
+        let values = super::extract_quantities(&["3 か月 7 日"], &[false]).values;
+        assert!(values["か月"].contains("3") && values["日"].contains("7"));
+    }
 }

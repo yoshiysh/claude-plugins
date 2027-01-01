@@ -9,9 +9,10 @@ use crate::{
         principles::{PrincipleFinding, analyze_principles},
         structure::{StructureReport, analyze_structure},
     },
-    extract::markdown::slugify,
+    extract::markdown::{UnitKind, millis, slugify, unit_kind},
     ir::{
-        BoundaryRule, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds,
+        BoundaryRule, Compounds, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope,
+        Thresholds,
     },
     path,
 };
@@ -81,7 +82,7 @@ pub struct Scan {
     pub ignored_common_integers: usize,
     pub ignored_common_strings: usize,
     /// 4-char windows and identifiers skipped when comparing document nodes for
-    /// `numeric_conflicts` and `same_file_overlaps`.
+    /// `numeric_conflicts`, `bound_mismatches`, `requirement_overlaps` and `same_file_overlaps`.
     pub ignored_common_doc_grams: usize,
     pub ignored_common_identifiers: usize,
     pub sites: BTreeMap<usize, Site>,
@@ -89,6 +90,10 @@ pub struct Scan {
     pub unresolved: Vec<String>,
     pub unresolved_links: Vec<UnresolvedLink>,
     pub numeric_conflicts: Vec<NumericConflict>,
+    /// Cross-file requirements with shared terminology and matching quantities.
+    pub requirement_overlaps: Vec<(usize, usize)>,
+    /// Different explicit bounds on matching quantities. The action may differ too.
+    pub bound_mismatches: Vec<(usize, usize, &'static str, &'static str)>,
     pub same_file_overlaps: Vec<(usize, usize)>,
     pub drift_paths: Vec<DriftPath>,
     /// Files whose sections or code definitions were not compared because no single `previous` file matches them
@@ -745,6 +750,8 @@ struct Shared {
 }
 
 struct DocComparison {
+    bound_mismatches: Vec<(usize, usize, &'static str, &'static str)>,
+    requirement_overlaps: Vec<(usize, usize)>,
     numeric_conflicts: Vec<NumericConflict>,
     same_file_overlaps: Vec<(usize, usize)>,
     ignored_grams: usize,
@@ -781,6 +788,41 @@ fn share<'a>(
     Ok(ignored)
 }
 
+// Compare only unambiguous, single integer durations. Keep the finer of the
+// two units in the evidence. No rounding, calendar months or overflow fallback.
+type Quantities = BTreeMap<String, BTreeSet<String>>;
+fn duration(values: &Quantities) -> Option<(&str, u128, u128)> {
+    let mut times = values
+        .iter()
+        .map(|(unit, vs)| (unit, vs, unit_kind(unit)))
+        .filter(|(_, _, kind)| *kind != UnitKind::Other);
+    let (Some((unit, vs, UnitKind::Millis(factor))), None) = (times.next(), times.next()) else {
+        return None;
+    };
+    if vs.len() != 1 {
+        return None;
+    }
+    Some((unit, factor, vs.first()?.parse().ok()?))
+}
+fn converted<'a>(a: &'a Quantities, b: &'a Quantities) -> Option<(&'a str, u128, u128)> {
+    let (ua, fa, va) = duration(a)?;
+    let (ub, fb, vb) = duration(b)?;
+    if ua == ub {
+        return None;
+    }
+    let (unit, base) = if fa <= fb { (ua, fa) } else { (ub, fb) };
+    Some((unit, va.checked_mul(fa / base)?, vb.checked_mul(fb / base)?))
+}
+
+/// Exact lengths of the durations a node states.
+fn lengths(standalone: &Quantities, compounds: Option<&Compounds>) -> BTreeSet<u128> {
+    standalone
+        .iter()
+        .flat_map(|(unit, values)| values.iter().filter_map(move |v| millis(unit, v)))
+        .chain(compounds.iter().flat_map(|c| c.lengths.iter().copied()))
+        .collect()
+}
+
 /// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
 fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
     let total = ir.nodes.iter().filter(|n| n.kind.is_doc()).count();
@@ -801,7 +843,22 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         |s| s.identifier = true,
     )?;
 
+    // A trace table or an inline requirement ID binds even a paraphrased spec.
+    for edge in &ir.edges {
+        if matches!(edge.kind, EdgeKind::ExplicitRef | EdgeKind::TableLink)
+            && ir.nodes[edge.from].layer == Layer::Prd
+            && ir.nodes[edge.to].layer == Layer::Spec
+        {
+            let key = (edge.from.min(edge.to), edge.from.max(edge.to));
+            if let Entry::Vacant(e) = shared.entry(key) {
+                budget.spend()?;
+                e.insert(Shared::default());
+            }
+        }
+    }
     let mut out = DocComparison {
+        bound_mismatches: vec![],
+        requirement_overlaps: Vec::new(),
         numeric_conflicts: Vec::new(),
         same_file_overlaps: Vec::new(),
         ignored_grams,
@@ -817,10 +874,88 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         let (Some(qa), Some(qb)) = (quantities.get(&a), quantities.get(&b)) else {
             continue;
         };
+        let compounds = [a, b].map(|node| ir.features.doc_compounds.get(&node));
+        let conversion = if compounds == [None, None] {
+            converted(qa, qb)
+        } else {
+            None
+        };
+        if let Some((unit, va, vb)) = conversion
+            && va != vb
+        {
+            out.numeric_conflicts.push(NumericConflict {
+                a,
+                b,
+                unit: unit.into(),
+                value_a: va.to_string(),
+                value_b: vb.to_string(),
+            });
+            check_candidates(out.numeric_conflicts.len())?;
+        }
+        let matched = (qa == qb && compounds[0] == compounds[1])
+            || (qa.len() == 1 && qb.len() == 1 && conversion.is_some_and(|(_, x, y)| x == y));
+        let bounds = &ir.features.doc_bounds;
+        let canonical = |s: &'static str| match s {
+            "以内" => "以下",
+            "超過" => "超",
+            other => other,
+        };
+        if matched
+            && let (Some(&left), Some(&right)) = (bounds.get(&a), bounds.get(&b))
+            && canonical(left) != canonical(right)
+        {
+            out.bound_mismatches.push((a, b, left, right));
+            check_candidates(out.bound_mismatches.len())?;
+        } else if matched
+            && ir.nodes[a].file != ir.nodes[b].file
+            && [a, b].iter().all(|&i| ir.nodes[i].layer == Layer::Prd)
+            && (identifier || grams >= 2)
+        {
+            out.requirement_overlaps.push((a, b));
+            check_candidates(out.requirement_overlaps.len())?;
+        }
+        // Comparing only the minute component of "1時間30分" with "90分" would invent a
+        // mismatch, so unless both sides split durations alike, leave the components out.
+        let alike = compounds[0].map(|c| &c.units) == compounds[1].map(|c| &c.units);
+        let standalone = [
+            compounds[0].map_or(qa, |c| &c.standalone),
+            compounds[1].map_or(qb, |c| &c.standalone),
+        ];
+        let (qa, qb) = if alike {
+            (qa, qb)
+        } else {
+            (standalone[0], standalone[1])
+        };
+        let lengths = [0, 1].map(|side| lengths(standalone[side], compounds[side]));
+        // Drop a duration the other side states only in other units.
+        let comparable =
+            |side: usize, unit: &str, own: &BTreeSet<String>, other: &BTreeSet<String>| {
+                let alone = standalone[side].get(unit);
+                own.iter()
+                    .filter(|&v| {
+                        other.contains(v)
+                            || !alone.is_some_and(|alone| alone.contains(v))
+                            || !millis(unit, v).is_some_and(|ms| lengths[1 - side].contains(&ms))
+                    })
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+            };
         for (unit, vals_a) in qa {
-            if let Some(vals_b) = qb.get(unit)
-                && vals_a != vals_b
-            {
+            let Some(vals_b) = qb.get(unit) else {
+                continue;
+            };
+            let (left, right) = (
+                comparable(0, unit, vals_a, vals_b),
+                comparable(1, unit, vals_b, vals_a),
+            );
+            if left != right {
+                // An equal length may belong to an unrelated duration. When dropping leaves
+                // one side unexplained, report the values as written.
+                let (vals_a, vals_b) = if left.is_empty() || right.is_empty() {
+                    (vals_a, vals_b)
+                } else {
+                    (&left, &right)
+                };
                 out.numeric_conflicts.push(NumericConflict {
                     a,
                     b,
@@ -940,11 +1075,19 @@ pub fn candidates(
     }
     // After the loop above, which bounds the number of edges to walk here.
     // Pairs without an edge: a link or import to a file holding nothing indexed, a link to a
-    // missing anchor, and documents stating different numbers.
+    // missing anchor, and documents whose quantities conflict, match, or differ only in the bound.
     let file_of = |node: usize| current.nodes[node].file;
-    let related_files = dependencies
+    let related_files = documents
+        .requirement_overlaps
         .iter()
-        .map(|d| (d.scope.file, file_of(d.from)))
+        .map(|&(a, b)| (file_of(a), file_of(b)))
+        .chain(
+            documents
+                .bound_mismatches
+                .iter()
+                .map(|&(a, b, _, _)| (file_of(a), file_of(b))),
+        )
+        .chain(dependencies.iter().map(|d| (d.scope.file, file_of(d.from))))
         .chain(
             documents
                 .numeric_conflicts
@@ -968,11 +1111,18 @@ pub fn candidates(
     }
 
     let mut used: BTreeSet<usize> = pairs.iter().flat_map(|&(_, a, b)| [a, b]).collect();
+    for &(a, b, _, _) in &documents.bound_mismatches {
+        used.extend([a, b]);
+    }
     for c in &documents.numeric_conflicts {
         used.insert(c.a);
         used.insert(c.b);
     }
-    for &(a, b) in &documents.same_file_overlaps {
+    for &(a, b) in documents
+        .same_file_overlaps
+        .iter()
+        .chain(&documents.requirement_overlaps)
+    {
         used.insert(a);
         used.insert(b);
     }
@@ -1038,6 +1188,8 @@ pub fn candidates(
         unresolved_links: unresolved_links.into_iter().collect(),
         numeric_conflicts: documents.numeric_conflicts,
         same_file_overlaps: documents.same_file_overlaps,
+        requirement_overlaps: documents.requirement_overlaps,
+        bound_mismatches: documents.bound_mismatches,
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
         unindexed_files,

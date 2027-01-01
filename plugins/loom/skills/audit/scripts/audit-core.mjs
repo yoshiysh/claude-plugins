@@ -812,6 +812,20 @@ export function graphLeadsFromScan(L, scan, textOf) {
     pushStatic('numeric', at, msg, 'MEDIUM')
   }
 
+  for (const [a, b, left, right] of scan.bound_mismatches) {
+    const at = [[a, left], [b, right]].map(([n, bound]) => ({ ...sitesOf([n])[0], bound })).sort(byKey)
+    const msg = `境界条件の相違候補（${at.map((s) => `${s.label}: ${s.bound}`).join(' vs ')}）。同じ処理の条件か、相補的な処理かを照合する`
+    for (const s of at) addHint(s.rel, msg)
+    pushStatic('bound', at, msg, 'MEDIUM')
+  }
+
+  // 同じ量と語彙を共有しても、適用範囲が違えば別の規則。確定指摘にはしない。
+  for (const pair of scan.requirement_overlaps) {
+    const at = sitesOf(pair)
+    const msg = `要求の重複候補（${at.map((s) => s.label).join(' ↔ ')}）。数量と用語が共通。対象・条件・例外を原文で照合する`
+    for (const s of at) addHint(s.rel, msg)
+  }
+
   // 3. 構造診断: 循環依存・境界違反。lead は単純名の一致などに頼り、無関係な定義の誤検出が混じるので、担当のヒントにだけ渡す。
   const leadNote = (x) => (x.certainty === 'fact' ? '' : '。候補なので、依存の実在を原文で確かめる')
   for (const cyc of scan.structure.cycles) {
@@ -832,7 +846,11 @@ export function graphLeadsFromScan(L, scan, textOf) {
   // 4. コーディング原則（KISS 事実を L.static へ、DRY/SSoT/YAGNI 等は file 段の注目ヒントへ）
   for (const p of scan.principles) {
     const at = sitesOf(p.sites)
-    const msg = `グラフ静的検出 [${p.principle}/${p.rule}]: ${p.detail}`
+    // 全位置の一覧を全ファイルへ複製しない。照合先の例を一定数だけ示す。
+    const examples = at.slice(0, 4).map((s) => s.label).join('、')
+    const more = at.length > 4 ? `ほか${at.length - 4}件` : ''
+    const scope = p.principle === 'DRY' ? `（${examples}${more}。同じ業務規則を独立に定義したかを確認）` : ''
+    const msg = `グラフ静的検出 [${p.principle}/${p.rule}]: ${p.detail}${scope}`
     for (const s of at) addHint(s.rel, msg)
     if (p.certainty === 'fact') pushStatic('principle', at, msg, 'MEDIUM')
   }

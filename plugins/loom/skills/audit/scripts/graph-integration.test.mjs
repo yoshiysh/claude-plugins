@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { graphLeadsFromScan } from './audit-core.mjs'
 import { cli, defaultFile, setup } from './test-harness.mjs'
 
 test('G6: グラフ近傍により file 段の context を関連ファイルへ絞り込み、--graph off では全量 context を渡す', async (t) => {
@@ -289,3 +290,60 @@ test('G6: 先に台帳へ入った参照の側から始まる齟齬も、対象�
   assert.equal(hit.length, 1, JSON.stringify(leads))
   assert.deepEqual(hit[0].locations.map((l) => l.unit), ['b.md', 'a.md'])
 })
+
+test('同じ期間の別表現は要求の重複ヒントへ、明示参照の異なる期間だけを probe へ渡す', async (t) => {
+  const files = { 'a.md': 'PR-A01 返品受付期限は一週間。', 'b.md': 'PR-B01 返品受付期限は7日。', 'c.md': 'SP-C01 PR-A01 144時間で閉じる。' }
+  const { leads, hints } = await readFiles(start(t, { files }))
+  for (const p of ['a.md', 'b.md']) assert.ok(hints[p].some((h) => h.includes('要求の重複候補')))
+  assert.equal(leads.length, 1)
+  assert.match(leads[0].claim, /168時間 vs .*144時間/)
+  assert.deepEqual(leads[0].locations.map((l) => l.unit), ['a.md', 'c.md'])
+  const off = await readFiles(start(t, { files, args: ['--graph', 'off'] }))
+  assert.deepEqual(off.leads, [])
+  assert.equal(off.tasks.length, 3)
+})
+
+test('DRY のヒントには照合先の関数名を添え、数値共有だけで違反を確定しない', async (t) => {
+  const files = { 'a.rs': 'pub fn cap() -> u32 { 5000 }', 'b.rs': 'pub fn free(yen:u32) -> bool { yen >= 5000 }' }
+  const { leads, hints } = await readFiles(start(t, { files }))
+  for (const p of Object.keys(files)) assert.ok(hints[p].some((h) => h.includes('dry_magic_number') && h.includes('cap') && h.includes('free')))
+  assert.equal(leads.filter((f) => f.claim.includes('dry_magic_number')).length, 0)
+})
+
+test('同額でも境界が違えば重複とせず、両方を読める probe の照合に回す', async (t) => {
+  const files = { 'a.md': 'PR-A01 送料無料の条件は5,000円以上。', 'b.md': 'PR-B01 送料無料の条件は5000円未満。' }
+  const { leads, hints, q } = await readFiles(start(t, { files }))
+  assert.equal(leads.length, 1)
+  assert.match(leads[0].claim, /境界条件の相違候補.*以上.*未満/)
+  assert.ok(!hints['a.md'].some((h) => h.includes('要求の重複候補')))
+  assert.deepEqual(q.intents.find((i) => i.basis.includes(leads[0].id)).readable_files.map((f) => f.id).sort(), Object.keys(files))
+})
+
+test('DRY 候補は全担当へ配り、各担当の例示を4件に抑える', () => {
+  const files = Array.from({ length: 100 }, (_, i) => `file${i}.rs`)
+  const sites = files.map((_, file) => ({ file, name: `fn${file}`, start: 1, end: 1 }))
+  const scan = {
+    files, sites, unresolved_links: [], numeric_conflicts: [], bound_mismatches: [], requirement_overlaps: [],
+    principles: [{ sites: sites.map((s) => s.file), principle: 'DRY', rule: 'dry_magic_number', certainty: 'lead', detail: '5000' }],
+    structure: { cycles: [], boundary_violations: [], layer_orphans: [], file_neighbors: {} },
+  }
+  const { facts, leadsByPath } = graphLeadsFromScan({ assets: {} }, scan, () => '')
+  assert.deepEqual(facts, [])
+  for (const file of files) {
+    const [hint] = leadsByPath[file]
+    assert.match(hint, /ほか96件/)
+    assert.equal(hint.match(/\.rs「/g).length, 4)
+  }
+})
+
+for (const field of ['bound_mismatches', 'requirement_overlaps']) {
+  test(`解析器の出力に ${field} が無ければ、候補なしとせず例外にする`, () => {
+    const scan = {
+      files: [], sites: [], unresolved_links: [], numeric_conflicts: [], bound_mismatches: [], requirement_overlaps: [], principles: [],
+      structure: { cycles: [], boundary_violations: [], layer_orphans: [], file_neighbors: {} },
+    }
+    graphLeadsFromScan({ assets: {} }, scan, () => '')
+    delete scan[field]
+    assert.throws(() => graphLeadsFromScan({ assets: {} }, scan, () => ''), TypeError)
+  })
+}

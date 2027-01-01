@@ -462,6 +462,428 @@ mod tests {
     }
 
     #[test]
+    fn explicitly_linked_durations_compare_even_without_a_common_phrase() {
+        for (left, right, expected) in [
+            ("48時間", "2日", None),
+            ("48時間。旧版は1日", "2日", None),
+            (
+                "48時間。旧版は1日から3日",
+                "1日",
+                Some(("時間", "48", "24")),
+            ),
+            ("48時間。旧版は1日、現在は48時間", "2日", None),
+            ("同一時間", "2日", None),
+            ("単一時間", "2日", None),
+            ("均一時間", "2日", None),
+            ("逐一時間", "2日", None),
+            ("唯一時間", "2日", None),
+            ("統一時間", "2日", None),
+            ("万が一時間", "2日", None),
+            ("平均一時間", "30分", None),
+            ("十二時間", "30分", None),
+            ("第二週間", "6日", None),
+            ("原則二時間", "30分", Some(("分", "120", "30"))),
+            ("連続八時間", "30分", Some(("分", "480", "30"))),
+            ("連続一時間", "30分", Some(("分", "60", "30"))),
+            ("到着一週間", "6日", Some(("日", "7", "6"))),
+            ("最大一時間", "30分", Some(("分", "60", "30"))),
+            ("約一時間", "30分", Some(("分", "60", "30"))),
+            ("直近一週間", "6日", Some(("日", "7", "6"))),
+            ("会議が一時間", "30分", Some(("分", "60", "30"))),
+            ("一週間", "7日", None),
+            ("90分", "1時間", Some(("分", "90", "60"))),
+            ("2週", "13日", Some(("日", "14", "13"))),
+            ("1sec", "999ms", Some(("ms", "1000", "999"))),
+            ("1か月", "30日", None),
+            ("1日と2時間", "1500分", None),
+            ("1か月と2時間", "30分", None),
+            ("1日間と2時間", "3時間", None),
+            ("1時間 30分", "90分", None),
+            ("limit_30分", "90分", None),
+            ("1時間30分", "90分", None),
+            ("1時間30分", "80分", None),
+            ("1時間30分", "1時間20分", Some(("分", "30", "20"))),
+            ("90分", "1時間30分", None),
+            ("十一週間", "7日", None),
+            ("1.5時間", "90分", None),
+            ("340282366920938463463374607431768211455週", "1秒", None),
+        ] {
+            let req = format!("PR-B01 待機は{left}。");
+            let spec = format!("SP-C01 PR-B01 {right}後に開始。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(
+                got,
+                expected.into_iter().collect::<Vec<_>>(),
+                "{left} {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn compound_durations_are_not_compared_by_one_component() {
+        for left in [
+            "1時間＋30分",
+            "1時間 + 30分",
+            "1時間および30分",
+            "1時間及び30分",
+            "**1時間**30分",
+            "_1時間_ _30分_",
+        ] {
+            let req = format!("PR-B01 待機は{left}。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", "SP-C01 PR-B01 90分後に開始。")]);
+            assert!(scan.numeric_conflicts.is_empty(), "{left}");
+        }
+    }
+
+    #[test]
+    fn the_same_length_written_differently_does_not_conflict() {
+        for (x, y) in [
+            ("1時間30分", "90分"),
+            ("1日12時間", "36時間"),
+            ("1時間", "60分"),
+            ("1日2時間30分", "1590分"),
+        ] {
+            for (unit, same, other) in [("分", 5, 7), ("時間", 6, 8)] {
+                for (left, right) in [(x, y), (y, x)] {
+                    for (value, expected) in [
+                        (same, vec![]),
+                        (
+                            other,
+                            vec![(unit.to_owned(), same.to_string(), other.to_string())],
+                        ),
+                    ] {
+                        let req = format!("PR-A01 処理は{left}。応答は{same}{unit}以内。");
+                        let spec =
+                            format!("SP-B01 PR-A01 処理は{right}。応答は{value}{unit}以内。");
+                        let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+                        let got: Vec<_> = scan
+                            .numeric_conflicts
+                            .into_iter()
+                            .map(|c| (c.unit, c.value_a, c.value_b))
+                            .collect();
+                        assert_eq!(got, expected, "{req} {spec}");
+                    }
+                }
+            }
+        }
+        // A component is not a duration of its own.
+        let parts = scan_targets(&[
+            ("r.md", "PR-A01 処理は1時間30分。"),
+            ("s.md", "SP-B01 PR-A01 処理は1時間20分。応答は1800秒。"),
+        ]);
+        assert_eq!(parts.numeric_conflicts.len(), 1);
+        assert_eq!(parts.numeric_conflicts[0].unit, "分");
+    }
+
+    #[test]
+    fn an_equal_length_elsewhere_does_not_hide_an_unexplained_value() {
+        for (left, right, expected) in [
+            (
+                "保存期間は30日。バックアップは2週間ごと。",
+                "保存期間は14日。",
+                ("日", "30", "14"),
+            ),
+            (
+                "保存期間は48時間。集計は1日1回。",
+                "保存期間は24時間。",
+                ("時間", "48", "24"),
+            ),
+            (
+                "バッチは30分以内。1時間ごとに実行。",
+                "バッチは60分以内。",
+                ("分", "30", "60"),
+            ),
+            (
+                "処理は120分。移行は1時間30分。",
+                "処理は90分。",
+                ("分", "120", "90"),
+            ),
+            (
+                "処理は1時間30分。応答は30分。",
+                "処理は1時間20分。応答は1800秒。",
+                ("分", "30", "20"),
+            ),
+            // The sets cannot tell this from the cases above, so an extra candidate is accepted.
+            (
+                "処理は1時間30分。応答は5分。",
+                "処理は90分。",
+                ("分", "5", "90"),
+            ),
+        ] {
+            let scan = scan_targets(&[
+                ("r.md", &format!("PR-A01 {left}")),
+                ("s.md", &format!("SP-B01 PR-A01 {right}")),
+            ]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(got, [expected], "{left} {right}");
+        }
+    }
+
+    #[test]
+    fn halves_and_kanji_parts_make_compound_durations() {
+        let mut wrong = vec![];
+        for (left, right, expected) in [
+            ("1時間半", "90分", ""),
+            ("一時間半", "90分", ""),
+            ("一時間三十分", "90分", ""),
+            ("1時間と三十分", "90分", ""),
+            ("1日十二時間", "36時間", ""),
+            ("二時間五分", "125分", ""),
+            ("1時間半", "1時間30分", ""),
+            ("1時間半と10分", "100分", ""),
+            ("1年半", "18か月", ""),
+            ("1時間半", "2時間半", "時間 1 vs 2"),
+            ("一時間三十分", "一時間二十分", "分 30 vs 20"),
+            ("1時間半。応答は5分", "90分。応答は5分", ""),
+            ("1時間半。応答は5分", "90分。応答は7分", "分 5 vs 7"),
+            ("一時間三十分。応答は5分", "90分。応答は5分", ""),
+            ("一時間三十分。応答は5分", "90分。応答は7分", "分 5 vs 7"),
+            (
+                "1時間半。点検は2時間10分",
+                "1時間30分。点検は2時間10分",
+                "分 10 vs 10,30",
+            ),
+            ("3日半額", "5日", "日 3 vs 5"),
+            ("1時間と十分な余裕", "30分", "分 60 vs 30"),
+            ("1時間百二十分", "30分", "分 60 vs 30"),
+            ("三十分", "90分", ""),
+            (
+                "1時間30分。点検は2時間半",
+                "1時間20分",
+                "分 30 vs 20 / 時間 1,2 vs 1",
+            ),
+            (
+                "1時間30分。点検は2時間半",
+                "1時間20分。点検は3時間",
+                "分 30 vs 20 / 時間 1,2 vs 1,3",
+            ),
+            (
+                "1時間半。点検は2時間10分",
+                "1時間30分。点検は2時間20分",
+                "分 10 vs 20,30",
+            ),
+            ("1時間半休憩", "90分休憩", ""),
+            ("1時間半ばかり", "90分", ""),
+        ] {
+            let req = format!("PR-A01 処理は{left}。");
+            let spec = format!("SP-B01 PR-A01 処理は{right}。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| format!("{} {} vs {}", c.unit, c.value_a, c.value_b))
+                .collect();
+            if got.join(" / ") != expected {
+                wrong.push(format!("{left} / {right}: {got:?}"));
+            }
+        }
+        for (left, right, mismatch, overlap) in [
+            ("1時間半以内", "1時間半未満", true, false),
+            ("1時間半以内", "1時間半以下", false, true),
+            ("1時間半以内", "1時間未満", false, false),
+            ("1時間半", "1時間", false, false),
+            ("1年半", "1年", false, false),
+            ("1年半以内", "1年半未満", true, false),
+            ("1年半と2か月", "1年と2か月", false, false),
+            ("1年半と2か月", "1年半と2か月", false, true),
+        ] {
+            let scan = scan_targets(&[
+                ("one.md", &format!("PR-A01 返品受付期限は{left}。")),
+                ("two.md", &format!("PR-B01 返品受付期限は{right}。")),
+            ]);
+            let got = (
+                !scan.bound_mismatches.is_empty(),
+                !scan.requirement_overlaps.is_empty(),
+            );
+            if got != (mismatch, overlap) {
+                wrong.push(format!("{left} / {right}: {got:?}"));
+            }
+        }
+        // The half is not a number the document states.
+        let scattered = scan_targets(&[
+            ("a.md", "PR-A01 処理は1時間半。"),
+            ("a.rs", "fn wait() -> u32 {\n    30\n}\n"),
+        ]);
+        if scattered
+            .principles
+            .iter()
+            .any(|f| f.rule == "ssot_scattered_value")
+        {
+            wrong.push("half read as 30".into());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn unrelated_durations_do_not_hide_a_conflict_in_the_same_unit() {
+        for (left, right, expected) in [
+            (
+                "保存期間は30日。応答は5秒以内。",
+                "保存期間は14日。",
+                ("日", "30", "14"),
+            ),
+            (
+                "1日1回のバッチは30分以内。",
+                "バッチは60分以内。",
+                ("分", "30", "60"),
+            ),
+            (
+                "保存期間は30日。処理は1時間30分。",
+                "保存期間は14日。処理は90分。",
+                ("日", "30", "14"),
+            ),
+            (
+                "保存期間は30日。停止は1日と2時間以内。",
+                "保存期間は14日。",
+                ("日", "30", "14"),
+            ),
+            (
+                "処理は1時間30分。応答は30分以内。",
+                "応答は60分以内。",
+                ("分", "30", "60"),
+            ),
+        ] {
+            let scan = scan_targets(&[
+                ("r.md", &format!("PR-A01 {left}")),
+                ("s.md", &format!("SP-B01 PR-A01 {right}")),
+            ]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(got, [expected], "{left} {right}");
+        }
+    }
+
+    #[test]
+    fn compare_inclusive_and_strict_bounds_after_conversion() {
+        let classes = [
+            ("以上", 0),
+            ("以下", 1),
+            ("以内", 1),
+            ("未満", 2),
+            ("超", 3),
+            ("超過", 3),
+        ];
+        for (left, x) in classes {
+            for (right, y) in classes {
+                let req = format!("PR-A01 返品受付期限は1週{left}。");
+                let other = format!("PR-B01 返品受付期限は7日{right}。");
+                let scan = scan_targets(&[("one.md", &req), ("two.md", &other)]);
+                assert_eq!(scan.bound_mismatches.is_empty(), x == y, "{left}/{right}");
+                assert_eq!(
+                    scan.requirement_overlaps.is_empty(),
+                    x != y,
+                    "{left}/{right}"
+                );
+                assert!(scan.numeric_conflicts.is_empty());
+            }
+        }
+        let strict = scan_targets(&[
+            ("one.md", "PR-A01 連続稼働の下限は30分間以上。"),
+            ("two.md", "PR-B01 連続稼働の下限は30分超。"),
+        ]);
+        assert_eq!(strict.bound_mismatches, [(0, 1, "以上", "超")]);
+        for duration in ["7日間", "7 日間 ", "1週間"] {
+            let req = format!("PR-A01 返品受付期限は{duration}以内。");
+            let scan = scan_targets(&[
+                ("one.md", &req),
+                ("two.md", "PR-B01 返品受付期限は7日未満。"),
+            ]);
+            assert_eq!(
+                scan.bound_mismatches,
+                [(0, 1, "以内", "未満")],
+                "{duration}"
+            );
+            assert!(scan.requirement_overlaps.is_empty(), "{duration}");
+        }
+        let multiple = scan_targets(&[
+            ("one.md", "PR-A01 返品受付期限は7日以内、発送は7日以上。"),
+            ("two.md", "PR-B01 返品受付期限は7日未満。"),
+        ]);
+        assert!(multiple.bound_mismatches.is_empty());
+    }
+
+    #[test]
+    fn matching_quantities_need_shared_terms_across_requirements() {
+        let scan = scan_targets(&[
+            (
+                "one.md",
+                "PR-A01 返品受付期限は一週間以内。\nPR-A02 国内配送料金は5,000円。",
+            ),
+            (
+                "two.md",
+                "PR-B01 返品受付期限は7日まで。\nPR-B02 国内配送料金は5000円。\nPR-B03 入金から7日。",
+            ),
+        ]);
+        assert_eq!(scan.requirement_overlaps, [(0, 2), (1, 3)]);
+        assert!(scan.numeric_conflicts.is_empty());
+    }
+
+    #[test]
+    fn marked_historical_quantity_does_not_hide_a_stale_requirement() {
+        let current = scan_targets(&[
+            ("a.md", "PR-A01 旧版は7日。現在は30日。"),
+            ("b.md", "SP-B01 PR-A01 30日。"),
+        ]);
+        assert!(current.numeric_conflicts.is_empty());
+        let scan = scan_targets(&[
+            ("one.md", "PR-A01 保存は30日。旧版は14日。"),
+            ("two.md", "SP-B01 PR-A01 14日で消去。"),
+        ]);
+        assert_eq!(scan.numeric_conflicts.len(), 1);
+        assert_eq!(scan.numeric_conflicts[0].value_a, "30");
+        assert_eq!(scan.numeric_conflicts[0].value_b, "14");
+        for spec in [
+            "SP-B01 PR-A01 旧版は14日。現在は30日。",
+            "SP-B01（PR-A01）: 旧版は14日。現在は30日。",
+            "SP-B01 (PR-A01, PR-A01) 旧版は14日。現在は30日。",
+            "#### SP-B01 保存\nPR-A01 に従い30日。\n- 旧版は14日。",
+            "#### SP-B01 保存\nPR-A01 に従い30日。\n  1. **旧版は14日**。",
+            "#### SP-B01 保存\nPR-A01 に従い30日。\n- PR-A01 旧版は14日。",
+        ] {
+            let scan = scan_targets(&[("a.md", "PR-A01 期間は30日。"), ("b.md", spec)]);
+            assert!(scan.numeric_conflicts.is_empty(), "{spec}");
+        }
+        for (spec, value) in [
+            ("SP-B01 PR-A01 （旧版は14日）現在は7日。", "14,7"),
+            ("SP-B01 （PR-A01 旧版は14日）現在は7日。", "14,7"),
+            (
+                "#### SP-B01 保存\nPR-A01 に従う。\n| 旧版は14日 | 現在は7日 |",
+                "14,7",
+            ),
+            (
+                "#### SP-B01 保存\nPR-A01 に従う。\n- ~~旧版は14日~~ 7日",
+                "14,7",
+            ),
+        ] {
+            let scan = scan_targets(&[("a.md", "PR-A01 期間は30日。"), ("b.md", spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(got, [("30", value)], "{spec}");
+        }
+        let inline = scan_targets(&[
+            ("a.md", "PR-A01 割引は20%。"),
+            ("b.md", "SP-B01 PR-A01 30%（旧版は14%）。"),
+        ]);
+        assert_eq!(inline.numeric_conflicts.len(), 1);
+        assert_eq!(inline.numeric_conflicts[0].value_b, "14,30");
+    }
+
+    #[test]
     fn same_file_overlaps_and_numeric_conflicts_are_detected() {
         let doc = "#### PR-AUTH-01 復元期限\nアカウントの復元期限は 7 日とする。\n#### PR-AUTH-02 猶予期間\nアカウントの復元期限は 30 日とする。\n";
         let result = scan(Input {
@@ -737,7 +1159,7 @@ mod tests {
             ("12,345,678.5 日", Some("12345678.5")),
             ("1,2 日", Some("2")),
             ("30 日", Some("30")),
-            ("3 か月 7 日", Some("7")),
+            ("3 か月 7 日", None), // never compare just the day component
             ("7 日目安", Some("7")),
             ("7 日目途", Some("7")),
             ("7 日目処", Some("7")),
