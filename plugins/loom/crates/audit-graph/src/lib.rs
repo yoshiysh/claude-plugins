@@ -629,6 +629,90 @@ mod tests {
     }
 
     #[test]
+    fn halves_and_kanji_parts_make_compound_durations() {
+        let mut wrong = vec![];
+        for (left, right, expected) in [
+            ("1時間半", "90分", None),
+            ("一時間半", "90分", None),
+            ("一時間三十分", "90分", None),
+            ("1時間と三十分", "90分", None),
+            ("1日十二時間", "36時間", None),
+            ("二時間五分", "125分", None),
+            ("1時間半", "1時間30分", None),
+            ("1時間半と10分", "100分", None),
+            ("1年半", "18か月", None),
+            ("1時間半", "2時間半", Some(("時間", "1", "2"))),
+            ("一時間三十分", "一時間二十分", Some(("分", "30", "20"))),
+            ("1時間半。応答は5分", "90分。応答は5分", None),
+            (
+                "1時間半。応答は5分",
+                "90分。応答は7分",
+                Some(("分", "5", "7")),
+            ),
+            ("一時間三十分。応答は5分", "90分。応答は5分", None),
+            (
+                "一時間三十分。応答は5分",
+                "90分。応答は7分",
+                Some(("分", "5", "7")),
+            ),
+            (
+                "1時間半。点検は2時間10分",
+                "1時間30分。点検は2時間10分",
+                None,
+            ),
+            ("3日半額", "5日", Some(("日", "3", "5"))),
+            ("1時間と十分な余裕", "30分", Some(("分", "60", "30"))),
+            ("1時間百二十分", "30分", Some(("分", "60", "30"))),
+            ("三十分", "90分", None),
+        ] {
+            let req = format!("PR-A01 処理は{left}。");
+            let spec = format!("SP-B01 PR-A01 処理は{right}。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            if got != expected.into_iter().collect::<Vec<_>>() {
+                wrong.push(format!("{left} / {right}: {got:?}"));
+            }
+        }
+        for (left, right, mismatch, overlap) in [
+            ("1時間半以内", "1時間半未満", true, false),
+            ("1時間半以内", "1時間半以下", false, true),
+            ("1時間半以内", "1時間未満", false, false),
+            ("1時間半", "1時間", false, false),
+            ("1年半", "1年", false, false),
+            ("1年半以内", "1年半未満", true, false),
+        ] {
+            let scan = scan_targets(&[
+                ("one.md", &format!("PR-A01 返品受付期限は{left}。")),
+                ("two.md", &format!("PR-B01 返品受付期限は{right}。")),
+            ]);
+            let got = (
+                !scan.bound_mismatches.is_empty(),
+                !scan.requirement_overlaps.is_empty(),
+            );
+            if got != (mismatch, overlap) {
+                wrong.push(format!("{left} / {right}: {got:?}"));
+            }
+        }
+        // The half is not a number the document states.
+        let scattered = scan_targets(&[
+            ("a.md", "PR-A01 処理は1時間半。"),
+            ("a.rs", "fn wait() -> u32 {\n    30\n}\n"),
+        ]);
+        if scattered
+            .principles
+            .iter()
+            .any(|f| f.rule == "ssot_scattered_value")
+        {
+            wrong.push("half read as 30".into());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn unrelated_durations_do_not_hide_a_conflict_in_the_same_unit() {
         for (left, right, expected) in [
             (

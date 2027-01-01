@@ -226,9 +226,10 @@ pub struct NameUses {
     pub qualified: BTreeMap<String, BTreeSet<usize>>,
 }
 
-/// Durations written in several units, such as `1時間30分`, within one document node.
-#[derive(Debug, Default)]
+/// Durations written in several parts, such as `1時間30分` or `1時間半`, within one document node.
+#[derive(Debug, Default, PartialEq)]
 pub struct Compounds {
+    /// Includes `半` when a part is half a unit.
     pub units: BTreeSet<&'static str>,
     /// The node's quantities that are not part of such a duration (`unit -> values`).
     pub standalone: BTreeMap<String, BTreeSet<String>>,

@@ -489,6 +489,41 @@ fn joins_durations(gap: &str) -> bool {
     matches!(gap.as_str(), "" | "と" | "+" | "＋" | "および" | "及び")
 }
 
+/// Kanji numeral up to 99 starting `rest` when a duration follows, as in `三十分`, with the text
+/// after it. Callers accept it only right after another duration.
+fn kanji_part(rest: &str) -> Option<(usize, &str)> {
+    let end = rest
+        .find(|c| !"〇零一二三四五六七八九十百千万億兆".contains(c))
+        .unwrap_or(rest.len());
+    let (run, after) = rest.split_at(end);
+    let digit = |s: &str| {
+        let mut chars = s.chars();
+        let c = chars.next()?;
+        let value = "一二三四五六七八九".chars().position(|n| n == c)? + 1;
+        chars.next().is_none().then_some(value)
+    };
+    let value = match run.split_once('十') {
+        None => digit(run)?,
+        Some((tens, ones)) => {
+            let tens = if tens.is_empty() { 1 } else { digit(tens)? };
+            let ones = if ones.is_empty() { 0 } else { digit(ones)? };
+            tens * 10 + ones
+        }
+    };
+    // `十分な` and `十分に` mean "enough".
+    if run == "十" && (after.starts_with("分な") || after.starts_with("分に")) {
+        return None;
+    }
+    Some((value, after))
+}
+
+/// Text after a `半` adding half a unit, as in `1時間半`, but not one starting a word (`3日半額`).
+fn strip_half(tail: &str) -> Option<&str> {
+    tail.strip_prefix('半').filter(|after| {
+        !after.starts_with(['額', '数', '径', '角', '期', '年', '月', '日', '分', '減'])
+    })
+}
+
 #[derive(Default)]
 struct Quantities {
     values: BTreeMap<String, BTreeSet<String>>,
@@ -501,6 +536,7 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
     // Every quantity as `(unit, number, index in totals when part of a compound duration)`.
     let mut found: Vec<(&'static str, String, Option<usize>)> = Vec::new();
     let mut totals: Vec<Option<u128>> = Vec::new();
+    let mut half = false;
     for line in lines
         .iter()
         .zip(fenced)
@@ -514,7 +550,17 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
         let mut last_time: Option<(usize, &str)> = None;
         while let Some(c) = rest.chars().next() {
             let before = &line[..line.len() - rest.len()];
-            let kanji = kanji_number(before, rest);
+            let kanji = kanji_number(before, rest)
+                .map(|value| (value, &rest[c.len_utf8()..]))
+                .or_else(|| {
+                    let (last, gap) = last_time?;
+                    let (value, after) = kanji_part(rest)?;
+                    let unit = quantity_unit(&value.to_string(), after)?;
+                    (unit_kind(unit) != Other
+                        && unit != found[last].0
+                        && joins_durations(gap.strip_suffix(rest)?))
+                    .then_some((value, after))
+                });
             // Skip digits embedded in identifiers or dates (e.g. PR-AUTH-01, 2026-12-27).
             if (!c.is_ascii_digit() && kanji.is_none())
                 || prev.is_ascii_alphanumeric()
@@ -534,7 +580,7 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
                 continue;
             }
             let (number, after) = match kanji {
-                Some(value) => (value.to_string(), &rest[c.len_utf8()..]),
+                Some((value, after)) => (value.to_string(), after),
                 None => split_number(rest),
             };
             let before = before.trim_end_matches(' ');
@@ -547,7 +593,7 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
                     tail = tail.strip_prefix('間').unwrap_or(tail);
                     if let Some((last, gap)) = last_time
                         && found[last].0 != unit
-                        && joins_durations(&gap[..gap.len() - rest.len()])
+                        && gap.strip_suffix(rest).is_some_and(joins_durations)
                     {
                         let (first, value, of) = &mut found[last];
                         let of = *of.get_or_insert_with(|| {
@@ -558,6 +604,17 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
                             .zip(millis(unit, &number))
                             .and_then(|(total, part)| total.checked_add(part));
                         compound = Some(of);
+                    }
+                    if let Some(after) = strip_half(tail) {
+                        tail = after;
+                        let of = *compound.get_or_insert_with(|| {
+                            totals.push(millis(unit, &number));
+                            totals.len() - 1
+                        });
+                        totals[of] = totals[of]
+                            .zip(millis(unit, "1").filter(|ms| ms % 2 == 0))
+                            .and_then(|(total, ms)| total.checked_add(ms / 2));
+                        half = true;
                     }
                     last_time = Some((found.len(), tail));
                 }
@@ -578,6 +635,9 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
     if !totals.is_empty() {
         let compounds = out.compounds.insert(Compounds::default());
         compounds.lengths.extend(totals.into_iter().flatten());
+        if half {
+            compounds.units.insert("半");
+        }
         for (unit, number, compound) in &found {
             if compound.is_some() {
                 compounds.units.insert(unit);

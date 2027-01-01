@@ -874,7 +874,12 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         let (Some(qa), Some(qb)) = (quantities.get(&a), quantities.get(&b)) else {
             continue;
         };
-        let conversion = converted(qa, qb);
+        let compounds = [a, b].map(|node| ir.features.doc_compounds.get(&node));
+        let conversion = if compounds == [None, None] {
+            converted(qa, qb)
+        } else {
+            None
+        };
         if let Some((unit, va, vb)) = conversion
             && va != vb
         {
@@ -887,7 +892,7 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
             });
             check_candidates(out.numeric_conflicts.len())?;
         }
-        let matched = qa == qb
+        let matched = (qa == qb && compounds[0] == compounds[1])
             || (qa.len() == 1 && qb.len() == 1 && conversion.is_some_and(|(_, x, y)| x == y));
         let bounds = &ir.features.doc_bounds;
         let canonical = |s: &'static str| match s {
@@ -911,7 +916,6 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         }
         // Comparing only the minute component of "1時間30分" with "90分" would invent a
         // mismatch, so unless both sides split durations alike, leave the components out.
-        let compounds = [a, b].map(|node| ir.features.doc_compounds.get(&node));
         let alike = compounds[0].map(|c| &c.units) == compounds[1].map(|c| &c.units);
         let standalone = [
             compounds[0].map_or(qa, |c| &c.standalone),
