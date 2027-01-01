@@ -232,6 +232,8 @@ pub struct Compounds {
     pub units: BTreeSet<&'static str>,
     /// The node's quantities that are not part of such a duration (`unit -> values`).
     pub standalone: BTreeMap<String, BTreeSet<String>>,
+    /// Total milliseconds of each such duration, unless a part has no exact length.
+    pub lengths: BTreeSet<u128>,
 }
 
 /// Inverted feature indices used for similarity / conflict / DRY / SSoT / KISS candidate generation.

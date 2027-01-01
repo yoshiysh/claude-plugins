@@ -9,9 +9,10 @@ use crate::{
         principles::{PrincipleFinding, analyze_principles},
         structure::{StructureReport, analyze_structure},
     },
-    extract::markdown::{UnitKind, slugify, unit_kind},
+    extract::markdown::{UnitKind, millis, slugify, unit_kind},
     ir::{
-        BoundaryRule, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope, Thresholds,
+        BoundaryRule, Compounds, Edge, EdgeKind, GraphIr, Layer, NodeKind, PendingImport, Scope,
+        Thresholds,
     },
     path,
 };
@@ -813,6 +814,15 @@ fn converted<'a>(a: &'a Quantities, b: &'a Quantities) -> Option<(&'a str, u128,
     Some((unit, va.checked_mul(fa / base)?, vb.checked_mul(fb / base)?))
 }
 
+/// Exact lengths of the durations a node states.
+fn lengths(standalone: &Quantities, compounds: Option<&Compounds>) -> BTreeSet<u128> {
+    standalone
+        .iter()
+        .flat_map(|(unit, values)| values.iter().filter_map(move |v| millis(unit, v)))
+        .chain(compounds.iter().flat_map(|c| c.lengths.iter().copied()))
+        .collect()
+}
+
 /// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
 fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
     let total = ir.nodes.iter().filter(|n| n.kind.is_doc()).count();
@@ -903,24 +913,44 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         // mismatch, so unless both sides split durations alike, leave the components out.
         let compounds = [a, b].map(|node| ir.features.doc_compounds.get(&node));
         let alike = compounds[0].map(|c| &c.units) == compounds[1].map(|c| &c.units);
+        let standalone = [
+            compounds[0].map_or(qa, |c| &c.standalone),
+            compounds[1].map_or(qb, |c| &c.standalone),
+        ];
         let (qa, qb) = if alike {
             (qa, qb)
         } else {
-            (
-                compounds[0].map_or(qa, |c| &c.standalone),
-                compounds[1].map_or(qb, |c| &c.standalone),
-            )
+            (standalone[0], standalone[1])
         };
+        let lengths = [0, 1].map(|side| lengths(standalone[side], compounds[side]));
+        // Drop a duration the other side states only in other units.
+        let comparable =
+            |side: usize, unit: &str, own: &BTreeSet<String>, other: &BTreeSet<String>| {
+                let alone = standalone[side].get(unit);
+                own.iter()
+                    .filter(|&v| {
+                        other.contains(v)
+                            || !alone.is_some_and(|alone| alone.contains(v))
+                            || !millis(unit, v).is_some_and(|ms| lengths[1 - side].contains(&ms))
+                    })
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+            };
         for (unit, vals_a) in qa {
-            if let Some(vals_b) = qb.get(unit)
-                && vals_a != vals_b
-            {
+            let Some(vals_b) = qb.get(unit) else {
+                continue;
+            };
+            let (vals_a, vals_b) = (
+                comparable(0, unit, vals_a, vals_b),
+                comparable(1, unit, vals_b, vals_a),
+            );
+            if !vals_a.is_empty() && !vals_b.is_empty() && vals_a != vals_b {
                 out.numeric_conflicts.push(NumericConflict {
                     a,
                     b,
                     unit: unit.clone(),
-                    value_a: join(vals_a),
-                    value_b: join(vals_b),
+                    value_a: join(&vals_a),
+                    value_b: join(&vals_b),
                 });
                 check_candidates(out.numeric_conflicts.len())?;
             }

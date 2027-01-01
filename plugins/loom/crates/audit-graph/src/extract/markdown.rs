@@ -63,6 +63,14 @@ pub(crate) fn unit_kind(unit: &str) -> UnitKind {
         .map_or(Other, |&(_, kind)| kind)
 }
 
+/// Exact length of an integer duration, without rounding decimals or calendar units.
+pub(crate) fn millis(unit: &str, number: &str) -> Option<u128> {
+    let Millis(factor) = unit_kind(unit) else {
+        return None;
+    };
+    number.parse::<u128>().ok()?.checked_mul(factor)
+}
+
 pub(crate) fn is_item_id(s: &str) -> bool {
     let Some((kind, tail)) = s.split_once('-') else {
         return false;
@@ -490,8 +498,9 @@ struct Quantities {
 
 fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
     let mut out = Quantities::default();
-    // Every quantity as `(unit, number, part of a compound duration)`.
-    let mut found: Vec<(&'static str, String, bool)> = Vec::new();
+    // Every quantity as `(unit, number, index in totals when part of a compound duration)`.
+    let mut found: Vec<(&'static str, String, Option<usize>)> = Vec::new();
+    let mut totals: Vec<Option<u128>> = Vec::new();
     for line in lines
         .iter()
         .zip(fenced)
@@ -532,7 +541,7 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
             let ordinal = before.ends_with('第') && !before.ends_with("次第");
             if !ordinal && let Some(unit) = quantity_unit(&number, after.trim_start_matches(' ')) {
                 let mut tail = &after.trim_start_matches(' ')[unit.len()..];
-                let mut joined = false;
+                let mut compound = None;
                 if unit_kind(unit) != Other {
                     // `7日間` is read as the unit `日`.
                     tail = tail.strip_prefix('間').unwrap_or(tail);
@@ -540,8 +549,15 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
                         && found[last].0 != unit
                         && joins_durations(&gap[..gap.len() - rest.len()])
                     {
-                        found[last].2 = true;
-                        joined = true;
+                        let (first, value, of) = &mut found[last];
+                        let of = *of.get_or_insert_with(|| {
+                            totals.push(millis(first, value));
+                            totals.len() - 1
+                        });
+                        totals[of] = totals[of]
+                            .zip(millis(unit, &number))
+                            .and_then(|(total, part)| total.checked_add(part));
+                        compound = Some(of);
                     }
                     last_time = Some((found.len(), tail));
                 }
@@ -553,16 +569,17 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> Quantities {
                 } else {
                     None
                 };
-                found.push((unit, number, joined));
+                found.push((unit, number, compound));
             }
             prev = '0';
             rest = after;
         }
     }
-    if found.iter().any(|&(_, _, joined)| joined) {
+    if !totals.is_empty() {
         let compounds = out.compounds.insert(Compounds::default());
-        for (unit, number, joined) in &found {
-            if *joined {
+        compounds.lengths.extend(totals.into_iter().flatten());
+        for (unit, number, compound) in &found {
+            if compound.is_some() {
                 compounds.units.insert(unit);
             } else {
                 let values = compounds.standalone.entry((*unit).to_owned()).or_default();

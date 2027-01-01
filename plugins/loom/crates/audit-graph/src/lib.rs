@@ -540,6 +540,46 @@ mod tests {
     }
 
     #[test]
+    fn the_same_length_written_differently_does_not_conflict() {
+        for (x, y) in [
+            ("1時間30分", "90分"),
+            ("1日12時間", "36時間"),
+            ("1時間", "60分"),
+            ("1日2時間30分", "1590分"),
+        ] {
+            for (unit, same, other) in [("分", 5, 7), ("時間", 6, 8)] {
+                for (left, right) in [(x, y), (y, x)] {
+                    for (value, expected) in [
+                        (same, vec![]),
+                        (
+                            other,
+                            vec![(unit.to_owned(), same.to_string(), other.to_string())],
+                        ),
+                    ] {
+                        let req = format!("PR-A01 処理は{left}。応答は{same}{unit}以内。");
+                        let spec =
+                            format!("SP-B01 PR-A01 処理は{right}。応答は{value}{unit}以内。");
+                        let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+                        let got: Vec<_> = scan
+                            .numeric_conflicts
+                            .into_iter()
+                            .map(|c| (c.unit, c.value_a, c.value_b))
+                            .collect();
+                        assert_eq!(got, expected, "{req} {spec}");
+                    }
+                }
+            }
+        }
+        // A component is not a duration of its own.
+        let parts = scan_targets(&[
+            ("r.md", "PR-A01 処理は1時間30分。"),
+            ("s.md", "SP-B01 PR-A01 処理は1時間20分。応答は1800秒。"),
+        ]);
+        assert_eq!(parts.numeric_conflicts.len(), 1);
+        assert_eq!(parts.numeric_conflicts[0].unit, "分");
+    }
+
+    #[test]
     fn unrelated_durations_do_not_hide_a_conflict_in_the_same_unit() {
         for (left, right, expected) in [
             (
