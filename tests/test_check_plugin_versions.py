@@ -72,6 +72,13 @@ class CheckPluginVersionsTests(unittest.TestCase):
                 self.assertIn("0.1.8", self.problems()[0])
                 checker.git(self.repo, "checkout", "-q", "--detach", self.base)
 
+    def test_missing_one_manifest_fails_and_adding_it_back_passes(self) -> None:
+        checker.git(self.repo, "rm", "-q", "plugins/p/.codex-plugin/plugin.json")
+        self.assertIn("片方しか無い", self.problems()[0])
+        self.base = checker.git(self.repo, "rev-parse", "HEAD").strip()
+        self.set_version("0.1.8")
+        self.assertEqual(self.problems(), [])
+
     def test_changes_users_do_not_run_need_no_bump(self) -> None:
         for path in ("plugins/p/skills/s/tests/a.py", "plugins/p/skills/s/evals/a.json",
                      "plugins/p/skills/s/scripts/a.test.mjs", "plugins/p/crates/c/tests/a.rs", "docs/a.md"):

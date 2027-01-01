@@ -43,11 +43,10 @@ def changed_plugins(repo: Path, base: str, head: str) -> dict[str, list[str]]:
 
 
 def versions(repo: Path, ref: str, plugin: str) -> list[str] | None:
-    """2 つの plugin.json の version。その版に plugin が無ければ None。"""
+    """ある方の plugin.json の version。その版に plugin が無ければ None。"""
     paths = [f"plugins/{plugin}/{manifest}" for manifest in MANIFESTS]
-    if not git(repo, "ls-tree", "--name-only", ref, "--", *paths):
-        return None
-    return [json.loads(git(repo, "show", f"{ref}:{path}"))["version"] for path in paths]
+    found = git(repo, "ls-tree", "--name-only", ref, "--", *paths).splitlines()
+    return [json.loads(git(repo, "show", f"{ref}:{path}"))["version"] for path in found] or None
 
 
 def parse(version: str) -> tuple[int, ...]:
@@ -62,6 +61,9 @@ def check(repo: Path, base: str, head: str) -> list[str]:
     for plugin, files in sorted(changed_plugins(repo, base, head).items()):
         after = versions(repo, head, plugin)
         if after is None:
+            continue
+        if len(after) < len(MANIFESTS):
+            problems.append(f"{plugin}: plugin.json が片方しか無い。plugins/{plugin}/ に {' と '.join(MANIFESTS)} の両方を置く")
             continue
         if len(set(after)) > 1:
             problems.append(f"{plugin}: 2 つの plugin.json の version が違う（{' と '.join(after)}）。同じ値に揃える")
