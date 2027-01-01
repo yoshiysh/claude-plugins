@@ -89,6 +89,10 @@ pub struct Scan {
     pub unresolved: Vec<String>,
     pub unresolved_links: Vec<UnresolvedLink>,
     pub numeric_conflicts: Vec<NumericConflict>,
+    /// Cross-file requirements with shared terminology and matching quantities.
+    pub requirement_overlaps: Vec<(usize, usize)>,
+    /// Different explicit bounds on matching quantities. The action may differ too.
+    pub bound_mismatches: Vec<(usize, usize, &'static str, &'static str)>,
     pub same_file_overlaps: Vec<(usize, usize)>,
     pub drift_paths: Vec<DriftPath>,
     /// Files whose sections or code definitions were not compared because no single `previous` file matches them
@@ -745,6 +749,8 @@ struct Shared {
 }
 
 struct DocComparison {
+    bound_mismatches: Vec<(usize, usize, &'static str, &'static str)>,
+    requirement_overlaps: Vec<(usize, usize)>,
     numeric_conflicts: Vec<NumericConflict>,
     same_file_overlaps: Vec<(usize, usize)>,
     ignored_grams: usize,
@@ -781,6 +787,44 @@ fn share<'a>(
     Ok(ignored)
 }
 
+// Compare only unambiguous, single integer durations. Keep the finer of the
+// two units in the evidence. No rounding, calendar months or overflow fallback.
+type Quantities = BTreeMap<String, BTreeSet<String>>;
+fn millis(unit: &str) -> Option<u128> {
+    Some(match unit {
+        "週" | "週間" => 604_800_000,
+        "日" | "day" | "days" => 86_400_000,
+        "時間" | "hr" | "h" => 3_600_000,
+        "分" | "min" => 60_000,
+        "秒" | "sec" | "s" => 1_000,
+        "ms" => 1,
+        _ => return None,
+    })
+}
+fn time_unit(unit: &str) -> bool {
+    matches!(unit, "年" | "か月" | "ヶ月") || millis(unit).is_some()
+}
+fn mixed_time(values: &Quantities) -> bool {
+    values.keys().filter(|s| time_unit(s)).nth(1).is_some()
+}
+fn duration(values: &Quantities) -> Option<(&str, u128, u128)> {
+    let (unit, vs) = values.iter().find(|(unit, _)| time_unit(unit))?;
+    let factor = millis(unit)?;
+    if vs.len() != 1 {
+        return None;
+    }
+    Some((unit, factor, vs.first()?.parse().ok()?))
+}
+fn converted<'a>(a: &'a Quantities, b: &'a Quantities) -> Option<(&'a str, u128, u128)> {
+    let (ua, fa, va) = duration(a)?;
+    let (ub, fb, vb) = duration(b)?;
+    if ua == ub {
+        return None;
+    }
+    let (unit, base) = if fa <= fb { (ua, fa) } else { (ub, fb) };
+    Some((unit, va.checked_mul(fa / base)?, vb.checked_mul(fb / base)?))
+}
+
 /// Compare document nodes (`DocItem` + `DocSection`) that share a concept.
 fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
     let total = ir.nodes.iter().filter(|n| n.kind.is_doc()).count();
@@ -801,7 +845,22 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         |s| s.identifier = true,
     )?;
 
+    // A trace table or an inline requirement ID binds even a paraphrased spec.
+    for edge in &ir.edges {
+        if matches!(edge.kind, EdgeKind::ExplicitRef | EdgeKind::TableLink)
+            && ir.nodes[edge.from].layer == Layer::Prd
+            && ir.nodes[edge.to].layer == Layer::Spec
+        {
+            let key = (edge.from.min(edge.to), edge.from.max(edge.to));
+            if let Entry::Vacant(e) = shared.entry(key) {
+                budget.spend()?;
+                e.insert(Shared::default());
+            }
+        }
+    }
     let mut out = DocComparison {
+        bound_mismatches: vec![],
+        requirement_overlaps: Vec::new(),
         numeric_conflicts: Vec::new(),
         same_file_overlaps: Vec::new(),
         ignored_grams,
@@ -817,7 +876,54 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
         let (Some(qa), Some(qb)) = (quantities.get(&a), quantities.get(&b)) else {
             continue;
         };
+        // Comparing only the minute component of "1時間30分" with "90分"
+        // would invent a mismatch. Keep unrelated dimensions comparable.
+        let mixed = mixed_time(qa) || mixed_time(qb);
+        // If both sides use exactly the same components we can still compare each.
+        let different_components = mixed
+            && !qa
+                .keys()
+                .filter(|k| time_unit(k))
+                .eq(qb.keys().filter(|k| time_unit(k)));
+        let conversion = if mixed { None } else { converted(qa, qb) };
+        if let Some((unit, va, vb)) = conversion
+            && va != vb
+        {
+            out.numeric_conflicts.push(NumericConflict {
+                a,
+                b,
+                unit: unit.into(),
+                value_a: va.to_string(),
+                value_b: vb.to_string(),
+            });
+            check_candidates(out.numeric_conflicts.len())?;
+        }
+        let matched = qa == qb
+            || (qa.len() == 1 && qb.len() == 1 && conversion.is_some_and(|(_, x, y)| x == y));
+        let bounds = &ir.features.doc_bounds;
+        let canonical = |s: &'static str| match s {
+            "以内" => "以下",
+            "超過" => "超",
+            other => other,
+        };
+        if matched
+            && let (Some(&left), Some(&right)) = (bounds.get(&a), bounds.get(&b))
+            && canonical(left) != canonical(right)
+        {
+            out.bound_mismatches.push((a, b, left, right));
+            check_candidates(out.bound_mismatches.len())?;
+        } else if matched
+            && ir.nodes[a].file != ir.nodes[b].file
+            && [a, b].iter().all(|&i| ir.nodes[i].layer == Layer::Prd)
+            && (identifier || grams >= 2)
+        {
+            out.requirement_overlaps.push((a, b));
+            check_candidates(out.requirement_overlaps.len())?;
+        }
         for (unit, vals_a) in qa {
+            if different_components && time_unit(unit) {
+                continue;
+            }
             if let Some(vals_b) = qb.get(unit)
                 && vals_a != vals_b
             {
@@ -942,9 +1048,17 @@ pub fn candidates(
     // Pairs without an edge: a link or import to a file holding nothing indexed, a link to a
     // missing anchor, and documents stating different numbers.
     let file_of = |node: usize| current.nodes[node].file;
-    let related_files = dependencies
+    let related_files = documents
+        .requirement_overlaps
         .iter()
-        .map(|d| (d.scope.file, file_of(d.from)))
+        .map(|&(a, b)| (file_of(a), file_of(b)))
+        .chain(
+            documents
+                .bound_mismatches
+                .iter()
+                .map(|&(a, b, _, _)| (file_of(a), file_of(b))),
+        )
+        .chain(dependencies.iter().map(|d| (d.scope.file, file_of(d.from))))
         .chain(
             documents
                 .numeric_conflicts
@@ -968,11 +1082,18 @@ pub fn candidates(
     }
 
     let mut used: BTreeSet<usize> = pairs.iter().flat_map(|&(_, a, b)| [a, b]).collect();
+    for &(a, b, _, _) in &documents.bound_mismatches {
+        used.extend([a, b]);
+    }
     for c in &documents.numeric_conflicts {
         used.insert(c.a);
         used.insert(c.b);
     }
-    for &(a, b) in &documents.same_file_overlaps {
+    for &(a, b) in documents
+        .same_file_overlaps
+        .iter()
+        .chain(&documents.requirement_overlaps)
+    {
         used.insert(a);
         used.insert(b);
     }
@@ -1038,6 +1159,8 @@ pub fn candidates(
         unresolved_links: unresolved_links.into_iter().collect(),
         numeric_conflicts: documents.numeric_conflicts,
         same_file_overlaps: documents.same_file_overlaps,
+        requirement_overlaps: documents.requirement_overlaps,
+        bound_mismatches: documents.bound_mismatches,
         drift_paths: drift.paths,
         uncompared_files: drift.uncompared_files,
         unindexed_files,

@@ -462,6 +462,111 @@ mod tests {
     }
 
     #[test]
+    fn explicitly_linked_durations_compare_even_without_a_common_phrase() {
+        for (left, right, expected) in [
+            ("48時間", "2日", None),
+            ("48時間。旧版は1日", "2日", None),
+            (
+                "48時間。旧版は1日から3日",
+                "1日",
+                Some(("時間", "48", "24")),
+            ),
+            ("48時間。旧版は1日、現在は48時間", "2日", None),
+            ("同一時間", "2日", None),
+            ("一週間", "7日", None),
+            ("90分", "1時間", Some(("分", "90", "60"))),
+            ("2週", "13日", Some(("日", "14", "13"))),
+            ("1sec", "999ms", Some(("ms", "1000", "999"))),
+            ("1か月", "30日", None),
+            ("1日と2時間", "1500分", None),
+            ("1か月と2時間", "30分", None),
+            ("1時間30分", "90分", None),
+            ("1時間30分", "1時間20分", Some(("分", "30", "20"))),
+            ("90分", "1時間30分", None),
+            ("十一週間", "7日", None),
+            ("1.5時間", "90分", None),
+            ("340282366920938463463374607431768211455週", "1秒", None),
+        ] {
+            let req = format!("PR-B01 待機は{left}。");
+            let spec = format!("SP-C01 PR-B01 {right}後に開始。");
+            let scan = scan_targets(&[("r.md", &req), ("s.md", &spec)]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(
+                got,
+                expected.into_iter().collect::<Vec<_>>(),
+                "{left} {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn compare_inclusive_and_strict_bounds_after_conversion() {
+        let classes = [
+            ("以上", 0),
+            ("以下", 1),
+            ("以内", 1),
+            ("未満", 2),
+            ("超", 3),
+            ("超過", 3),
+        ];
+        for (left, x) in classes {
+            for (right, y) in classes {
+                let req = format!("PR-A01 返品受付期限は1週{left}。");
+                let other = format!("PR-B01 返品受付期限は7日{right}。");
+                let scan = scan_targets(&[("one.md", &req), ("two.md", &other)]);
+                assert_eq!(scan.bound_mismatches.is_empty(), x == y, "{left}/{right}");
+                assert_eq!(
+                    scan.requirement_overlaps.is_empty(),
+                    x != y,
+                    "{left}/{right}"
+                );
+                assert!(scan.numeric_conflicts.is_empty());
+            }
+        }
+        let multiple = scan_targets(&[
+            ("one.md", "PR-A01 返品受付期限は7日以内、発送は7日以上。"),
+            ("two.md", "PR-B01 返品受付期限は7日未満。"),
+        ]);
+        assert!(multiple.bound_mismatches.is_empty());
+    }
+
+    #[test]
+    fn matching_quantities_need_shared_terms_across_requirements() {
+        let scan = scan_targets(&[
+            (
+                "one.md",
+                "PR-A01 返品受付期限は一週間以内。\nPR-A02 国内配送料金は5,000円。",
+            ),
+            (
+                "two.md",
+                "PR-B01 返品受付期限は7日まで。\nPR-B02 国内配送料金は5000円。\nPR-B03 入金から7日。",
+            ),
+        ]);
+        assert_eq!(scan.requirement_overlaps, [(0, 2), (1, 3)]);
+        assert!(scan.numeric_conflicts.is_empty());
+    }
+
+    #[test]
+    fn marked_historical_quantity_does_not_hide_a_stale_requirement() {
+        let current = scan_targets(&[
+            ("a.md", "PR-A01 旧版は7日。現在は30日。"),
+            ("b.md", "SP-B01 PR-A01 30日。"),
+        ]);
+        assert!(current.numeric_conflicts.is_empty());
+        let scan = scan_targets(&[
+            ("one.md", "PR-A01 保存は30日。旧版は14日。"),
+            ("two.md", "SP-B01 PR-A01 14日で消去。"),
+        ]);
+        assert_eq!(scan.numeric_conflicts.len(), 1);
+        assert_eq!(scan.numeric_conflicts[0].value_a, "30");
+        assert_eq!(scan.numeric_conflicts[0].value_b, "14");
+    }
+
+    #[test]
     fn same_file_overlaps_and_numeric_conflicts_are_detected() {
         let doc = "#### PR-AUTH-01 復元期限\nアカウントの復元期限は 7 日とする。\n#### PR-AUTH-02 猶予期間\nアカウントの復元期限は 30 日とする。\n";
         let result = scan(Input {
@@ -737,7 +842,7 @@ mod tests {
             ("12,345,678.5 日", Some("12345678.5")),
             ("1,2 日", Some("2")),
             ("30 日", Some("30")),
-            ("3 か月 7 日", Some("7")),
+            ("3 か月 7 日", None), // never compare just the day component
             ("7 日目安", Some("7")),
             ("7 日目途", Some("7")),
             ("7 日目処", Some("7")),

@@ -265,6 +265,13 @@ S3 の範囲で `ledger/scripts/contracts.mjs`（および `ledger/references/ap
 - `global_judge`・`confirmer` の Workflow 起動と `INTENT_ROLE` / `INTENT_ROWS` / `config --workers` / `intent_attempts` / `bundle_caps`（S4 `probe` へ移設）
 - `coverage-build` 向けの内部 export（`closeCall` 等は `ledger` へ移設済み）
 
+## 要求の数量と適用条件の比較
+
+- 共通の 4 文字や識別子に加え、本文と対応表から得た要求→仕様の参照を比較する。期間が双方で単位・整数値とも一種類なら、1 日を 24 時間、1 週を 7 日として小さい単位に換算する。月・年、複合期間、小数、範囲外の整数は換算しない。暦日と経過時間の違いは読み手が確認する。
+- 「一週間」「二時間」のような一桁の漢数字と週間・時間の組も扱う。行頭または句読点の直後に「旧版は」と明記した箇所は次の区切りまで数量比較から除く。原文は変えない。
+- 同量で比較語が各項目に一つなら、以上、以下・以内、未満、超・超過の 4 区分で比べる。違う区分は境界条件の照合を probe に渡す。課金と免除のように別の動作を記す場合があり、矛盾とは決めない。
+- 別文書の要求で数量が一致し、識別子か 2 種以上の 4 文字列を共有した組は近傍に加え、重複のヒントだけを渡す。DRY のヒントも判定には使わず、関数名の例示は 4 件までと残件数に絞る。
+
 ## 静的グラフの A/B ベンチマークと限界（#542）
 
 非公開データに依存しない固定合成リポジトリ（文書＋Rust/TS/Python 多言語コード、9 種の注入欠陥＋ドメイン別参照文書）で、`node scripts/benchmark-audit-graph.mjs` と `tests/audit-graph-benchmark.test.mjs` により `--graph off` と `--graph on` の A/B 比較と `candidates` の検出再現率を再現できる。

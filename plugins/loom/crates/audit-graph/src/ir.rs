@@ -237,6 +237,8 @@ pub struct FeatureIndex {
     pub doc_identifiers: BTreeMap<String, Vec<usize>>,
     /// Numeric quantities per document node (`node index -> unit -> values`).
     pub doc_quantities: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>>,
+    /// Explicit comparator for nodes containing a single quantity occurrence.
+    pub doc_bounds: BTreeMap<usize, &'static str>,
     /// Integer literal (and simple sum/diff) occurrences for code functions (legacy `dry` pair index).
     pub code_integers: BTreeMap<String, Vec<usize>>,
     /// Values of the outermost constant integer expressions (`+`, `-`, `*`, `/`), excluding `0`/`1`/`2`.

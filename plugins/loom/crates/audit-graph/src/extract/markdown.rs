@@ -34,6 +34,7 @@ const UNITS: &[&str] = &[
     "週",
     "回",
     "件",
+    "円",
     "個",
     "人",
     "字",
@@ -399,17 +400,42 @@ fn quantity_unit(number: &str, rest: &str) -> Option<&'static str> {
     (!ordinal && !calendar_year).then_some(unit)
 }
 
-fn extract_quantities(lines: &[&str], fenced: &[bool]) -> BTreeMap<String, BTreeSet<String>> {
+fn extract_quantities(
+    lines: &[&str],
+    fenced: &[bool],
+) -> (BTreeMap<String, BTreeSet<String>>, Option<&'static str>) {
+    let mut bound = None;
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (&line, &is_fenced) in lines.iter().zip(fenced) {
-        if is_fenced {
-            continue;
-        }
+    // Exclude the entire explicitly marked old-version clause, even when
+    // its unit differs. A separate current clause is still eligible.
+    for line in lines
+        .iter()
+        .zip(fenced)
+        .filter(|(_, fenced)| !**fenced)
+        .flat_map(|(line, _)| line.split(['。', '！', '？', '、', '；']))
+        .filter(|line| {
+            let line = line.trim_start();
+            let clause = item_id_on_line(line)
+                .and_then(|id| line.split_once(id))
+                .map_or(line, |(_, body)| body.trim_start());
+            !clause.starts_with("旧版は")
+        })
+    {
         let mut rest = line;
         let mut prev = ' ';
         while let Some(c) = rest.chars().next() {
+            // Single-kanji durations only. Do not read the tail of 十一週間
+            // or turn expressions such as 一日 (a calendar date) into durations.
+            let kanji = "一二三四五六七八九"
+                .chars()
+                .position(|n| n == c)
+                .filter(|_| !"〇零一二三四五六七八九十百千万億兆数何同統唯".contains(prev))
+                .filter(|_| {
+                    rest[c.len_utf8()..].starts_with("週間")
+                        || rest[c.len_utf8()..].starts_with("時間")
+                });
             // Skip digits embedded in identifiers or dates (e.g. PR-AUTH-01, 2026-12-27).
-            if !c.is_ascii_digit()
+            if (!c.is_ascii_digit() && kanji.is_none())
                 || prev.is_ascii_alphanumeric()
                 || matches!(prev, '-' | '_' | '.')
             {
@@ -422,17 +448,29 @@ fn extract_quantities(lines: &[&str], fenced: &[bool]) -> BTreeMap<String, BTree
                 rest = after;
                 continue;
             }
-            let (number, after) = split_number(rest);
+            let (number, after) = match kanji {
+                Some(i) => ((i + 1).to_string(), &rest[c.len_utf8()..]),
+                None => split_number(rest),
+            };
             let before = line[..line.len() - rest.len()].trim_end_matches(' ');
             let ordinal = before.ends_with('第') && !before.ends_with("次第");
             if !ordinal && let Some(unit) = quantity_unit(&number, after.trim_start_matches(' ')) {
+                // Multiple quantities (including repetitions) can govern different predicates.
+                bound = if out.is_empty() {
+                    let suffix = after.trim_start_matches(' ')[unit.len()..].trim_start();
+                    ["以上", "以下", "未満", "以内", "超過", "超"]
+                        .into_iter()
+                        .find(|word| suffix.starts_with(word))
+                } else {
+                    None
+                };
                 out.entry(unit.to_owned()).or_default().insert(number);
             }
             prev = '0';
             rest = after;
         }
     }
-    out
+    (out, bound)
 }
 
 /// Index features, links and text of a node whose own lines are `lines`.
@@ -459,7 +497,10 @@ fn index_doc_node(
             });
         }
     }
-    let quantities = extract_quantities(lines, fenced);
+    let (quantities, bound) = extract_quantities(lines, fenced);
+    if let Some(b) = bound {
+        ir.features.doc_bounds.insert(index, b);
+    }
     if !quantities.is_empty() {
         ir.features.doc_quantities.insert(index, quantities);
     }
@@ -642,4 +683,13 @@ pub fn extract(
     }
     register_anchors(file, &lines, &headings, first_node..ir.nodes.len(), ir);
     Ok(())
+}
+
+#[cfg(test)]
+mod quantity_tests {
+    #[test]
+    fn retain_both_parts_of_a_calendar_duration_for_other_analyzers() {
+        let (values, _) = super::extract_quantities(&["3 か月 7 日"], &[false]);
+        assert!(values["か月"].contains("3") && values["日"].contains("7"));
+    }
 }
