@@ -25,12 +25,11 @@ def git(repo: Path, *args: str) -> str:
 
 def is_user_visible(path: PurePosixPath) -> bool:
     """plugin の root からの相対 path が、利用者の手元の動きに関わるか。"""
-    if path == PurePosixPath("README.md") or path.name.endswith(".test.mjs"):
+    if path.name.endswith(".test.mjs"):
         return False
+    # skills/<name>/ と crates/<name>/ の直下だけを除く。plugin 直下の README.md はスキルが手順として参照し、
+    # claim-gate の tests/fixtures は配布する script が既定の入力に使う。
     parts = path.parts
-    if parts[0] in ("tests", "evals"):
-        return False
-    # skills/<name>/ と crates/<name>/ の直下だけを見る。skills/test のようなスキル名を除外しないため。
     return not (len(parts) > 3 and parts[0] in ("skills", "crates") and parts[2] in ("tests", "evals"))
 
 
@@ -82,7 +81,8 @@ def main() -> int:
     parser.add_argument("base", help="比べる元の commit")
     parser.add_argument("head", nargs="?", default="HEAD", help="確かめる commit（既定は HEAD）")
     args = parser.parse_args()
-    problems = check(Path.cwd(), args.base, args.head)
+    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+    problems = check(root, args.base, args.head)
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0

@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,7 +44,8 @@ class CheckPluginVersionsTests(unittest.TestCase):
 
     def test_user_visible_change_without_bump_fails(self) -> None:
         for path in ("skills/test/SKILL.md", "references/a.md", "workflows/a.js", "crates/c/src/main.rs",
-                     "containers/z3/Dockerfile", "skills/s/references/tests/a.md", "skills/s/README.md"):
+                     "containers/z3/Dockerfile", "skills/s/references/tests/a.md", "skills/s/README.md",
+                     "README.md", "tests/fixtures/a.json"):
             with self.subTest(path=path):
                 self.write(f"plugins/p/{path}", "new")
                 problems = self.problems()
@@ -71,11 +73,31 @@ class CheckPluginVersionsTests(unittest.TestCase):
                 checker.git(self.repo, "checkout", "-q", "--detach", self.base)
 
     def test_changes_users_do_not_run_need_no_bump(self) -> None:
-        for path in ("plugins/p/README.md", "plugins/p/tests/a.py", "plugins/p/evals/a.json",
-                     "plugins/p/skills/s/tests/a.py", "plugins/p/skills/s/evals/a.json",
+        for path in ("plugins/p/skills/s/tests/a.py", "plugins/p/skills/s/evals/a.json",
                      "plugins/p/skills/s/scripts/a.test.mjs", "plugins/p/crates/c/tests/a.rs", "docs/a.md"):
             self.write(path, "new")
         self.assertEqual(self.problems(), [])
+
+    def test_renaming_a_shipped_file_to_a_test_fails(self) -> None:
+        checker.git(self.repo, "mv", "plugins/p/skills/test/SKILL.md", "plugins/p/skills/test/a.test.mjs")
+        self.assertEqual(len(self.problems()), 1)
+
+    def test_version_of_another_form_is_rejected(self) -> None:
+        self.set_version("0.1.8-rc.1")
+        with self.assertRaisesRegex(ValueError, "0.1.8-rc.1"):
+            self.problems()
+
+    def test_command_exit_code_from_any_directory(self) -> None:
+        self.write("plugins/p/skills/test/SKILL.md", "new")
+        self.commit()
+        for cwd in (self.repo, self.repo / "plugins/p"):
+            with self.subTest(cwd=cwd):
+                failed = subprocess.run([sys.executable, str(SCRIPT), self.base], cwd=cwd, capture_output=True, text=True)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("0.1.7", failed.stderr)
+        self.set_version("0.1.8")
+        self.commit()
+        self.assertEqual(subprocess.run([sys.executable, str(SCRIPT), self.base], cwd=self.repo).returncode, 0)
 
     def test_each_plugin_is_judged_alone_and_new_plugin_passes(self) -> None:
         self.set_version("0.1.0", plugin="new")
