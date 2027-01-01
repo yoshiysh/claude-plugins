@@ -940,17 +940,24 @@ fn compare_documents(ir: &GraphIr) -> Result<DocComparison, String> {
             let Some(vals_b) = qb.get(unit) else {
                 continue;
             };
-            let (vals_a, vals_b) = (
+            let (left, right) = (
                 comparable(0, unit, vals_a, vals_b),
                 comparable(1, unit, vals_b, vals_a),
             );
-            if !vals_a.is_empty() && !vals_b.is_empty() && vals_a != vals_b {
+            if left != right {
+                // An equal length may belong to an unrelated duration. When dropping leaves
+                // one side unexplained, report the values as written.
+                let (vals_a, vals_b) = if left.is_empty() || right.is_empty() {
+                    (vals_a, vals_b)
+                } else {
+                    (&left, &right)
+                };
                 out.numeric_conflicts.push(NumericConflict {
                     a,
                     b,
                     unit: unit.clone(),
-                    value_a: join(&vals_a),
-                    value_b: join(&vals_b),
+                    value_a: join(vals_a),
+                    value_b: join(vals_b),
                 });
                 check_candidates(out.numeric_conflicts.len())?;
             }

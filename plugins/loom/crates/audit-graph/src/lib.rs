@@ -580,6 +580,54 @@ mod tests {
     }
 
     #[test]
+    fn an_equal_length_elsewhere_does_not_hide_an_unexplained_value() {
+        for (left, right, expected) in [
+            (
+                "保存期間は30日。バックアップは2週間ごと。",
+                "保存期間は14日。",
+                ("日", "30", "14"),
+            ),
+            (
+                "保存期間は48時間。集計は1日1回。",
+                "保存期間は24時間。",
+                ("時間", "48", "24"),
+            ),
+            (
+                "バッチは30分以内。1時間ごとに実行。",
+                "バッチは60分以内。",
+                ("分", "30", "60"),
+            ),
+            (
+                "処理は120分。移行は1時間30分。",
+                "処理は90分。",
+                ("分", "120", "90"),
+            ),
+            (
+                "処理は1時間30分。応答は30分。",
+                "処理は1時間20分。応答は1800秒。",
+                ("分", "30", "20"),
+            ),
+            // The sets cannot tell this from the cases above, so an extra candidate is accepted.
+            (
+                "処理は1時間30分。応答は5分。",
+                "処理は90分。",
+                ("分", "5", "90"),
+            ),
+        ] {
+            let scan = scan_targets(&[
+                ("r.md", &format!("PR-A01 {left}")),
+                ("s.md", &format!("SP-B01 PR-A01 {right}")),
+            ]);
+            let got: Vec<_> = scan
+                .numeric_conflicts
+                .iter()
+                .map(|c| (c.unit.as_str(), c.value_a.as_str(), c.value_b.as_str()))
+                .collect();
+            assert_eq!(got, [expected], "{left} {right}");
+        }
+    }
+
+    #[test]
     fn unrelated_durations_do_not_hide_a_conflict_in_the_same_unit() {
         for (left, right, expected) in [
             (
