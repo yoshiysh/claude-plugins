@@ -51,3 +51,7 @@
 
 - 固定した goal が CI への組み込みを求めるときだけ、CI の設定ファイルを設計の単位の `paths` に入れ、足すコマンドを単位の設計に書く。担当は設計のとおりに足す。
 - それ以外では、どのスキルも CI の設定を変えない。独立レビューを経た証明の `code_target.ci_command`（fm-model が書く）は、loom の報告が組み込みの候補として開示する。
+- CI に足すコマンドと `ci_command` は、証明が通らなければ 0 以外で終わるものにする。`run-checks` は、証明の失敗（`proof_failed`）でも、対象が変わって検査を流さないとき（`skipped`）でも 0 で終わり、CI を止めないので使わない。検証器を直接呼ぶ。
+  - Rust の例: `verus --crate-type=lib --no-cheating <file>`。`allowed_assumptions` に前提があれば、Verus がその前提も拒むので `--no-cheating` を外す。
+  - TypeScript の例: Lake プロジェクトのある repo で `lsc check --backend=lean <file>`。証明の成否は `lake build` の終了コードだけで見るので、証明ファイルが既定のビルド対象に入っていないときと、`sorry` が警告で済むときは、証明が通っていなくても 0 で終わる。証明ファイルを既定のビルド対象に入れ、`sorry` を失敗にする設定がある repo に限る。本文に `lean` 以外の `//@ backend` があるファイルも、検査を飛ばして 0 で終わるので使わない。
+- **限界**: 検証器の直接の呼び出しは、`run-checks` が行う、宣言していない前提・追加の公理の照合と、`entry_symbol` の関数が証明されたことの確認を含まない。`lsc check` では、`run-checks` が変換の前に行う、受ける構文の範囲の検査と、読まない注釈の拒否（`lsc` の既定は警告だけ）も含まないので、`run-checks` なら `unsupported_syntax` で拒む本文を通しうる。

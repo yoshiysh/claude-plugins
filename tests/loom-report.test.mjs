@@ -272,7 +272,7 @@ const fmRun = (run_id, over = {}) => ({
   result: over.result === null ? null : { status: '完了', assurance_level: REVIEWED, report_quadrants: quadrants(), properties: [], unverified: [], ...over.result },
 })
 const reviewedRun = fmRun('run-reviewed', {
-  ci_commands: ['formal-method-core run-checks'],
+  ci_commands: ['verus --crate-type=lib src/shipping.rs'],
   allowed_assumptions: ['coupon_service_valid'],
   result: {
     report_quadrants: quadrants({ proved: ['P1: 注文額 50 ドル以上で送料無料'], assumptions: ['クーポンサービスが有効な値引き額を返す'], out_of_scope: ['ページの読み込み速度'] }),
@@ -295,7 +295,7 @@ test('独立レビュー済みの証明: 4 区分と保証水準と CI の候補
     assumptions: ['クーポンサービスが有効な値引き額を返す', 'coupon_service_valid'],
     out_of_scope: ['ページの読み込み速度'],
   })
-  assert.ok(discloses(r, 'formal-method-core run-checks', '計画のみ・証明のみ・ライブラリ単体'))
+  assert.ok(discloses(r, 'verus --crate-type=lib src/shipping.rs', '計画のみ・証明のみ・ライブラリ単体'))
   assert.equal(discloses(r, '軽量パス'), false)
 
   const coreSchema = JSON.parse(readFileSync(path.join(ROOT, 'plugins/loom/skills/fm-run/references/core.schema.json'), 'utf8'))
