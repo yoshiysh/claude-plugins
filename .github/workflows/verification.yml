@@ -87,6 +87,23 @@ jobs:
           docker ps --all --filter name=loom-formal-
           test -z "$(docker ps --all --quiet --filter name=loom-formal-)"
 
+  # Renovate の変更は版を上げない。次に版を上げたときに一緒に配る。
+  plugin-versions:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]' ||
+      github.event_name == 'push' && github.event.head_commit.author.username != 'renovate[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      # PR の checkout は base の先端との merge commit なので、その第 1 親と比べる。
+      # push でも流すのは、並行する PR が同じ版へ上げると、後からマージした側の変更が配られないため。
+      - name: Check that changed plugins have a new version
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: python3 scripts/check_plugin_versions.py "$BASE"
+
   verify-static-and-python:
     runs-on: ubuntu-latest
     steps:

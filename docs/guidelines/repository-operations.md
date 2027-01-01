@@ -63,6 +63,15 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 - plugin 登録時は `manage-marketplace-plugin` のスクリプトを使う。
 - plugin author の既定値は `yoshiysh`。
 
+### 版を上げる
+
+Claude Code は、`plugin.json` の `version` が変わらない限り、導入済みの利用者へ更新を配らない（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。plugin の配布物を変える PR は、同じ PR で 2 つの `plugin.json` の `version` を上げる。既定は patch で、minor・major にするかは人が決める。
+
+- CI の `plugin-versions` が `scripts/check_plugin_versions.py` で検査する。手元では `python3 scripts/check_plugin_versions.py origin/main` を、main を取り込んで commit した後に流す。
+- スキルと crate の直下の `tests/`・`evals/` と、`*.test.mjs` だけの変更では、上げなくてよい。crate の `src/` の中のテストだけを変えたときは、path で見分けられないので上げる（範囲の正本は同 script の `is_user_visible`）。
+- 並行する PR が同じ版へ上げていれば、後からマージする側がもう 1 つ上げる。見落とすと、マージ後の main の検査が落ちるので、版を上げる PR を出す。
+- Renovate の変更は検査しない。次に版を上げたときに一緒に配られる。急いで配る更新は、版を上げる PR を別に出す。
+
 ### 配布時の注意
 
 - `.claude-plugin/marketplace.json` の `name` を変えると `/plugin install <plugin>@<marketplace>` の marketplace 名も変わる。

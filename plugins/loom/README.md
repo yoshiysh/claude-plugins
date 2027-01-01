@@ -278,7 +278,7 @@ impl の設計（`out/design/design.json`）を test の段より先に作って
 
 #### 対応版と移行
 
-`single-hand`（`begin`・`record`・`resume`・`finalize`）と `next --advance-only` は、版の番号を 0.1.7 のまま追加しました。表示が 0.1.7 でも、install した時期によって有無が分かれます。版の番号では判別できないので、`single-hand` を流して確かめてください。「未知のコマンド: single-hand」で拒否されれば、その写しには無いので、通常の口を使ってください。
+`single-hand`（`begin`・`record`・`resume`・`finalize`）と `next --advance-only` は、0.1.8 以降で使えます。0.1.7 と表示される写しには、install した時期によって入っていないことがあるので、plugin を更新してください。
 
 `next` と `record-hand` だけを使ってきた呼び手は、そのまま続けられます。`single-hand` は別の口で、通常の口の判定と記録を変えません。
 
