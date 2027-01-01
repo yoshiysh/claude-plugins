@@ -15,10 +15,14 @@ pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;
 #[cfg(unix)]
+pub mod lemmascript;
+#[cfg(unix)]
 pub mod sole_query;
 pub mod temp;
 #[cfg(unix)]
 pub mod tlc;
+#[cfg(unix)]
+pub mod verus;
 
 pub use temp::temp_path;
 

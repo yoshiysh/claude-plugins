@@ -8,6 +8,7 @@ use common::container::{
     version_of,
 };
 use common::lean::install_trap;
+use common::lemmascript::{OLEAN, checked, elaborated, reply, steps};
 use common::{MANIFEST_DIR, assert_conforms, call, temp_path};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
@@ -18,9 +19,6 @@ const QUERY: &str = "src/shipping.ts";
 const PROOF: &str = "src/shipping.proof.lean";
 const FEE: &str = "//@ requires total >= 0\n//@ ensures total >= 50 ==> \\result === 0\nexport function calcFee(total: number): number { return total >= 50 ? 0 : 5; }\n";
 const FEE_PROOF: &str = "import LemmaScript\nprove_correct calcFee by loom_solve\n";
-/// 偽の elaborate が作る olean の中身。
-const OLEAN: &str = "olean of the proof";
-
 /// 検査する 1 組の入力。
 struct Input<'a> {
     source: &'a str,
@@ -157,28 +155,6 @@ fn outcome(payload: &Value) -> (&str, &str) {
         payload["verdict"].as_str().unwrap_or("無し"),
         payload["proof"]["result"].as_str().unwrap_or("無し"),
     )
-}
-
-/// 1 回目（elaborate）と 2 回目（check）の本文。`$file` は `.ts`、`$olean` は証明の olean。
-fn steps(elaborate: &str, check: &str) -> String {
-    format!(
-        "file=\"$2\"; olean=\"${{2%.ts}}.proof.olean\"\n\
-         case \"$1\" in\n--elaborate)\n{elaborate}\n;;\n--check)\n{check}\n;;\nesac"
-    )
-}
-
-fn reply(out: &Value, exit: i32) -> String {
-    format!("cat <<'OUT'\n{out}\nOUT\nexit {exit}")
-}
-
-fn elaborated() -> String {
-    let ok = reply(&json!({ "result": "ok", "detail": null }), 0);
-    format!("printf '{OLEAN}' >\"$olean\"\n{ok}")
-}
-
-fn checked(name: &str, axioms: &[&str]) -> Value {
-    json!({ "result": "checked", "detail": null,
-            "theorem": { "name": name, "statement": "0 ≤ total → …", "axioms": axioms } })
 }
 
 fn proved() -> String {

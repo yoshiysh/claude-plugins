@@ -120,6 +120,18 @@ Workflow を呼ぶスキル（loom の流れの goal・design・test・implement
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
 
+### 実コード直接検証（Verus / LemmaScript）
+
+`fm-run` と `loom:router` は、Rust（`verus`）および TypeScript（`lemmascript` → Lean 4）のソースコードに直接記述した事前・事後条件（`code_contract`）をコンテナ隔離で証明できます（手順の正本: [references/code-contract.md](references/code-contract.md)、設計正本: [verification-split.md](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#実コード直接検証572)）。
+
+- **標準経路（計画承認＋2 段階独立レビュー）**: `implement --annotate-only true` で仕様・具体例・型/事前事後条件の注釈だけを先に作成し、`fm-run` の `pre_plan` 独立レビューと利用者承認（`formal-method-core approve-plan` が `out/approval.json` へ計画指紋付きで記録）を経てから本体を修正します。本体を書くと対象の指紋が変わり前の承認は効かないので、新しい run で `pre_plan` 独立レビューと利用者承認をもう一度経てから証明します（対象が 1 つも変わっていなければ、前の run の続きから証明します）。`formal-method-core run-checks` は未承認の計画を機械的に拒みます。証明後は作成側と異なる 2 系統以上のモデルで `fidelity`・`callsite`（呼び出し元の仕様抜け）を独立確認します。
+- **軽量パスとの区別**: 利用者が独立レビューと承認の省略を明示的に許可した場合（依頼の `code_verification.review_policy.lightweight_unreviewed: true`）に限り軽量パスを実行でき、結果および `render` / `loom` 報告で `unreviewed_tool_proof` として独立レビュー済み証明（`independently_reviewed_proof`）と厳格に区別します。
+- **CI 組み込みと 4 区分報告**: 固定した goal が求めるときのみ CI 設定へ組み込み、それ以外では独立レビュー通過後の `code_target.ci_command` を報告へ組み込み候補として開示します（計画のみ・証明のみの依頼ではソース本体や CI を変えません）。最終報告（`report.md` および `out/loom/status.json` の `report`）は「数学的に証明できた範囲」「テスト／E2E で確認した範囲」「証明の前提（Assumptions）」「仕様の範囲外（Out of Scope）」の 4 区分を出力します。
+- **対応範囲と非対象**: 初期対応は Rust（単一ファイル）と TypeScript（`containers/lemmascript/subset.mjs` が受ける単一ファイルの構文範囲）です。C / C#（Pulse 等）や非対応構文は初期スコープ外で、未対応言語は `unsupported-code-language`（`未実行`）、非対応構文は `unsupported_syntax` として fail-closed に扱います。
+- **固定サンプルの通し検証**: 送料計算（境界誤り `>` vs `>=` と、クーポン値引き前金額を渡す呼び出し元抜け）の固定サンプルは `crates/formal-method-core/tests/fixtures/code-verification/` にあります。確かめるのは、承認のゲート・差し戻し・4 区分の集約と、証明の成否です。`callsite` のレビュー結果はテストが固定値で与えるので、レビュアーが呼び出し元抜けを見つけることは確かめません。
+  - 偽コンテナ（証明の成否もテストが決める）: plugin ルートで `cargo test --manifest-path crates/formal-method-core/Cargo.toml --test p6_code_verification_e2e`
+  - 実コンテナ（検証器が証明の成否を決める）: このリポジトリの直下で `make test-verus`・`make test-lemmascript`（install した plugin の写しには `Makefile` が無い）
+
 ### Goal の Lean 検証器
 
 Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡します。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめます。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合します。`goal` または Goal を使う router を実行する前に、上の手順で `formal-method-core` を導入し、`check-evidence` の image を作ってください。どちらかが無ければ、goal は直し方を示して `blocked` で止まります。インストール先が読み取り専用の場合は、`cargo install` に `--target-dir <書き込める場所>` を付けてください。image の作成は plugin のディレクトリに書き込みません。
