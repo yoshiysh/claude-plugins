@@ -14,6 +14,7 @@ import {
   basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, restoreRun, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, unitLayers, layersFor,
+  closeTrace, openTrace, traceClaim, traceOf, traceRedrive, traceSubmit,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -41,6 +42,7 @@ const FLAGS = {
   config: ['state', 'max-cycles', 'max-agents-total'],
   hint: ['state', 'text'],
   status: ['state'],
+  trace: ['state'],
 }
 
 const fail = (message, extra) => new LedgerError(message, extra)
@@ -485,13 +487,21 @@ function stopWith(H, L, d) {
 }
 
 // ---------------- next ----------------
+// 呼び出しを開いた時の親の参照。読めなければ null（呼び出しは開き、手を不明として残す。記録の口の失敗は frame が止める）。
+function parentRefOf(stateArg) {
+  try { return readParentRef(stateArg) } catch (e) {
+    if (e instanceof LedgerError) return null
+    throw e
+  }
+}
+
 function cmdNext(o) {
   const stateArg = need(o, 'state')
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
     // 目標の版や対象の照合より前に返す。後に置くと、呼び出し中にそれらが変わったとき、閉じる args を得られない。
-    if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
+    if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, attempt: L.pending.trace.attempt, hand: L.pending.trace.hand, args: L.pending.args, estimate_agents: L.pending.workers.length }
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が監査の初期化時から変わった（先に reframe を実行する）')
     const { units, missing } = currentAssets(H, L)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
@@ -549,19 +559,21 @@ function cmdNext(o) {
     const cli = H.writeLauncher(CLI_PATH, 'audit-cli.mjs')
     const args = { state: path.resolve(stateArg), callId, wave: { id: L.wave_seq, rows }, cli, ...(L.stage_hand ? { basisRule: basisRuleOf(L.stage_hand) } : {}) }
     const hints = H.hints().filter((h) => !L.hints_read.includes(h.id))
+    const openedAt = Date.now()
+    const trace = openTrace(L, { ref: parentRefOf(stateArg), callId, at: openedAt })
     L.pending = {
       call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows,
-      launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
+      launched: [{ id: L.wave_seq, step: d.step, workers: rows, bundles }],
       next: null, bundles, taken: {}, contexts: {}, done_tasks: {},
       claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
       hints: d.step === FULL_REVIEW ? [] : hints.map((h) => h.id),
-      args, events_at: L.events.length, opened_at: Date.now(), rows_total: rows.length,
+      args, events_at: L.events.length, opened_at: openedAt, rows_total: rows.length, trace,
     }
     L.stopped = null
     L.questions = []
     H.removeContract(statusFileOf(L))
     H.save(L, { derive: deriveBoard })
-    return { step: d.step, call_id: callId, args, estimate_agents: rows.length }
+    return { step: d.step, call_id: callId, attempt: trace.attempt, hand: trace.hand, args, estimate_agents: rows.length }
   })
 }
 
@@ -648,7 +660,7 @@ function promoteWave(L, P) {
   P.claims = 0
   P.submits = 0
   P.accepted = 0
-  P.launched.push({ id: P.wave_id, step: P.step, workers: P.workers })
+  P.launched.push({ id: P.wave_id, step: P.step, workers: P.workers, bundles: P.bundles })
   P.next = null
 }
 
@@ -688,6 +700,7 @@ function cmdIngest(o) {
     closeWave: (X, info) => {
       rejected = X.events.slice(X.pending.events_at || 0).filter((e) => e.kind === 'rejected_output').map((e) => e.text)
       closeWave(X, info)
+      closeTrace(X, X.pending, Date.now())
     },
     derive: deriveBoard,
   })
@@ -724,6 +737,7 @@ function cmdClaim(o) {
     take: (L, P, { at, w }) => {
       // 返り値を失って流し直した Workflow が、記録済みの波を順に辿れるようにする。
       if (at === 'old') {
+        traceRedrive(P)
         const { id, workers } = P.launched[P.launched.findIndex((x) => String(x.id) === o.wave) + 1]
         return { ok: true, done: true, next_wave: { id, rows: workers } }
       }
@@ -744,6 +758,7 @@ function cmdClaim(o) {
         }
         P.taken[w.id] = todo
         P.claims += 1
+        traceClaim(P, P.wave_id, w.id, todo)
         const tasks = todo.map((id) => {
           const a = L.assets[id]
           const unitContext = contextUnitsFor(L, id).map((c) => ({ id: c.id, path: c.path, file: c.file, start: c.start, end: c.end }))
@@ -764,6 +779,7 @@ function cmdClaim(o) {
       if (done.has(taskId)) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
       P.taken[w.id] = [taskId]
       P.claims += 1
+      traceClaim(P, P.wave_id, w.id, [taskId])
       return {
         ok: true,
         tasks: [{ id: taskId, kind: P.step, result_path: H.resultPath(P.call_id, w.id, taskId) }],
@@ -891,183 +907,189 @@ function cmdSubmit(o) {
     validate,
     accept: (L, P, w, result) => {
       const taken = P.taken[w.id] || []
-      const done = P.done_tasks[w.id] || (P.done_tasks[w.id] = [])
-      if (!taken.includes(taskId) || done.includes(taskId)) throw fail(`取っていないか出し終えた担当の提出: ${taskId}`)
-      P.submits += 1
-
-      const reject = (problems, onDrop) => {
-        addEvent(L, { stage: P.step, kind: 'rejected_output', text: problems.join(' / '), unit: P.step === 'file' ? taskId : null })
-        const dropped = onDrop()
-        if (dropped) done.push(taskId)
-        return { ok: false, problems, dropped }
-      }
-
-      if (result === null) {
-        return reject([NO_RESULT], () => {
-          if (P.step === 'file') {
-            const a = L.assets[taskId]
-            a.attempts = (a.attempts || 0) + 1
-            if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = NO_RESULT; return true }
-            return false
-          }
-          if (P.step === FULL_REVIEW) {
-            L.full_review.attempts = (L.full_review.attempts || 0) + 1
-            if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, NO_RESULT, 'rejected'); return true }
-            return false
-          }
-          L.plan_attempts[P.step] = (L.plan_attempts[P.step] || 0) + 1
-          return L.plan_attempts[P.step] >= MAX_ATTEMPTS
-        })
-      }
-
-      if (P.step === 'file') {
-        const a = L.assets[taskId]
-        const text = snapText(H, a)
-        const ps = checkFileResult(result, {
-          unitText: text,
-          lenses: lensesFor(L),
-          obligationIds: obligations(L).map((x) => x.id),
-          layers: unitLayers(L, a),
-          layerProblem: L.layer_files || L.stage_hand ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
-          basisProblem: basisProblemFor(L),
-        })
-        if (ps.length) {
-          return reject(ps, () => {
-            a.attempts = (a.attempts || 0) + 1
-            if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = ps.join(' / '); return true }
-            return false
-          })
-        }
-        const rver = readVersion(L, a)
-        const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
-        a.state = 'seen'
-        a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen, context: P.contexts[taskId] }
-        for (const f of factsOf(a, readId, result, lensesFor(L), !!L.stage_hand)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
-        done.push(taskId)
-        P.accepted += 1
-        return { ok: true, problems: [], dropped: false }
-      }
-
-      if (P.step === FULL_REVIEW) {
-        const ps = fullReviewProblems(L, result, H)
-        if (ps.length) {
-          return reject(ps, () => {
-            L.full_review.attempts = (L.full_review.attempts || 0) + 1
-            if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, ps.join(' / '), 'rejected'); return true }
-            return false
-          })
-        }
-        const readId = `FR-${L.cycle}-${sha(canon([L.full_review.sig, L.rev])).slice(0, 8)}`
-        L.full_review.state = 'read'
-        L.full_review.read_id = readId
-        for (const f of C.arr(result.findings)) {
-          const locs = f.locations.map((l) => { const a = L.assets[l.unit]; return { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: l.quote } })
-          const fid = factId('finding', [FULL_REVIEW, readId, norm(locs[0].quote), norm(f.claim)])
-          if (!L.facts.some((x) => x.id === fid)) {
-            L.facts.push({
-              id: fid, type: 'finding', origin: FULL_REVIEW, read: readId,
-              unit: locs[0].unit, path: locs[0].path, paths: [...new Set(locs.map((x) => x.path))],
-              file: locs[0].file, start: locs[0].start, end: locs[0].end,
-              claim: f.claim, quote: locs[0].quote, obligation: f.obligation,
-              confidence: f.confidence, severity: f.severity, layer: f.layer,
-              claim_kind: f.claim_kind, evidence_level: f.evidence_level,
-              locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })),
-              ...basisOf(!!L.stage_hand, f),
-            })
-          }
-        }
-        for (const r of C.arr(result.references)) {
-          const locs = r.locations.map((l) => { const a = L.assets[l.unit]; return { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: l.quote } })
-          const fid = factId('reference', [FULL_REVIEW, readId, norm(locs[0].quote), norm(r.claim)])
-          if (!L.facts.some((x) => x.id === fid)) {
-            L.facts.push({ id: fid, type: 'reference', origin: FULL_REVIEW, read: readId, unit: locs[0].unit, path: locs[0].path, paths: [...new Set(locs.map((x) => x.path))], file: locs[0].file, start: locs[0].start, end: locs[0].end, claim: r.claim, quote: locs[0].quote, locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })) })
-          }
-        }
-        done.push(taskId)
-        P.accepted += 1
-        return { ok: true, problems: [], dropped: false }
-      }
-
-      if (P.step === 'plan') {
-        const goalItems = [...L.goal.items, ...L.goal.criteria]
-        const ctx = {
-          lensesGiven: L.user_lenses.length > 0,
-          givenLensIds: [...STANDARD_LENSES, ...L.user_lenses].map((l) => l.id),
-          goalItemIds: goalItems.map((x) => x.id),
-          goalTexts: Object.fromEntries(goalItems.map((x) => [x.id, x.text])),
-          constraintIds: [...L.goal.criteria, ...L.goal.constraints].map((x) => x.id),
-          defectCount: L.plan_defects.length,
-          defectKinds: L.plan_defects.map((d) => d.kind),
-          principleNames: principleIndex(loadPrinciples()).map((x) => x.name),
-          principleReads: C.arr(P.principle_reads && P.principle_reads[w.id]),
-        }
-        const ps = [...C.checkPlan(result, ctx), ...planAdviceProblems(result)]
-        if (ps.length) {
-          return reject(ps, () => {
-            L.plan_attempts.plan = (L.plan_attempts.plan || 0) + 1
-            return L.plan_attempts.plan >= MAX_ATTEMPTS
-          })
-        }
-        // no_target の応答は target_gaps に積む。
-        const noTargets = C.arr(result.defect_responses).filter((r) => r.action === 'no_target')
-        for (const nt of noTargets) {
-          const def = L.plan_defects[nt.defect_index]
-          if (def) L.target_gaps.push({ id: def.id, goal_id: def.goal_id || '', reason: nt.reason })
-        }
-        if (L.plan) { L.plan_history.push(L.plan); L.plan_round += 1 }
-        L.plan = result
-        // 受け入れた計画で試行を戻す。戻さないと、初回の落ちが再計画の試行の上限を食う。
-        L.plan_attempts.plan = 0
-        L.plan_defects = []
-        L.plan_replan = false
-        L.lenses = [...STANDARD_LENSES, ...L.user_lenses, ...C.arr(result.lenses).map((l) => ({ ...l, origin: 'plan' }))]
-        done.push(taskId)
-        P.accepted += 1
-        return { ok: true, problems: [], dropped: false }
-      }
-
-      if (P.step === 'unit_verify') {
-        const want = unverifiedPlanLenses(L)
-        const ps = []
-        if (!Array.isArray(result.lenses)) ps.push('lenses が配列でない')
-        const got = new Map()
-        for (const x of C.arr(result.lenses)) {
-          if (!x || typeof x !== 'object') { ps.push('lenses の要素が object でない'); continue }
-          got.set(x.unit_id, x)
-        }
-        for (const u of want) {
-          const rep = got.get(u.id)
-          if (!rep) { ps.push(`観点 ${u.id} の検証結果が無い`); continue }
-          ps.push(...C.checkUnitVerdict(rep, u.id, u.goals, C.unitText(u)))
-        }
-        if (ps.length) {
-          return reject(ps, () => {
-            L.plan_attempts.unit_verify = (L.plan_attempts.unit_verify || 0) + 1
-            return L.plan_attempts.unit_verify >= MAX_ATTEMPTS
-          })
-        }
-        const defects = []
-        for (const u of want) {
-          const rep = got.get(u.id)
-          const ds = C.unitDefects(rep, u.id, u.goals)
-          if (!ds.length) L.plan_verdicts[C.unitKey(u)] = true
-          else {
-            for (const d of ds) {
-              L.defect_seq += 1
-              defects.push({ id: `P${L.defect_seq}`, ...d })
-            }
-          }
-        }
-        L.plan_defects = defects
-        done.push(taskId)
-        P.accepted += 1
-        return { ok: true, problems: [], dropped: false }
-      }
-
-      throw fail(`submit に対応していない段: ${P.step}`)
+      if (!taken.includes(taskId) || (P.done_tasks[w.id] || []).includes(taskId)) throw fail(`取っていないか出し終えた担当の提出: ${taskId}`)
+      const r = acceptSubmit(H, L, P, w, result, taskId)
+      traceSubmit(P, w.id, taskId, r.ok === true)
+      return r
     },
   })
   return out
+}
+
+function acceptSubmit(H, L, P, w, result, taskId) {
+  const done = P.done_tasks[w.id] || (P.done_tasks[w.id] = [])
+  P.submits += 1
+
+  const reject = (problems, onDrop) => {
+    addEvent(L, { stage: P.step, kind: 'rejected_output', text: problems.join(' / '), unit: P.step === 'file' ? taskId : null })
+    const dropped = onDrop()
+    if (dropped) done.push(taskId)
+    return { ok: false, problems, dropped }
+  }
+
+  if (result === null) {
+    return reject([NO_RESULT], () => {
+      if (P.step === 'file') {
+        const a = L.assets[taskId]
+        a.attempts = (a.attempts || 0) + 1
+        if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = NO_RESULT; return true }
+        return false
+      }
+      if (P.step === FULL_REVIEW) {
+        L.full_review.attempts = (L.full_review.attempts || 0) + 1
+        if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, NO_RESULT, 'rejected'); return true }
+        return false
+      }
+      L.plan_attempts[P.step] = (L.plan_attempts[P.step] || 0) + 1
+      return L.plan_attempts[P.step] >= MAX_ATTEMPTS
+    })
+  }
+
+  if (P.step === 'file') {
+    const a = L.assets[taskId]
+    const text = snapText(H, a)
+    const ps = checkFileResult(result, {
+      unitText: text,
+      lenses: lensesFor(L),
+      obligationIds: obligations(L).map((x) => x.id),
+      layers: unitLayers(L, a),
+      layerProblem: L.layer_files || L.stage_hand ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
+      basisProblem: basisProblemFor(L),
+    })
+    if (ps.length) {
+      return reject(ps, () => {
+        a.attempts = (a.attempts || 0) + 1
+        if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = ps.join(' / '); return true }
+        return false
+      })
+    }
+    const rver = readVersion(L, a)
+    const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
+    a.state = 'seen'
+    a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen, context: P.contexts[taskId] }
+    for (const f of factsOf(a, readId, result, lensesFor(L), !!L.stage_hand)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
+    done.push(taskId)
+    P.accepted += 1
+    return { ok: true, problems: [], dropped: false }
+  }
+
+  if (P.step === FULL_REVIEW) {
+    const ps = fullReviewProblems(L, result, H)
+    if (ps.length) {
+      return reject(ps, () => {
+        L.full_review.attempts = (L.full_review.attempts || 0) + 1
+        if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, ps.join(' / '), 'rejected'); return true }
+        return false
+      })
+    }
+    const readId = `FR-${L.cycle}-${sha(canon([L.full_review.sig, L.rev])).slice(0, 8)}`
+    L.full_review.state = 'read'
+    L.full_review.read_id = readId
+    for (const f of C.arr(result.findings)) {
+      const locs = f.locations.map((l) => { const a = L.assets[l.unit]; return { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: l.quote } })
+      const fid = factId('finding', [FULL_REVIEW, readId, norm(locs[0].quote), norm(f.claim)])
+      if (!L.facts.some((x) => x.id === fid)) {
+        L.facts.push({
+          id: fid, type: 'finding', origin: FULL_REVIEW, read: readId,
+          unit: locs[0].unit, path: locs[0].path, paths: [...new Set(locs.map((x) => x.path))],
+          file: locs[0].file, start: locs[0].start, end: locs[0].end,
+          claim: f.claim, quote: locs[0].quote, obligation: f.obligation,
+          confidence: f.confidence, severity: f.severity, layer: f.layer,
+          claim_kind: f.claim_kind, evidence_level: f.evidence_level,
+          locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })),
+          ...basisOf(!!L.stage_hand, f),
+        })
+      }
+    }
+    for (const r of C.arr(result.references)) {
+      const locs = r.locations.map((l) => { const a = L.assets[l.unit]; return { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: l.quote } })
+      const fid = factId('reference', [FULL_REVIEW, readId, norm(locs[0].quote), norm(r.claim)])
+      if (!L.facts.some((x) => x.id === fid)) {
+        L.facts.push({ id: fid, type: 'reference', origin: FULL_REVIEW, read: readId, unit: locs[0].unit, path: locs[0].path, paths: [...new Set(locs.map((x) => x.path))], file: locs[0].file, start: locs[0].start, end: locs[0].end, claim: r.claim, quote: locs[0].quote, locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })) })
+      }
+    }
+    done.push(taskId)
+    P.accepted += 1
+    return { ok: true, problems: [], dropped: false }
+  }
+
+  if (P.step === 'plan') {
+    const goalItems = [...L.goal.items, ...L.goal.criteria]
+    const ctx = {
+      lensesGiven: L.user_lenses.length > 0,
+      givenLensIds: [...STANDARD_LENSES, ...L.user_lenses].map((l) => l.id),
+      goalItemIds: goalItems.map((x) => x.id),
+      goalTexts: Object.fromEntries(goalItems.map((x) => [x.id, x.text])),
+      constraintIds: [...L.goal.criteria, ...L.goal.constraints].map((x) => x.id),
+      defectCount: L.plan_defects.length,
+      defectKinds: L.plan_defects.map((d) => d.kind),
+      principleNames: principleIndex(loadPrinciples()).map((x) => x.name),
+      principleReads: C.arr(P.principle_reads && P.principle_reads[w.id]),
+    }
+    const ps = [...C.checkPlan(result, ctx), ...planAdviceProblems(result)]
+    if (ps.length) {
+      return reject(ps, () => {
+        L.plan_attempts.plan = (L.plan_attempts.plan || 0) + 1
+        return L.plan_attempts.plan >= MAX_ATTEMPTS
+      })
+    }
+    // no_target の応答は target_gaps に積む。
+    const noTargets = C.arr(result.defect_responses).filter((r) => r.action === 'no_target')
+    for (const nt of noTargets) {
+      const def = L.plan_defects[nt.defect_index]
+      if (def) L.target_gaps.push({ id: def.id, goal_id: def.goal_id || '', reason: nt.reason })
+    }
+    if (L.plan) { L.plan_history.push(L.plan); L.plan_round += 1 }
+    L.plan = result
+    // 受け入れた計画で試行を戻す。戻さないと、初回の落ちが再計画の試行の上限を食う。
+    L.plan_attempts.plan = 0
+    L.plan_defects = []
+    L.plan_replan = false
+    L.lenses = [...STANDARD_LENSES, ...L.user_lenses, ...C.arr(result.lenses).map((l) => ({ ...l, origin: 'plan' }))]
+    done.push(taskId)
+    P.accepted += 1
+    return { ok: true, problems: [], dropped: false }
+  }
+
+  if (P.step === 'unit_verify') {
+    const want = unverifiedPlanLenses(L)
+    const ps = []
+    if (!Array.isArray(result.lenses)) ps.push('lenses が配列でない')
+    const got = new Map()
+    for (const x of C.arr(result.lenses)) {
+      if (!x || typeof x !== 'object') { ps.push('lenses の要素が object でない'); continue }
+      got.set(x.unit_id, x)
+    }
+    for (const u of want) {
+      const rep = got.get(u.id)
+      if (!rep) { ps.push(`観点 ${u.id} の検証結果が無い`); continue }
+      ps.push(...C.checkUnitVerdict(rep, u.id, u.goals, C.unitText(u)))
+    }
+    if (ps.length) {
+      return reject(ps, () => {
+        L.plan_attempts.unit_verify = (L.plan_attempts.unit_verify || 0) + 1
+        return L.plan_attempts.unit_verify >= MAX_ATTEMPTS
+      })
+    }
+    const defects = []
+    for (const u of want) {
+      const rep = got.get(u.id)
+      const ds = C.unitDefects(rep, u.id, u.goals)
+      if (!ds.length) L.plan_verdicts[C.unitKey(u)] = true
+      else {
+        for (const d of ds) {
+          L.defect_seq += 1
+          defects.push({ id: `P${L.defect_seq}`, ...d })
+        }
+      }
+    }
+    L.plan_defects = defects
+    done.push(taskId)
+    P.accepted += 1
+    return { ok: true, problems: [], dropped: false }
+  }
+
+  throw fail(`submit に対応していない段: ${P.step}`)
 }
 
 // ---------------- answer / config / hint / status ----------------
@@ -1264,6 +1286,11 @@ function cmdStatus(o) {
   return statusOf(L)
 }
 
+// 呼び出しの記録（本文を含まない）。書かずに読むだけ。
+function cmdTrace(o) {
+  return traceOf(ledgerOf(o).load(validate))
+}
+
 // No state or Goal: a candidate is not a finding or evidence of coverage.
 function cmdCandidates(o) {
   if (!o.target?.length) throw fail('候補の抽出には --target が要る')
@@ -1287,6 +1314,7 @@ const COMMANDS = {
   config: cmdConfig,
   hint: cmdHint,
   status: cmdStatus,
+  trace: cmdTrace,
 }
 
 export function main(argv) {

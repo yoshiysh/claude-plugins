@@ -62,6 +62,8 @@ function checkRequirement(state, { requirement, quote }) {
   if (problem !== null) throw rowInvalid(`要求 ${requirement} の引用が合わない: ${problem}`)
 }
 const RUN_FILE_RE = /^[a-z0-9_-]+\.json$/
+// 親の手の試行に結んだ子の試行の鍵（references/api.md「試行の導き方」）。
+export const childAttempt = (attemptId, base) => `${attemptId === null ? '-' : attemptId}/${base}`
 const textList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
 function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
@@ -95,8 +97,8 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
     const target = rule.mode === 'child' ? ref.run_dir : mine && mine.run ? mine.run_dir : null
     return { rule, mode: rule.mode, policy: rule.policy, mine, ref, target }
   }
-  const childPrefix = (b) => `${b.ref.attempt_id === null ? '-' : b.ref.attempt_id}/`
-  const attemptOf = (b, base) => (b.mode === 'child' ? `${childPrefix(b)}${base}` : base)
+  const childPrefix = (b) => childAttempt(b.ref.attempt_id, '')
+  const attemptOf = (b, base) => (b.mode === 'child' ? childAttempt(b.ref.attempt_id, base) : base)
   const parentOf = (b) => (b.mode === 'child' ? { run: b.ref.run_id, attempt: b.ref.attempt_id } : null)
   const put = (b, row, policy = b.policy) => appendRun(b.target, b.mode === 'child' ? { ...row, parent: parentOf(b) } : row, appendOpts(policy))
 
@@ -921,6 +923,6 @@ export const SURFACE = Object.freeze({
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'STAGE_DOC_KIND', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
     'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'afterFile', 'findingKey', 'boardProblems',
-    'checkRunRow', 'unsettledOf', 'openHandsOf', 'childRowsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
+    'childAttempt', 'checkRunRow', 'unsettledOf', 'openHandsOf', 'childRowsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

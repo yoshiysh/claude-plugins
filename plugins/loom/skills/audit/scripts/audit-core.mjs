@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
+  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, childAttempt, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
@@ -286,6 +286,7 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     pending: null,
     calls: [],
     agents: [],
+    traces: [],
     events: [],
     fail_streak: 0,
     wave_seq: 0,
@@ -390,7 +391,8 @@ const UNIT_RUN_FIELDS = ['state', 'read', 'attempts', 'env_attempts', 'reason']
 const FULL_REVIEW_RUN_FIELDS = ['state', 'attempts', 'read_id', 'reason', 'cause']
 const frameFieldsOf = (L) => Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))
 const targetUnitsOf = (L) => Object.values(L.assets).filter((a) => isTarget(a))
-const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)))).slice(0, 16)
+const byFirst = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)
+const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort(byFirst))).slice(0, 16)
 export const saveFrame = (L, sig) => {
   const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: readVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
   const run = {
@@ -1717,12 +1719,126 @@ export function phaseOf(L) {
   }
 }
 
+// ---------------- 呼び出しの記録（references/design.md「呼び出しの記録」） ----------------
+// 手 → 呼び出し → 起動を既存の識別（親の試行・call_id・波・行の label）で結ぶ。本文・引用・path・出来事の文は持たない。
+// 消費の実測は呼び出しごとの tokens だけなので、起動には割らない（人数や時刻で按分すると、同時の起動や再起動を二重に数えるか取り違える）。
+
+const targetDigest = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash]).sort(byFirst))).slice(0, 16)
+
+// 呼び出しを開いた時の手と版。ref は readParentRef の返り値（読めなければ null）。親が audit 自身の run なら単独。
+// 親の試行が null なら手は不明のまま残し、時刻の近い開始の行で補わない。
+export function openTrace(L, { ref, callId, at }) {
+  const child = !!ref && ref.state === 'live' && ref.owner !== 'audit'
+  return {
+    link: ref === null ? 'unreadable' : child ? 'child' : 'standalone',
+    hand: child ? { owner: ref.owner, run_id: ref.run_id, attempt: ref.attempt_id } : null,
+    attempt: child ? childAttempt(ref.attempt_id, callId) : callId,
+    opened_at: new Date(at).toISOString(),
+    phase: L.phase,
+    stage: L.stage ?? null,
+    versions: { goal: L.goal.version, frame: L.stage_hand ? L.stage_hand.frame : null, target: targetDigest(L) },
+    tally: {},
+    redrives: 0,
+  }
+}
+// 担当ごとの回数。open は提出で閉じていない claim があるか、unmatched はその間に取り直された回数（trace の出力には出さない）。
+const tallyOf = (P, wave, worker, task) => {
+  const byWorker = (P.trace.tally[`${wave}:${worker}`] ||= {})
+  return (byWorker[task] ||= { claims: 0, accepted: 0, rejected: 0, unmatched: 0, open: false })
+}
+export const traceClaim = (P, wave, worker, tasks) => {
+  for (const id of tasks) {
+    const t = tallyOf(P, wave, worker, id)
+    if (t.open) t.unmatched += 1
+    t.claims += 1
+    t.open = true
+  }
+}
+export const traceSubmit = (P, worker, task, ok) => {
+  const t = tallyOf(P, P.wave_id, worker, task)
+  t[ok ? 'accepted' : 'rejected'] += 1
+  t.open = false
+}
+// 返り値を失って流し直した Workflow が前の波を claim した。前の実行の消費は結果に無い。
+export const traceRedrive = (P) => { P.trace.redrives += 1 }
+
+const waveRows = (P) => P.launched.map(({ id, step, workers, bundles }) => ({
+  id, step, bundles: bundles || null, workers: workers.map(({ id: w, role, model, effort, stage }) => ({ id: w, role, model, effort, stage })),
+}))
+const kindCounts = (events) => Object.fromEntries([...events.reduce((m, e) => m.set(e.kind, (m.get(e.kind) || 0) + 1), new Map())].sort(byFirst))
+const recordOf = (L, P, closedAt) => ({
+  call_id: P.call_id, ...P.trace, closed_at: closedAt, rows_total: P.rows_total || 0, waves: waveRows(P), events: kindCounts(L.events.slice(P.events_at || 0)),
+})
+// ingest の締めの後（recordCall と closeWave の後）に呼ぶ。
+export function closeTrace(L, P, at) {
+  L.traces.push(recordOf(L, P, new Date(at).toISOString()))
+}
+
+const taskRef = (step, id) => sha(canon([step, id])).slice(0, 16)
+const taskState = (t, outcome) => (t.accepted ? 'accepted' : t.rejected ? 'rejected' : outcome === 'open' ? 'open' : t.claims ? 'unsubmitted' : outcome === 'lost' ? 'lost' : 'not_claimed')
+const RETRY_REASONS = Object.freeze(['rejected', 'unsubmitted', 'not_claimed', 'lost'])
+
+// 呼び出しの記録の書き出し（audit-cli.mjs trace）。閉じた呼び出しと、開いたまま（中断か実行中）の呼び出しを同じ形で返す。
+export function traceOf(L) {
+  const records = [...L.traces.map((r) => ({ r, open: false })), ...(L.pending ? [{ r: recordOf(L, L.pending, null), open: true }] : [])]
+  const calls = new Map(L.calls.map((c) => [c.call_id, c]))
+  const reported = new Map(L.agents.map((a) => [`${a.call_id}|${a.wave}|${a.label}`, a.ok]))
+  const last = new Map() // 同じ手・phase・段・担当の直前の起動と、その担当の終わり
+  const out = records.map(({ r, open }) => {
+    const handKey = r.hand ? `${r.hand.run_id}|${r.hand.attempt}` : '-'
+    const launches = r.waves.flatMap((w) => w.workers.map((x) => {
+      const label = `${x.role}-${x.id}`
+      const ok = reported.get(`${r.call_id}|${w.id}|${label}`)
+      const outcome = open ? 'open' : ok === undefined ? 'unreported' : ok ? 'returned' : 'lost'
+      const id = `${r.call_id}:${w.id}:${label}`
+      const tally = r.tally[`${w.id}:${x.id}`] || {}
+      const assigned = w.step === 'file' ? C.arr(w.bundles && w.bundles[x.id]) : [w.step]
+      const tasks = [...new Set([...assigned, ...Object.keys(tally)])].map((task) => {
+        const t = tally[task] || { claims: 0, accepted: 0, rejected: 0 }
+        const state = taskState(t, outcome)
+        const key = `${handKey}|${r.phase}|${w.step}|${task}`
+        const prev = last.get(key)
+        last.set(key, { id, state })
+        return { task: taskRef(w.step, task), state, claims: t.claims, accepted: t.accepted, rejected: t.rejected, retry: prev && RETRY_REASONS.includes(prev.state) ? { of: prev.id, reason: prev.state } : null }
+      })
+      return { id, wave: w.id, step: w.step, worker: x.id, label, role: x.role, model: x.model, effort: x.effort, stage: x.stage, outcome, tasks, usage: null }
+    }))
+    const c = calls.get(r.call_id)
+    const tokens = !open && c && typeof c.tokens === 'number' ? c.tokens : null
+    // 提出で閉じる前の取り直しは、流し直した前の実行（消費は結果に無い）か同じ実行の中の取り直しで、区別できないので欠けのある側に分ける。
+    const unmatched = !open && Object.values(r.tally).some((byTask) => Object.values(byTask).some((t) => t.unmatched > 0))
+    const unknown = [...(open ? ['open'] : tokens === null ? ['not_reported'] : []), ...(r.redrives ? ['earlier_execution'] : []), ...(unmatched ? ['unmatched_claims'] : [])]
+    const count = (o) => launches.filter((x) => x.outcome === o).length
+    return {
+      call_id: r.call_id, attempt: r.attempt, link: r.link, hand: r.hand, state: open ? 'open' : 'closed', phase: r.phase, stage: r.stage, versions: r.versions,
+      opened_at: r.opened_at, closed_at: r.closed_at, steps: r.waves.map((w) => w.step),
+      agents: { estimated: r.waves.length ? r.waves[0].workers.length : 0, planned: r.rows_total, launched: launches.length, returned: count('returned'), lost: count('lost') },
+      redrives: r.redrives, events: r.events, launches,
+      usage: { scope: 'call', covers: 'ingested_execution', tokens, source: tokens === null ? null : 'budget_spent', unknown },
+    }
+  })
+  const known = out.filter((c) => c.usage.tokens !== null)
+  return {
+    schema: 1,
+    usage_scope: 'call',
+    calls: out,
+    totals: {
+      calls: out.length,
+      launches: out.reduce((n, c) => n + c.launches.length, 0),
+      tokens_known: known.reduce((n, c) => n + c.usage.tokens, 0),
+      calls_with_tokens: known.map((c) => c.call_id),
+      calls_without_tokens: out.filter((c) => c.usage.tokens === null).map((c) => c.call_id),
+      calls_partial: out.filter((c) => c.usage.tokens !== null && c.usage.unknown.length).map((c) => c.call_id),
+    },
+  }
+}
+
 // 台帳の固有の欄の照合。
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
   if (typeof L.repo !== 'string') p.push('repo が文字列でない')
-  for (const k of ['targets', 'contexts', 'lenses', 'user_lenses', 'facts', 'answers', 'questions', 'phase_records']) {
+  for (const k of ['targets', 'contexts', 'lenses', 'user_lenses', 'facts', 'answers', 'questions', 'phase_records', 'traces']) {
     if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   }
   if (!isObj(L.goal) || typeof L.goal.version !== 'string' || !Array.isArray(L.goal.items)) p.push('goal が { version, items, ... } でない')
@@ -1731,6 +1847,7 @@ export function ledgerProblems(L) {
   else for (const [k, f] of Object.entries(L.frames)) if (!isObj(f) || !isObj(f.run)) p.push(`frames.${k} に run が無い`)
   if (!isObj(L.probe) || !Array.isArray(L.probe.imported)) p.push('probe が { imported, ... } でない')
   if (!isObj(L.phase_start) || !Number.isInteger(L.phase_start.cycle)) p.push('phase_start が不正')
+  if (L.pending && !isObj(L.pending.trace)) p.push('開いた呼び出しに trace が無い')
   if (!isObj(L.config) || !Number.isInteger(L.config.max_cycles) || !Number.isInteger(L.config.max_agents_total)) p.push('config が不正')
   if (!isObj(L.roles) || !['planner', 'unit_verifier', 'full_reviewer', 'file_reader'].every((r) => isObj(L.roles[r]))) p.push('roles に 4 役が揃っていない')
   if (L.lens_rules === undefined) p.push('lens_rules が無い')

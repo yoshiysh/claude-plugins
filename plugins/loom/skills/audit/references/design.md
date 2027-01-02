@@ -10,6 +10,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [次の 1 手と波](#次の-1-手と波)
 - [観点の束（`--lenses`）](#観点の束--lenses)
 - [文書の観点](#文書の観点)
+- [呼び出しの記録](#呼び出しの記録)
 - [全体の段と probe の契約](#全体の段と-probe-の契約)
 - [根拠の 5 段階と主張の種類](#根拠の-5-段階と主張の種類)
 - [回答・設定・ヒント](#回答設定ヒント)
@@ -30,7 +31,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `references/doc-lenses.json` | 文書（要求文書・仕様書）を監査する固定の観点の束（[文書の観点](#文書の観点)） |
 | `audit-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'audit-run'`）。`// <checks>` 区間（`<ledger-checks>` の正本写し・根拠と主張の閉集合・計画と観点検証と束ねの照合）、役の手引き（`plan`・`unit_verify`・`full_review`・`file` の 4 段のみ）、`promptFor`、`rowsOk`、`<wave-loop>` の正本写し |
 | `scripts/roles.json` | `planner`・`unit_verifier`・`full_reviewer`・`file_reader` の 4 役のみ（`global_judge`・`confirmer` は S4 `probe` へ移る） |
-| `scripts/audit-core.mjs` | 台帳を読み書きしない処理: `<checks>` の読み込み（`C`）、単位分割・持ち越し・`checkFileResult`・`factsOf`・`staticFacts`・`board`（意図生成と確定の規則）・`deriveFindings`・`sameLocationPairs`・`fullReviewScope`・`decide`・`buildProbeQuery`・`applyProbeAnswer`・`statusOf`・`ledgerProblems` |
+| `scripts/audit-core.mjs` | 台帳を読み書きしない処理: `<checks>` の読み込み（`C`）、単位分割・持ち越し・`checkFileResult`・`factsOf`・`staticFacts`・`board`（意図生成と確定の規則）・`deriveFindings`・`sameLocationPairs`・`fullReviewScope`・`decide`・`buildProbeQuery`・`applyProbeAnswer`・`statusOf`・`traceOf`・`ledgerProblems` |
 | `scripts/audit-cli.mjs` | CLI（`main` と `runMain`）。`openLedger(import.meta.url, stateDir)` だけで読み書きし、`readContract(stateDir, KIND.GOAL)`・`readContract(stateDir, KIND.PROBE_ANSWER, { file })` で他スキルの契約を読む |
 | `scripts/test-harness.mjs` | audit のテストの道具（一時ディレクトリ、goal 契約 fixture の作成、`main` 呼び出し、Workflow 実行、probe 答え fixture の作成） |
 | `scripts/*.test.mjs` | audit 単体のテスト |
@@ -57,6 +58,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `probe`: `{ pending_bundle: { id, stage_label, query_file, answer_file, intent_ids } | null, imported: [bundle_id], undecided: [{ id, key, kind, reason }], groups: [{ id, layer, root_cause, keys }], saturation: [{ cycle, confirmed, groups }], rounds: int }`
 - `findings`・`groups`（`save` の `derive` で `board(L)` から同期する写し）
 - `questions`・`answers`・`config`（`{ max_cycles, max_agents_total }`。`workers` は持たない）・`roles`・`run_records`
+- `traces`（閉じた呼び出しごとの記録。開いた呼び出しの分は `pending.trace`。[呼び出しの記録](#呼び出しの記録)）
 
 ## CLI
 
@@ -67,7 +69,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `candidates` | `--target`（複数可・必須。`.md` と、`crates/audit-graph/src/extract/code/mod.rs` の `EXTRACTORS` に登録した抽出器の拡張子）・`--previous`（複数可） | 台帳も目標も使わず、`crates/audit-graph`（`ir` / `extract` / `analyze` と CLI の入口 `main.rs`）で比較の候補だけを返す（読み方は `SKILL.md` の「比較候補だけを調べる」）。code fence の判定は ledger の `fenceMask` で行い、行ごとの印を渡す。release バイナリがソースより新しければ `cargo` を呼ばず直接実行する（`CARGO_TARGET_DIR` に対応）。`crates/prd-graph`（`draft` が本文を解析して作った事実 JSON を入力に取る）とは責務を分け、無状態スナップショットから統一 IR を構築する |
 | `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link`・`--stage-hand`（[段の手](#段の手p2c)）・`--graph`（`on`/`off`、既定 `on`） | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
 | `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link`・`--stage-hand`（[段の手](#段の手p2c)）・`--graph`（`on`/`off`） | 開いた呼び出し（`pending`）があれば何も変えずに拒む（`next` が返す同じ `args` で Workflow を流し、`ingest` で閉じてから流し直す）。`out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`。`--stage-hand` があれば `stage_hand.frame` も足す）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す（段の手では、前の段・手の枠を `frames[<phase>]` に保存し、新しい段・手の保存した枠の指紋が一致すれば[枠](#段の手p2c)の規則で引き継ぐ）。`phase.json` を更新し、`status-<label>.json` を書き直す |
-| `next` | `--state` | 開いた呼び出しがあれば、目標の版や対象の実在を照合する前に、台帳を変えず同じ `args` を返す（照合で拒むと、呼び出し中に目標や対象が変わったときに閉じられない）。Workflow の結果を失った後に流し直しても、記録済みの波を最後まで辿って `ingest` で閉じられる。開いた呼び出しが無ければ `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
+| `next` | `--state` | 開いた呼び出しがあれば、目標の版や対象の実在を照合する前に、台帳を変えず同じ `args` を返す（照合で拒むと、呼び出し中に目標や対象が変わったときに閉じられない）。Workflow の結果を失った後に流し直しても、記録済みの波を最後まで辿って `ingest` で閉じられる。開いた呼び出しが無ければ `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す（`call_id`・`attempt`・`hand` を添える。開いた呼び出しを返し直すときも同じ値。[呼び出しの記録](#呼び出しの記録)） / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | 結果の callId と各波の起動記録（役・モデル・effort・段・成否の有無）を台帳と同じロックの中で照合する。欠落・重複・不一致があれば呼び出しを開いたまま拒む。`H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
 | `claim` | `--state`・`--call`・`--worker`・`--wave`・`--model`・`--effort`・`--stage` | `H.claim` で担当を渡す。前の波の行には、担当を渡さずに記録済みの直後の波（`next_wave`）を返す。担当が尽きたら次波（`next_wave`）または `halt`（`stop`/`time`/`limit`/`rows`）を返す |
@@ -78,6 +80,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
 | `hint` | `--state`・`--text` | `H.addHint` でヒントを足す |
 | `status` | `--state` | 今の段の status（`status-<label>.json` と同じ中身）を返す |
+| `trace` | `--state` | 書かずに、呼び出しの記録を返す（[呼び出しの記録](#呼び出しの記録)） |
 | `write-findings` | `--state`・`--stage`・`--run`・`--entry`・`--round`・`--hand` | 段の手の台帳で、`next` が `complete` で止まった後でだけ流す（それ以外は何も書かずに拒む）。確認で残った指摘を、合格を止める指摘（段の記録 `AUDIT_FINDINGS`）と follow-up（`AUDIT_FOLLOWUPS`）に振り分けて書く（[段の手](#段の手p2c)） |
 
 - 終了状態: 成功 0、拒否（`LedgerError`・引数誤り）2、lock 待ち切れ（`busy`）3、その他例外 1。
@@ -97,6 +100,37 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - 試行の数え方: 役が担当を取らずに返った起動も、取ったまま提出しなかった起動と同じに試行へ足す（`closeWave`）。`plan`・`unit_verify` で全ての役が返らないときと、`file` で提出が 1 つも無いときに、取られなかった担当は試行に足さず、`fail_streak` が数える（同じ呼び出しの前の波が進んでいれば、その 1 波は数えず、次の呼び出しから数える）。`file` で他の役が提出した波の、取らずに返らなかった役の単位も試行に足さず読み直す。提出のたびに残りの単位が減るか試行が増えるので、起動数は単位の数で決まる範囲で止まる。
 - 計画の試行の停止: 試行は計画を受け入れるたびに 0 に戻す（初回の落ちが再計画の上限を食わない）。計画役の落ち（照合の落ちと、提出の無い起動）が `MAX_ATTEMPTS` に達したら、計画を立てる必要があるとき（`--lenses` が無い）か、計画が既にある（再計画）ときは `needs_input`（`attempts:plan`。`answer` で試行を戻す）。初回の計画で `--lenses` があるときだけは止めずに `plan_skipped` を立てて読み進める（呼ぶ側の観点だけで読める）。再計画で止めないと、落ちた計画役が 1 呼び出しの中で次の波として起こし直され、計画役の返り値はあるので `fail_streak` も進まず、止めるのが `max_agents_total` だけになる。
 - `probe`: ファイルの段が完了した後に開いた意図があれば、問いの束を契約ファイルに書いて probe の本文を出して従う手を返す（Workflow の波には入れない）。
+
+## 呼び出しの記録
+
+呼び出しの費用を、呼ぶ側（loom の手、連携先の集計）が時刻や人数から推さずに結べるよう、手 → 呼び出し → 起動を既存の識別で結んだ記録を `trace` で返す（#597）。金額の計算と、実行面の外の利用量（proxy）との照合は呼ぶ側の責務で、audit は単独でも同じ記録を返す。
+
+| 識別 | 値 | 元 |
+|---|---|---|
+| 手 `hand` | `{ owner, run_id, attempt }` か null | 呼び出しを開いた時の親の参照（`readParentRef`）。持ち主が audit 以外の生きた run のときだけ値を持つ。親の参照に試行が無ければ `attempt: null`（手を不明のまま残し、近い時刻の開始の行で補わない） |
+| 呼び出し `attempt` | `link` が `child` なら `childAttempt(<手の attempt>, <call_id>)`、ほかは `call_id` | 式の正本は ledger の `childAttempt`（`ledger/scripts/api.mjs`。`audit-core.mjs` の `openTrace` が呼ぶ）。run の記録の呼び出しの枠の行（claim・submit・ingest）の `attempt` も同じ関数で作る。`call_id` は台帳の中で重ならない（同じ stateDir の `init` は拒まれる） |
+| 起動 `id` | `<call_id>:<波>:<role>-<worker>` | 起動の記録（`L.agents`）の `call_id`・`wave`・`label`。同じ役・同じモデルの再起動も、同じ波に同時に起動した役も別の id になる |
+
+- **親との結び付き `link`。** 呼び出しを開いた時の親の参照で決まる。
+  - `child`: 持ち主が audit 以外の、終わっていない run を指す。`hand` を持つ。
+  - `standalone`: 参照が無い、指す run が終わっている、または audit 自身の run を指す。`hand` は null。
+  - `unreadable`: 参照か、その先の run の記録を読めない。親の有無が分からないので `hand` は null。
+- **開く・閉じる。** `next` が呼び出しを開いた時に、手・呼び出しの試行・時刻・`phase`・`stage`・版（`goal`: 目標の版、`frame`: `stage_hand.frame`、`target`: 対象の単位の id と hash の指紋）を `pending.trace` に置き、`ingest` が締めた後に `traces` へ移す。閉じていない呼び出し（実行中か中断）は `state: open` で現れる。
+- **担当の出入り。** 起動ごと（波・worker）に担当ごとの claim・受理・拒みの回数を数える。担当の終わりは `accepted`・`rejected`・`unsubmitted`（取ったが提出が無い）・`not_claimed`（取らずに返った）・`lost`（取らないまま起動が返らなかった）・`open`。出来事は種類ごとの数だけを持つ。
+- **再試行 `retry`。** 同じ手・`phase`・段の同じ担当が後の起動に割り当てられ（claim したかは問わない）、直前の起動での終わりが `rejected`・`unsubmitted`・`not_claimed`・`lost` のどれかなら、`{ of: 直前の起動の id, reason: その終わり }` を付ける。拒まれた提出は、同じ起動が claim し直さずに直した結果を submit し直すので、`retry` にならず、その起動の拒みの回数に残る。
+- **消費。** 実測は呼び出しごとの `tokens`（Workflow の `budget.spent()` の差）だけで、取り込んだ実行（`covers: ingested_execution`）の分。起動には割らず `usage: null` にする。`totals.tokens_known` は実測のある呼び出しだけを 1 度ずつ足し、実測の無い呼び出しは 0 にせず `calls_without_tokens`、欠けのある呼び出しは `calls_partial` に分ける。
+- **消費の欠け `unknown`。**
+  - `not_reported`: 実行面が消費を返さない。
+  - `open`: 呼び出しが閉じていない。
+  - `earlier_execution`: 流し直した Workflow が前の波を claim した。前の実行の消費は結果に無い。
+  - `unmatched_claims`: 閉じた呼び出しに、提出で閉じる前に同じ担当が取り直された claim がある。前の実行の消費が欠けている可能性がある。同じ実行の中の取り直しとは区別できないので、欠けのある側に分ける。
+- **持たないもの。** 本文・引用・出来事の文・path・結果のファイルの場所。担当は段と id の指紋で表す。
+- **限界。**
+  - 流し直しを検出できるのは、前の波が claim されたとき（`earlier_execution`）と、提出で閉じていない claim が取り直されたとき（`unmatched_claims`）だけ。今の波が呼び出しの最初の波のままで、前の実行が何も claim しなかった、claim した分を全て提出し終えていた、または提出が拒まれて止まった場合は見分けられず、`unknown` は空のまま前の実行の消費が欠ける。空の `unknown` は欠けが無い保証ではない。
+  - 中断と実行中は見分けない（どちらも `open`）。
+  - `tokens` は実行面の `budget.spent()` の差をそのまま持ち、単位（出力・cache の内訳を含むか）を audit は確かめていない。内訳と金額は呼ぶ側が実行面の記録から決める。
+  - 全体の段（probe）の呼び出しは probe の台帳の記録で、この記録に入らない。run の記録では、同じ手の子の行として同じ式の `attempt` を持つ。audit と probe はそれぞれの台帳で `C1` から採番するので、同じ手の下では `attempt` が重なり得て、この鍵だけでは呼び出しを特定できない。呼び出しの枠の行は `stage` で区別する: audit は `plan`・`unit_verify`・`full_review`・`file`、audit の問いの束で動く probe は `exam`・`judge`。
+  - 担当の再試行は担当の id で結び、本文の版では分けない。対象の本文が変わった後の読みも前の起動の再試行として結ぶ（呼び出しの `versions.target` が違う）。
 
 ## 観点の束（`--lenses`）
 

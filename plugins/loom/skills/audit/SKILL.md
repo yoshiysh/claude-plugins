@@ -157,6 +157,7 @@ args を書き換えない。役は `claim`・`query`・`submit` で台帳と直
 - `out/audit/status-<label>.json`（`KIND.AUDIT_STATUS`。`<label>` は `--phase`、未指定なら `default`）
 - `out/audit/phase.json`（`KIND.AUDIT_PHASE`）
 - `out/audit/probe-query-<bundle_id>.json`（`KIND.PROBE_QUERY`）
+- `CLI trace --state <stateDir>` の標準出力: 手・呼び出し・起動の識別と呼び出しごとの消費の記録（本文を持たない。形は `references/design.md` の「呼び出しの記録」）
 
 ## 役とモデル
 

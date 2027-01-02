@@ -98,11 +98,14 @@ export function setup(t, { goal = validGoalContract(), files = { 'doc.md': '# �
 // ---------------- Workflow 実行と偽の役 ----------------
 const body = () => new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', readFileSync(SOURCE, 'utf8').replace(/^export const meta = /m, 'const meta = '))
 
-export async function runWorkflow(args, agentFn) {
+// budget を省けば budget.spent() の無い実行面（tokens は null）。渡せば Workflow の本体がそのまま読む。
+export async function runWorkflow(args, agentFn, budget = undefined) {
   const parallel = (ts) => Promise.all(ts.map((t) => Promise.resolve().then(t).catch(() => null)))
   const pipeline = (items, fn) => Promise.all(items.map((x, i) => Promise.resolve().then(() => fn(x, i)).catch(() => null)))
-  return body()(agentFn, parallel, pipeline, () => {}, () => {}, args, undefined)
+  return body()(agentFn, parallel, pipeline, () => {}, () => {}, args, budget)
 }
+// spent() が呼ばれた順に列の値を返す偽の budget（本体は始めと返す直前に読むので、[始め, 終わり] を渡せば tokens は差に決まる）。
+export const fakeBudget = (spent) => ({ spent: () => spent.shift() })
 
 export const words = (line) => [...String(line).matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)].map((m) => (m[1] !== undefined ? m[1].replace(/'\\''/g, "'") : m[2]))
 export function claimArgv(prompt) {
