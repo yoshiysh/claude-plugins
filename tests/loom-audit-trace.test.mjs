@@ -219,6 +219,9 @@ test('#597-4 閉じていない呼び出しは open として現れ、消費を�
   const c1 = closed.calls[0]
   assert.deepEqual([c1.state, c1.usage.tokens], ['closed', 30], '中断した実行の消費を足した')
   assert.deepEqual(c1.launches[0].tasks.map((x) => [x.state, x.claims, x.accepted]), [['accepted', 2, 1]], '同じ起動の行の 2 回の担当の取りが残らない')
+  // 同じ波の流し直しは前の波の claim が無いので redrive に数えないが、閉じない取りが残るので消費の欠けとして分ける。
+  assert.deepEqual([c1.redrives, c1.usage.unknown], [0, ['unmatched_claims']], '中断した前の実行の消費を欠けにしない')
+  assert.deepEqual([closed.totals.tokens_known, closed.totals.calls_partial], [30, ['C1']])
   checkFixture('interrupted_closed', closed)
 })
 
@@ -236,7 +239,8 @@ test('#597-5 返り値を失って流し直した Workflow が前の波を取り
   const tr = trace(s)
   const c1 = tr.calls[0]
   assert.ok(c1.redrives >= 1, '前の波の取り直しを数えない')
-  assert.deepEqual([c1.usage.tokens, c1.usage.unknown], [80, ['earlier_execution']])
+  // 前の実行の検証役が取ったまま止まった担当は、閉じない取りとしても残る。
+  assert.deepEqual([c1.usage.tokens, c1.usage.unknown], [80, ['earlier_execution', 'unmatched_claims']])
   assert.deepEqual([tr.totals.tokens_known, tr.totals.calls_partial], [80, ['C1']])
   checkFixture('redrive', tr)
 })
@@ -280,6 +284,27 @@ for (const c of [{ name: 'linked', attempt: true }, { name: 'linked_unknown_hand
     assert.deepEqual(new Set(framed.map((x) => JSON.stringify(x.parent))), new Set([JSON.stringify({ run: run.run_id, attempt: c.attempt ? attempt : null })]))
     assertNoBody(s, tr)
     checkFixture(c.name, tr)
+  })
+}
+
+// 記録を持たない前の版の台帳（traces が無い・開いた呼び出しに trace が無い）は読まずに拒み、init からのやり直しを案内する（移行は書かない）。
+const OLD_LEDGERS = [
+  { name: 'traces が無い', open: false, strip: (L) => { delete L.traces }, why: /traces が配列でない/ },
+  { name: '開いた呼び出しに trace が無い', open: true, strip: (L) => { delete L.pending.trace }, why: /開いた呼び出しに trace が無い/ },
+]
+for (const c of OLD_LEDGERS) {
+  test(`#597-8 ${c.name}台帳は、next も trace も終了状態 2 で拒み、新しい stateDir の init を案内する`, (t) => {
+    const s = board(t, { files: ONE })
+    if (c.open) assert.equal(cli('next', '--state', s.state).code, 0)
+    const file = path.join(s.state, 'audit', 'ledger.json')
+    const L = JSON.parse(readFileSync(file, 'utf8'))
+    c.strip(L)
+    writeFileSync(file, JSON.stringify(L))
+    for (const r of [cli('next', '--state', s.state), cli('trace', '--state', s.state)]) {
+      assert.equal(r.code, 2, JSON.stringify(r))
+      assert.match(r.error, c.why)
+      assert.match(r.error, /新しい stateDir で init からやり直す/)
+    }
   })
 }
 

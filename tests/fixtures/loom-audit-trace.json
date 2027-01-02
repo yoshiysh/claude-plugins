@@ -1484,7 +1484,9 @@
             "covers": "ingested_execution",
             "tokens": 30,
             "source": "budget_spent",
-            "unknown": []
+            "unknown": [
+              "unmatched_claims"
+            ]
           }
         }
       ],
@@ -1496,7 +1498,9 @@
           "C1"
         ],
         "calls_without_tokens": [],
-        "calls_partial": []
+        "calls_partial": [
+          "C1"
+        ]
       }
     },
     "redrive": {
@@ -1633,7 +1637,8 @@
             "tokens": 80,
             "source": "budget_spent",
             "unknown": [
-              "earlier_execution"
+              "earlier_execution",
+              "unmatched_claims"
             ]
           }
         }

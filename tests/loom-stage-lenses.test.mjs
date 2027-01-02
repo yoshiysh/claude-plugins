@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { TRACE_SCHEMA } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as auditCli, defaultFile, defaultFullReview, drive as driveAudit } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
@@ -280,6 +281,24 @@ test('#261: impl の手 2 の束に依存と分離の観点（boundary-fit）が
   assert.deepEqual(readJson(h.audit.lenses_file).lenses.map((l) => l.id).sort(), ['boundary-fit', 'model-fit'])
   assert.equal(auditCli('init', ...auditArgs(s, h)).code, 0)
   assert.equal((await runAudit(s)).lenses.has('boundary-fit'), true)
+})
+
+// #597: loom の next が開始した LLM の手の試行（run の記録の開始の行）に、audit の呼び出しが結び付く。
+test('#597 loom の LLM の手で開いた audit の呼び出しは、手の開始の行の試行を hand に持ち、run の記録の子の行と同じ試行の鍵を返す', async (t) => {
+  const { s, design } = withDesign(t)
+  const h = toLlm(s, 'impl', 2, [design])
+  const loomRun = readSelfRun(s.state, 'loom')
+  const start = loomRun.run.rows.findLast((r) => r.kind === 'start' && r.stage === h.stage && r.round === h.round && r.subject === h.subject)
+  assert.ok(start, '前提: 手の開始の行が無い')
+  assert.equal(auditCli('init', ...auditArgs(s, h)).code, 0)
+  const n = auditCli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.deepEqual([n.hand, n.attempt], [{ owner: 'loom', run_id: loomRun.run_id, attempt: start.attempt }, `${start.attempt}/${n.call_id}`])
+  await runAudit(s)
+  const tr = auditCli('trace', '--state', s.state)
+  assert.deepEqual([...new Set(tr.calls.map((c) => JSON.stringify([c.link, c.hand])))], [JSON.stringify(['child', n.hand])])
+  const rows = readSelfRun(s.state, 'loom').run.rows
+  for (const c of tr.calls) assert.ok(rows.some((r) => r.attempt === c.attempt && r.kind === 'settle' && r.subject === 'call'), `run の記録に呼び出し ${c.attempt} の行が無い`)
 })
 
 test('impl の手 2 の束から手 4 の空の束へ reframe すると、前の観点は読む役に渡らない', async (t) => {

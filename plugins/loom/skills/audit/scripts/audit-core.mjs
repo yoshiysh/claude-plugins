@@ -1793,7 +1793,9 @@ export function traceOf(L) {
     }))
     const c = calls.get(r.call_id)
     const tokens = !open && c && typeof c.tokens === 'number' ? c.tokens : null
-    const unknown = [...(open ? ['open'] : tokens === null ? ['not_reported'] : []), ...(r.redrives ? ['earlier_execution'] : [])]
+    // 提出か落ちで閉じない取りが残る担当は、同じ波で流し直した前の実行（か取り直しを繰り返した役）がある。その消費は結果に無い。
+    const unmatched = !open && launches.some((l) => l.tasks.some((x) => x.claims - x.accepted - x.rejected - (x.state === 'unsubmitted' ? 1 : 0) > 0))
+    const unknown = [...(open ? ['open'] : tokens === null ? ['not_reported'] : []), ...(r.redrives ? ['earlier_execution'] : []), ...(unmatched ? ['unmatched_claims'] : [])]
     const count = (o) => launches.filter((x) => x.outcome === o).length
     return {
       call_id: r.call_id, attempt: r.attempt, link: r.link, hand: r.hand, state: open ? 'open' : 'closed', phase: r.phase, stage: r.stage, versions: r.versions,

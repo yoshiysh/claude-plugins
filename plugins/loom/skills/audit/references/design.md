@@ -113,9 +113,13 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 - **開く・閉じる。** `next` が呼び出しを開いた時に、手・呼び出しの試行・時刻・`phase`・`stage`・版（`goal`: 目標の版、`frame`: `stage_hand.frame`、`target`: 対象の単位の id と hash の指紋）を `pending.trace` に置き、`ingest` が締めた後に `traces` へ移す。閉じていない呼び出し（実行中か中断）は `state: open` で現れる。
 - **担当の出入り。** 起動ごと（波・worker）に担当ごとの claim・受理・拒みの回数を数える。担当の終わりは `accepted`・`rejected`・`unsubmitted`（取ったが提出が無い）・`not_claimed`・`lost`（起動が返らなかった）・`open`。同じ手・`phase`・段の同じ担当を後の起動が取れば、前の起動の終わりが受理でないとき `retry: { of: 前の起動の id, reason: 前の終わり }` を付ける。拒まれた提出は同じ起動が取り直すので、その回数は同じ起動に残る。出来事は種類ごとの数だけを持つ。
-- **消費。** 実測は呼び出しごとの `tokens`（Workflow の `budget.spent()` の差）だけで、取り込んだ実行（`covers: ingested_execution`）の分。起動には割らず `usage: null` にする。`unknown` は欠けの理由: `not_reported`（実行面が消費を返さない）、`open`（閉じていない）、`earlier_execution`（返り値を失って流し直した Workflow が前の波を claim した。前の実行の消費は結果に無い）。`totals.tokens_known` は実測のある呼び出しだけを 1 度ずつ足し、実測の無い呼び出しは 0 にせず `calls_without_tokens` に分ける。
+- **消費。** 実測は呼び出しごとの `tokens`（Workflow の `budget.spent()` の差）だけで、取り込んだ実行（`covers: ingested_execution`）の分。起動には割らず `usage: null` にする。`unknown` は欠けの理由: `not_reported`（実行面が消費を返さない）、`open`（閉じていない）、`earlier_execution`（返り値を失って流し直した Workflow が前の波を claim した）、`unmatched_claims`（閉じた呼び出しに、提出でも未提出の 1 回でも閉じない claim が残る担当がある。同じ波で流し直した前の実行か、取り直しを繰り返した役）。後の 2 つでは前の実行の消費が結果に無い。`totals.tokens_known` は実測のある呼び出しだけを 1 度ずつ足し、実測の無い呼び出しは 0 にせず `calls_without_tokens`、欠けのある呼び出しは `calls_partial` に分ける。
 - **持たないもの。** 本文・引用・出来事の文・path・結果のファイルの場所。担当は段と id の指紋で表す。
-- **限界。** 同じ波の中で流し直した Workflow の前の実行は claim から見分けられず、`earlier_execution` にならない（その担当の claim の回数が提出より多く残る）。中断と実行中も見分けない（どちらも `open`）。
+- **限界。**
+  - 前の実行の役が何も claim しないまま止まった流し直しは見分けられない。中断と実行中も見分けない（どちらも `open`）。
+  - `tokens` は実行面の `budget.spent()` の差をそのまま持ち、単位（出力・cache の内訳を含むか）を audit は確かめていない。内訳と金額は呼ぶ側が実行面の記録から決める。
+  - 全体の段（probe）の呼び出しは probe の台帳の記録で、この記録に入らない。同じ手の子として run の記録の行（`<手の attempt>/<probe の call_id>`）で結べる。
+  - 担当の再試行は担当の id で結び、本文の版では分けない。対象の本文が変わった後の読みも前の起動の再試行として結ぶ（呼び出しの `versions.target` が違う）。
 
 ## 観点の束（`--lenses`）
 
