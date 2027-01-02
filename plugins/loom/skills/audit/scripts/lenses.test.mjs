@@ -531,6 +531,7 @@ function setupHand(t, { hand, lenses = DOC_LENSES, files = { 'prd.md': PRD_TEXT 
   const r = cli(...s.initArgv, '--stage', stage, '--lenses', lenses, '--stage-hand', JSON.stringify(hand(s)))
   return { s, r }
 }
+const layersByPath = (tasks) => Object.fromEntries(tasks.map((x) => [x.unit.path, x.rules.layers]))
 const layerListOf = (g) => [...g.matchAll(/layer（([^）]*)）|layer は ([^。]*)。/g)].map((m) => m[1] ?? m[2])
 
 test('#594: PRD の手（spec は照らす先にだけある）では、読み手の規則が spec を層の候補に出さず、spec の指摘の提出をファイルの段も全文レビューも拒む', async (t) => {
@@ -542,14 +543,14 @@ test('#594: PRD の手（spec は照らす先にだけある）では、読み�
     const rules = []
     const log = []
     await s.drive({
-      file: ({ task }) => { rules.push(task.rules); return phase === 'file' ? fileFinding(task, 'spec') : defaultFile(task) },
-      full_review: ({ inputs }) => { rules.push(inputs.rules); return specReview(inputs.units.find((u) => !u.context).id) },
+      file: ({ task }) => { rules.push([['prd'], /この単位に付けてよい層は prd だけ/, task.rules]); return phase === 'file' ? fileFinding(task, 'spec') : defaultFile(task) },
+      full_review: ({ inputs }) => { rules.push([['goal', 'prd'], /この手で付けてよい層は goal・prd だけ/, inputs.rules]); return specReview(inputs.units.find((u) => !u.context).id) },
     }, { maxSteps: 4, log, onProbe: () => null })
     assert.ok(rules.length >= 1, '読み手に届いていない')
-    for (const x of rules) {
-      assert.deepEqual(x.layers, ['goal', 'prd'])
+    for (const [layers, note, x] of rules) {
+      assert.deepEqual(x.layers, layers)
       assert.ok(x.text.startsWith(rulesText), '束の規則の文が落ちた')
-      assert.match(x.text, /この手で付けてよい層は goal・prd だけ/)
+      assert.match(x.text, note)
     }
     const subs = log.filter((e) => e.opts && e.opts.phase === phase).flatMap((e) => e.submits)
     assert.ok(subs.length >= 1, `${phase} の提出が無い`)
@@ -566,7 +567,7 @@ test('#594: PRD の手の probe の手引きは、使える層を goal・prd だ
     maxSteps: 12,
     onProbe: (n) => {
       const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
-      guides.push(q.group.guide, ...q.intents.map((it) => it.guide))
+      guides.push(q.group.guide, ...q.intents.flatMap((it) => [it.guide, it.verify.confirm_guide]))
       return answerAll(q, 'prd')
     },
   })
@@ -579,12 +580,12 @@ test('#594: PRD の手の probe の手引きは、使える層を goal・prd だ
   assert.deepEqual(st.findings.confirmed.map((f) => f.layer), ['prd'])
 })
 
+const specHand = (s) => ({
+  frame: 'b1|c1', runnable: false, goal_text_rel: GOAL_REL,
+  basis: handLayers({ spec: [path.join(s.repo, 'prd.md')] }),
+  targets: handLayers({ goal: [GOAL_REL], prd: [path.join(s.repo, 'prd.md')], spec: [path.join(s.repo, 'spec.md')] }),
+})
 test('#594: Spec の手（spec を対象に持つ）では、spec の正しい引用の指摘を受けて確定する', async (t) => {
-  const specHand = (s) => ({
-    frame: 'b1|c1', runnable: false, goal_text_rel: GOAL_REL,
-    basis: handLayers({ spec: [path.join(s.repo, 'prd.md')] }),
-    targets: handLayers({ goal: [GOAL_REL], prd: [path.join(s.repo, 'prd.md')], spec: [path.join(s.repo, 'spec.md')] }),
-  })
   const { s, r } = setupHand(t, { hand: specHand, files: { 'spec.md': SPEC_TEXT, 'prd.md': PRD_TEXT }, stage: 'spec' })
   assert.equal(r.code, 0, JSON.stringify(r))
   const tasks = []
@@ -593,7 +594,7 @@ test('#594: Spec の手（spec を対象に持つ）では、spec の正しい�
     onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), 'spec'),
   })
   assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
-  assert.deepEqual(tasks[0].rules.layers, ['goal', 'prd', 'spec'])
+  assert.deepEqual(layersByPath(tasks), { 'prd.md': ['prd'], 'spec.md': ['spec'] })
   const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-spec.json' })
   assert.deepEqual(st.findings.confirmed.map((f) => [f.layer, f.paths[0]]), [['spec', 'spec.md']])
 })
@@ -622,7 +623,7 @@ test('#594: 枠を保つ reframe で対象に spec が加わると、読み手�
   assert.equal(r.code, 0, JSON.stringify(r))
   const first = []
   await s.drive({ file: ({ task }) => { first.push(task); return defaultFile(task) } }, { maxSteps: 3, onProbe: () => null })
-  assert.deepEqual(first.map((x) => x.rules.layers), [['goal', 'prd']])
+  assert.deepEqual(layersByPath(first), { 'prd.md': ['prd'] })
 
   const spec = putFile(s.repo, 'spec.md', SPEC_TEXT)
   const wider = (x) => ({ ...prdHand(x), targets: handLayers({ goal: [GOAL_REL], prd: [s.targetPaths[0]], spec: [spec] }) })
@@ -631,9 +632,322 @@ test('#594: 枠を保つ reframe で対象に spec が加わると、読み手�
   assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
   const after = []
   const log = []
-  await s.drive({ file: ({ task }) => { after.push(task); return task.unit.path === 'spec.md' ? fileFinding(task, 'spec') : defaultFile(task) } }, { maxSteps: 3, log, onProbe: () => null })
-  assert.deepEqual([...new Set(after.map((x) => x.unit.path))].sort(), ['prd.md', 'spec.md'], '規則が変わった単位を読み直していない')
-  for (const x of after) assert.deepEqual(x.rules.layers, ['goal', 'prd', 'spec'])
+  const reviews = []
+  await s.drive({
+    file: ({ task }) => { after.push(task); return task.unit.path === 'spec.md' ? fileFinding(task, 'spec') : defaultFile(task) },
+    full_review: ({ inputs }) => { reviews.push(inputs.rules.layers); return defaultFullReview() },
+  }, { maxSteps: 3, log, onProbe: () => null })
+  assert.deepEqual(layersByPath(after), { 'prd.md': ['prd'], 'spec.md': ['spec'] }, '手の使える層が変わったのに読んだ単位を読み直していない')
+  assert.deepEqual(reviews, [['goal', 'prd', 'spec']], '全文レビューは手の単位の層で読み直す')
   const subs = log.filter((e) => e.opts && e.opts.phase === 'file').flatMap((e) => e.submits)
   assert.ok(subs.length >= 1 && subs.every((x) => x.ok), JSON.stringify(subs.map((x) => x.problems)))
 })
+
+test('#594: 枠を保つ reframe で単位自身が対象に入る層が変わると、その単位だけを読み直す', async (t) => {
+  const { s, r } = setupHand(t, { hand: specHand, files: { 'spec.md': SPEC_TEXT, 'prd.md': PRD_TEXT }, stage: 'spec' })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  await s.drive({}, { maxSteps: 3, onProbe: () => null })
+  const h = specHand(s)
+  const both = { ...h, targets: { ...h.targets, spec: [...h.targets.spec, ...h.targets.prd] } }
+  const rf = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'spec', ...s.targetPaths.flatMap((f) => ['--target', f]), '--stage-hand', JSON.stringify(both))
+  assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
+  const after = []
+  await s.drive({ file: ({ task }) => { after.push(task); return defaultFile(task) } }, { maxSteps: 3, onProbe: () => null })
+  assert.deepEqual(layersByPath(after), { 'prd.md': ['prd', 'spec'] })
+})
+
+// ---------------- 前の周の確定を持ち越した束の群（#594） ----------------
+// probe は束の中の意図からしか群の鍵を作らないので、持ち越した確定の鍵は答えに無い。取り込んだ後、全ての確定の鍵を明示した群の束で束ね直す。
+const LINK_SPEC = `${SPEC_TEXT}定義は U1 と U3。範囲参照 U1〜U3 を満たす。\n`
+const fullReviewOn = (unit, layer) => ({ findings: [{ claim: '終了状態の記述の誤り', locations: [{ unit, quote: QUOTE }], obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer, claim_kind: 'doc_mismatch', evidence_level: 2 }], references: [] })
+// 手の使える層は同じまま prd.md を層 spec の対象にも足す。読み直すのは prd.md だけで、全文レビューは開き直さない。
+const prdJoinsSpec = (s, args = []) => {
+  const h = specHand(s)
+  const both = { ...h, targets: { ...h.targets, spec: [...h.targets.spec, ...h.targets.prd] } }
+  const rf = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'spec', ...args, ...s.targetPaths.flatMap((f) => ['--target', f]), '--stage-hand', JSON.stringify(both))
+  assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
+}
+const handRun = (t, { spec = SPEC_TEXT, args = [] } = {}) => {
+  const s = setup(t, { init: false, files: { 'spec.md': spec, 'prd.md': PRD_TEXT }, phase: 'spec' })
+  const r = cli(...s.initArgv, '--stage', 'spec', '--lenses', DOC_LENSES, ...args, '--stage-hand', JSON.stringify(specHand(s)))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  return s
+}
+const LINK = ['--link', 'U\\d+']
+// fresh は変えた後に読み直す単位で、そこから新しい指摘が確定する。origin は持ち越す確定の由来。
+const CARRY_CASES = {
+  'ファイルの段の確定（prd.md が層 spec の対象にも加わる）': { phase: 'spec', layer: 'spec', fresh: 'prd.md', freshLayer: 'prd', origin: 'file', start: (t) => handRun(t), file: { 'spec.md': 'spec' }, change: (s) => prdJoinsSpec(s) },
+  '全文レビュー由来の確定（prd.md が層 spec の対象にも加わる）': { phase: 'spec', layer: 'spec', fresh: 'prd.md', freshLayer: 'prd', origin: 'full_review', start: (t) => handRun(t), file: {}, review: ['spec.md', 'spec'], change: (s) => prdJoinsSpec(s) },
+  '--link の静的な確定（prd.md が層 spec の対象にも加わる）': { phase: 'spec', layer: 'spec', fresh: 'prd.md', freshLayer: 'prd', origin: 'static', start: (t) => handRun(t, { spec: LINK_SPEC, args: LINK }), file: {}, change: (s) => prdJoinsSpec(s, LINK) },
+  '段の手の無い run の確定（対象の 1 つだけ内容が変わる）': {
+    phase: 'doc', layer: 'impl', fresh: 'a.md', freshLayer: 'impl', origin: 'file', file: { 'b.md': 'impl' },
+    start: (t) => setupWith(t, INLINE, { phase: 'doc', files: { 'a.md': PRD_TEXT, 'b.md': SPEC_TEXT } }),
+    change: (s) => putFile(s.repo, 'a.md', `${PRD_TEXT}改めた行をここに足した。\n`),
+  },
+}
+// b.md と c.md が同じ主語を保証し、その照合（subject）が conflict で足した指摘を確定させる。a.md はこの照合の根拠に入らないので、読み直しても確定が残る。
+const SUBJECT_ADDED = { claim: '2 つの文書の終了状態が食い違う', quote: QUOTE, layer: 'impl', obligation: 'AC1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'b.md', quote: QUOTE }] }
+CARRY_CASES['probe の足した指摘の確定（対象の 1 つだけ内容が変わる）'] = {
+  ...CARRY_CASES['段の手の無い run の確定（対象の 1 つだけ内容が変わる）'], origin: 'subject', file: {},
+  start: (t) => setupWith(t, INLINE, { phase: 'doc', files: { 'a.md': PRD_TEXT, 'b.md': SPEC_TEXT, 'c.md': SPEC_TEXT } }),
+  guarantee: ['b.md', 'c.md'],
+  judge: (it, j, a) => {
+    if (it.kind !== 'subject') return
+    Object.assign(j, { verdict: 'conflict', confirm: { verdict: 'agree', quote: QUOTE, reason: '食い違いを確認' }, added_findings: [SUBJECT_ADDED] })
+    a.groups = null // probe は指摘を足した束では群を作らず、次の群の束で束ねる。
+  },
+}
+const SUPPORT = '終了状態は標準出力に書かない。'
+async function carriedProbe(t, c) {
+  const s = c.start(t)
+  const query = (n) => readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
+  const status = () => readContract(s.state, KIND.AUDIT_STATUS, { file: `status-${c.phase}.json` })
+  const answer = (q, quote = QUOTE) => {
+    const a = answerAll(q, c.layer)
+    const statics = new Set(q.facts.filter((f) => f.type === 'static').map((f) => f.id))
+    for (const it of q.intents) {
+      const j = a.judgments.find((x) => x.intent_id === it.id)
+      if (statics.has(it.basis[0])) Object.assign(j, { quote: 'U1〜U3', obligation: 'AC1', layer: c.layer })
+      // 前の周と同じ verdict・引用の判定は同じ id になり、前の判定に重なって問いが開いたまま残るので、根拠を別の文にする。
+      if (j.verdict === 'supported') j.quote = quote
+      if (c.judge) c.judge(it, j, a)
+    }
+    return a
+  }
+  const file = (map) => ({ task }) => {
+    const rep = map[task.unit.path] ? fileFinding(task, map[task.unit.path]) : defaultFile(task)
+    return (c.guarantee || []).includes(task.unit.path) ? { ...rep, guarantees: [{ subject: '終了状態', quote: QUOTE, confidence: 'high' }] } : rep
+  }
+  const first = await s.drive({ file: file(c.file), ...(c.review ? { full_review: () => fullReviewOn(...c.review) } : {}) }, { maxSteps: 12, onProbe: (n) => answer(query(n)) })
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const old = status().findings.confirmed
+  assert.deepEqual(old.map((f) => f.origin), [c.origin])
+
+  c.change(s)
+  const read = []
+  const again = file({ [c.fresh]: c.freshLayer })
+  const { probe } = await s.drive({ file: (x) => { read.push(x.task.unit.path); return again(x) } }, { maxSteps: 6, onProbe: () => null })
+  assert.deepEqual(read, [c.fresh], '変わった単位だけを読み直す')
+  const q = query(probe)
+  const a = answer(q, SUPPORT)
+  assert.ok(a.groups, '群つきの答えになっていない')
+  const put = (x) => s.putAnswer(probe.answer_file, x)
+  const importIt = () => cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
+  return { s, old, a, put, importIt, status, query, answer }
+}
+for (const [name, c] of Object.entries(CARRY_CASES)) {
+  test(`#594: 持ち越した確定があれば、新しい確定の群つきの答えを取り込んだ後、全ての確定を束ね直して complete まで進む: ${name}`, async (t) => {
+    const { s, old, a, put, importIt, status, query, answer } = await carriedProbe(t, c)
+    const before = status()
+    put(a)
+    const imp = importIt()
+    assert.equal(imp.code, 0, JSON.stringify(imp))
+    const mid = status()
+    const keys = mid.findings.confirmed.map((f) => f.id).sort()
+    assert.equal(keys.length, 2)
+    assert.ok(keys.includes(old[0].id), '持ち越した確定が消えた')
+    assert.deepEqual([mid.groups, mid.saturation], [before.groups, before.saturation], '一部だけを束ねた群を採用した')
+
+    const n = cli('next', '--state', s.state)
+    assert.equal(n.stage_label, 'group', JSON.stringify(n))
+    const q = query(n)
+    assert.deepEqual([...q.group.keys].sort(), keys)
+    s.putAnswer(n.answer_file, answer(q))
+    const end = cli('next', '--state', s.state)
+    assert.equal(end.stop, 'complete', JSON.stringify(end))
+    const st = status()
+    assert.deepEqual(st.groups.map((g) => [...g.keys].sort()), [keys])
+    assert.deepEqual(st.saturation.map((x) => x.confirmed), [1, 2])
+  })
+}
+for (const [name, edit, problem] of [
+  ['未知の鍵', (g) => { g.groups[0].keys = [...g.groups[0].keys, 'F-unknown'] }, '実在しない key: F-unknown'],
+  ['新しい確定の鍵の抜け', (g) => { g.groups = [] }, 'どの群にも無い key'],
+]) {
+  test(`#594: 持ち越した確定があっても、群の答えの${name}は拒む`, async (t) => {
+    const { old, a, put, importIt } = await carriedProbe(t, CARRY_CASES['ファイルの段の確定（prd.md が層 spec の対象にも加わる）'])
+    edit(a.groups)
+    put(a)
+    const imp = importIt()
+    assert.equal(imp.code, 2, JSON.stringify(imp))
+    assert.equal(imp.problems.length, 1, JSON.stringify(imp.problems))
+    assert.ok(imp.problems[0].includes(problem), JSON.stringify(imp.problems))
+    assert.ok(!imp.problems[0].includes(old[0].id), '持ち越した確定の鍵を求めた')
+  })
+}
+
+test('#594: 確定した指摘のある手に枠を保つ reframe で spec が加わり、新しい指摘も確定しても、群つきの答えを import-probe が取り込み complete まで進む', async (t) => {
+  const { s, r } = setupHand(t, { hand: prdHand })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const answer = (layer) => (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), layer)
+  const file = ({ task }) => fileFinding(task, task.unit.path === 'spec.md' ? 'spec' : 'prd')
+  const confirmedPaths = () => readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' }).findings.confirmed.map((f) => f.paths[0]).sort()
+  const first = await s.drive({ file }, { maxSteps: 12, onProbe: answer('prd') })
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  assert.deepEqual(confirmedPaths(), ['prd.md'])
+
+  const spec = putFile(s.repo, 'spec.md', SPEC_TEXT)
+  const wider = { ...prdHand(s), targets: handLayers({ goal: [GOAL_REL], prd: [s.targetPaths[0]], spec: [spec] }) }
+  const rf = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'prd', '--target', s.targetPaths[0], '--target', spec, '--stage-hand', JSON.stringify(wider))
+  assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
+  const { probe } = await s.drive({ file }, { maxSteps: 6, onProbe: () => null })
+  const a = answer('spec')(probe)
+  assert.ok(a.groups, '群つきの答えになっていない')
+  // 目標の根拠は加わった spec.md の文から引く（前の周と同じ verdict・引用の判定は同じ id になり、前の判定に重なって問いが開いたまま残る）。
+  for (const j of a.judgments) if (j.verdict === 'supported') j.quote = '終了状態は標準出力に書かない。'
+  s.putAnswer(probe.answer_file, a)
+  const imp = cli('import-probe', '--state', s.state, '--bundle', a.bundle_id)
+  assert.equal(imp.code, 0, JSON.stringify(imp))
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'complete', JSON.stringify(n))
+  assert.deepEqual(confirmedPaths(), ['prd.md', 'spec.md'])
+})
+
+test('#594: 枠を保つ reframe で手の使える層だけが変わると、前の層の手引きで開いた束を捨て、その答えを取り込まない', async (t) => {
+  const { s, r } = setupHand(t, { hand: prdHand })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const { probe } = await s.drive({}, { maxSteps: 6, onProbe: () => null })
+  const q = readContract(s.state, KIND.PROBE_QUERY, { file: probe.query_file })
+  const old = answerAll(q, 'goal')
+  const goal = old.judgments.find((j) => q.intents.find((it) => it.id === j.intent_id).kind === 'goal')
+  const unit = q.units.find((u) => u.path === GOAL_REL).id
+  const goalLine = '設計と実装が仕様を満たすことを確かめる'
+  Object.assign(goal, { verdict: 'gap', support: [], confirm: { verdict: 'agree', quote: goalLine, reason: '抜けを確認' }, added_findings: [{ claim: '目標の抜け', quote: goalLine, layer: 'goal', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit, quote: goalLine }] }] })
+  s.putAnswer(probe.answer_file, old)
+  const narrowed = { ...prdHand(s), targets: handLayers({ prd: [s.targetPaths[0]] }) }
+  const rf = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'prd', '--target', s.targetPaths[0], '--stage-hand', JSON.stringify(narrowed))
+  assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, true, '枠が同じ reframe が段を始め直した')
+  const res = await s.drive({}, { maxSteps: 8, onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), 'prd') })
+  assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
+})
+
+test('#594: prd と spec の両方が対象の手で、prd.md の担当の規則に spec も goal も出ず、どちらの層の提出も拒む', async (t) => {
+  for (const layer of ['spec', 'goal']) {
+    const { s, r } = setupHand(t, { hand: specHand, files: { 'spec.md': SPEC_TEXT, 'prd.md': PRD_TEXT }, stage: 'spec' })
+    assert.equal(r.code, 0, JSON.stringify(r))
+    const tasks = []
+    const log = []
+    await s.drive({ file: ({ task }) => { tasks.push(task); return task.unit.path === 'prd.md' ? fileFinding(task, layer) : defaultFile(task) } }, { maxSteps: 3, log, onProbe: () => null })
+    const { rules } = tasks.find((x) => x.unit.path === 'prd.md')
+    assert.deepEqual(rules.layers, ['prd'])
+    assert.match(rules.text, /この単位に付けてよい層は prd だけ/)
+    const bad = log.flatMap((e) => e.submits).filter((x) => x.ok === false)
+    assert.ok(bad.length >= 1, `prd.md の担当の ${layer} の指摘が通った`)
+    assert.ok(bad[0].problems.some((p) => p.includes(`layer が使える層（prd）の外: ${layer}`)), JSON.stringify(bad[0].problems))
+  }
+})
+
+// 束の規則の層（goal・prd・spec）の外の層にだけ対象を持つファイルは、付けてよい層が空になる。
+test('#594: 付けてよい層の無い単位も読む役に渡し、指摘の提出は読める文で拒み、気づきは参照に残して complete まで進む', async (t) => {
+  const hand = (s) => ({ ...prdHand(s), targets: handLayers({ goal: [GOAL_REL], prd: [path.join(s.repo, 'prd.md')], design: [path.join(s.repo, 'design.md')] }) })
+  const { s, r } = setupHand(t, { hand, files: { 'prd.md': PRD_TEXT, 'design.md': '# 設計\n\nエラー時に終了状態 2 を返す。\n' } })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const tasks = []
+  const log = []
+  const res = await s.drive({
+    file: ({ task }) => {
+      if (task.unit.path !== 'design.md') return defaultFile(task)
+      tasks.push(task)
+      if (tasks.length === 1) return fileFinding(task, 'design')
+      return { ...defaultFile(task), references: [{ claim: '設計の気づき', quote: QUOTE }], guarantees: [{ subject: '終了状態', quote: QUOTE, confidence: 'high' }], premises: [{ subject: '呼び手の確認', quote: QUOTE, confidence: 'high' }] }
+    },
+  }, { maxSteps: 12, log, onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), 'prd') })
+  assert.equal(tasks.length, 2, '拒まれた後の出し直しが 1 回でない')
+  assert.deepEqual(tasks[0].rules.layers, [])
+  for (const re of [/この単位に付けてよい層は無い/, /findings を書かず/, /references に書/, /found を使わない/]) assert.match(tasks[0].rules.text, re)
+  const bad = log.flatMap((e) => e.submits).filter((x) => x.ok === false)
+  assert.equal(bad.length, 1, JSON.stringify(bad))
+  assert.ok(bad[0].problems.some((p) => p.includes('この単位に付けてよい層が無い')), JSON.stringify(bad[0].problems))
+  assert.ok(!bad[0].problems.some((p) => p.includes('（）')), JSON.stringify(bad[0].problems))
+  assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' })
+  assert.deepEqual(st.units.map((u) => [u.path, u.state]).sort(), [['design.md', 'seen'], ['prd.md', 'seen']])
+  assert.ok(st.references.some((x) => x.claim === '設計の気づき'), JSON.stringify(st.references))
+})
+
+test('#594: finding と confirm の手引きは、段の手のときだけ使える層を並べる', async (t) => {
+  const guidesOf = async (s) => {
+    const { probe } = await s.drive({ file: ({ task }) => fileFinding(task, 'prd') }, { maxSteps: 6, onProbe: () => null })
+    const { intents } = readContract(s.state, KIND.PROBE_QUERY, { file: probe.query_file })
+    return [intents.find((it) => it.kind === 'finding').guide, intents.find((it) => it.kind === 'finding').verify.confirm_guide]
+  }
+  const { s, r } = setupHand(t, { hand: prdHand })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  for (const g of await guidesOf(s)) assert.deepEqual(layerListOf(g), ['goal・prd'], g)
+  for (const g of await guidesOf(setupDoc(t, { files: { 'prd.md': PRD_TEXT } }))) assert.deepEqual(layerListOf(g), [], g)
+})
+
+// ---------------- 使える層の外のためだけに確定しなかった指摘の鍵を含む群（#594） ----------------
+// 段の手と --link の静的な指摘（層を持たない）で probe の束まで進める。answer(groupsOf) の groupsOf は { stat, file } の鍵から groups を作る。
+const LINK_PRD = '# 要求\n\nエラー時に終了状態 2 を返す。\n定義は U1 と U3。範囲参照 U1〜U3 を満たす。\n'
+async function linkedHandProbe(t) {
+  const s = setup(t, { init: false, files: { 'prd.md': LINK_PRD }, phase: 'prd' })
+  const r = cli(...s.initArgv, '--stage', 'prd', '--lenses', DOC_LENSES, '--link', 'U\\d+', '--stage-hand', JSON.stringify(prdHand(s)))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const { probe } = await s.drive({ file: ({ task }) => fileFinding(task, 'prd') }, { maxSteps: 6, onProbe: () => null })
+  const q = readContract(s.state, KIND.PROBE_QUERY, { file: probe.query_file })
+  const typeOf = new Map(q.facts.map((f) => [f.id, f.type]))
+  const findings = q.intents.filter((it) => it.kind === 'finding')
+  const keyOfType = (type) => findings.find((it) => typeOf.get(it.basis[0]) === type).basis[0]
+  const keys = { stat: keyOfType('static'), file: keyOfType('finding') }
+  // dropFile は、ファイルの段の指摘を落として確定を 0 件にする。
+  const answer = (groupsOf, { dropFile = false } = {}) => {
+    const a = answerAll(q, 'prd')
+    for (const it of findings) {
+      const j = a.judgments.find((x) => x.intent_id === it.id)
+      if (it.basis[0] === keys.stat) Object.assign(j, { quote: 'U1〜U3', obligation: 'AC1', layer: 'spec' })
+      else if (dropFile) Object.assign(j, { verdict: 'drop', confirm: { verdict: 'agree', quote: QUOTE, reason: '落とす判定に同意' } })
+    }
+    return { ...a, groups: groupsOf(keys) }
+  }
+  const status = () => readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-prd.json' })
+  return { s, probe, q, keys, answer, status }
+}
+const group = (id, keys) => ({ id, layer: 'prd', root_cause: `原因 ${id}`, keys })
+const OUTSIDE_KEY_CASES = [
+  { name: '鍵だけの群は落とす（確定は 0 件）', opts: { dropFile: true }, groups: ({ stat }) => ({ groups: [group('1', [stat])], unassigned: [] }), confirmed: 0, left: () => [] },
+  { name: '有効な鍵と混ざった群では有効な鍵だけが残る', groups: ({ stat, file }) => ({ groups: [group('1', [stat, file])], unassigned: [] }), confirmed: 1, left: ({ file }) => [[file]] },
+  { name: 'unassigned にあっても通る', groups: ({ stat, file }) => ({ groups: [group('1', [file])], unassigned: [stat] }), confirmed: 1, left: ({ file }) => [[file]] },
+]
+for (const c of OUTSIDE_KEY_CASES) {
+  for (const via of ['import-probe', 'next']) {
+    test(`#594: 対象の無い層と判定された静的な指摘の鍵が群の答えにあっても ${via} が取り込み、次の next が進む: ${c.name}`, async (t) => {
+      const { s, probe, q, keys, answer, status } = await linkedHandProbe(t)
+      s.putAnswer(probe.answer_file, answer(c.groups, c.opts))
+      if (via === 'import-probe') {
+        const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
+        assert.equal(imp.code, 0, JSON.stringify(imp))
+      }
+      const n = cli('next', '--state', s.state)
+      assert.equal(n.stop, 'complete', JSON.stringify(n))
+      assert.equal(cli('next', '--state', s.state).stop, 'complete')
+      const st = status()
+      assert.equal(st.findings.confirmed.length, c.confirmed)
+      assert.deepEqual(st.groups.map((g) => g.keys), c.left(keys))
+      assert.deepEqual(st.saturation, [{ cycle: 1, confirmed: c.confirmed, groups: c.left(keys).length }])
+      assert.ok(st.references.some((x) => x.id === keys.stat && x.reason.includes(`${OUTSIDE_REASON}（spec）`)), JSON.stringify(st.references))
+      assert.equal(JSON.stringify(st).includes('outside_ids'), false, '内部の欄が AUDIT_STATUS に漏れた')
+    })
+  }
+}
+
+const BAD_GROUP_CASES = [
+  { name: '無関係な未知の鍵', groups: ({ stat, file }) => ({ groups: [group('1', [stat, file, 'F-unknown'])], unassigned: [] }), problem: '実在しない key: F-unknown' },
+  { name: '元から空の群', groups: ({ stat, file }) => ({ groups: [group('1', [stat, file]), group('2', [])], unassigned: [] }), problem: '群 2 の keys が空' },
+  { name: '使える層の外の指摘の鍵の重複', groups: ({ stat, file }) => ({ groups: [group('1', [stat, file]), group('2', [stat])], unassigned: [] }), problem: '2 つ以上の群にある key' },
+  { name: '確定した指摘の鍵の抜け', groups: ({ stat }) => ({ groups: [group('1', [stat])], unassigned: [] }), problem: 'どの群にも無い key' },
+]
+for (const c of BAD_GROUP_CASES) {
+  test(`#594: 使える層の外の指摘の鍵を除いても、群の答えの誤りは今どおり拒む: ${c.name}`, async (t) => {
+    const { s, probe, q, answer } = await linkedHandProbe(t)
+    s.putAnswer(probe.answer_file, answer(c.groups))
+    const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
+    assert.equal(imp.code, 2, JSON.stringify(imp))
+    assert.equal(imp.problems.length, 1, JSON.stringify(imp.problems))
+    assert.ok(imp.problems[0].includes(c.problem), JSON.stringify(imp.problems))
+  })
+}

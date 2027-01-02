@@ -13,7 +13,7 @@ import {
   dropOpenGoalJudgments,
   basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, layersFor,
+  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, unitLayers, layersFor,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -179,7 +179,7 @@ const basisProblemFor = (L) => (L.stage_hand ? (layer, basis) => basisProblemOf(
 // 段の手で使える層が空なら、どの指摘も提出で拒まれるので、読む役を起こす前に入力の誤りとして止める（照らす先を対象に昇格させない）。
 function checkUsableLayers(rules, stageHand) {
   if (!stageHand || layersFor(rules, stageHand).length) return
-  const targeted = LAYER_IDS.filter((l) => C.arr(stageHand.targets_rel[l]).length)
+  const targeted = layersFor(null, stageHand)
   throw fail(`段の手で使える層が無い: 束の規則の層（${(rules ? rules.layers : LAYER_IDS).join('・')}）に、この手の対象のある層（${targeted.join('・') || '無し'}）が 1 つも無い`, { stop: 'blocked', cause: 'input' })
 }
 const statusFileOf = (L) => `status-${L.phase || 'default'}.json`
@@ -725,7 +725,7 @@ function cmdClaim(o) {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
             obligations: obligations(L), hints: [...activeHints, ...graphHints], context: unitContext,
-            ...rulesFor(L),
+            ...rulesFor(L, a),
             result_path: H.resultPath(P.call_id, w.id, id),
           }
         })
@@ -899,7 +899,7 @@ function cmdSubmit(o) {
           unitText: text,
           lenses: lensesFor(L),
           obligationIds: obligations(L).map((x) => x.id),
-          layers: usableLayers(L),
+          layers: unitLayers(L, a),
           layerProblem: L.layer_files || L.stage_hand ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
           basisProblem: basisProblemFor(L),
         })
@@ -910,7 +910,7 @@ function cmdSubmit(o) {
             return false
           })
         }
-        const rver = readVersion(L)
+        const rver = readVersion(L, a)
         const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
         a.state = 'seen'
         a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen, context: P.contexts[taskId] }

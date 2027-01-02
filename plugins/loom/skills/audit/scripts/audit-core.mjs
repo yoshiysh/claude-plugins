@@ -241,13 +241,23 @@ export const layersFor = (rules, stageHand) => {
   return stageHand ? base.filter((l) => C.arr(stageHand.targets_rel[l]).length) : base
 }
 export const usableLayers = (L) => layersFor(L.lens_rules, L.stage_hand)
+// ファイルの段の単位に付けてよい層。提出の照合は担当のファイルを層の対象と照らすので、段の手ではそのファイルを対象に持つ層だけにする
+// （空になりうる）。全文レビューと probe は goal の本文やほかの単位も位置に指せるので、手の単位の usableLayers のままにする。
+export const unitLayers = (L, unit) => {
+  const layers = usableLayers(L)
+  return L.stage_hand ? layers.filter((l) => C.arr(L.stage_hand.targets_rel[l]).includes(unit.path)) : layers
+}
 // 束の規則を読み手（ファイルの段・全文レビュー・probe の手引き）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
 // 段の手では層を使える層にし、束の文が挙げる層と食い違わないよう、使える層を言う文を足す（束の規則が無くても渡す）。
-export const rulesFor = (L) => {
+// unit を渡せばファイルの段のその単位向け（unitLayers）、渡さなければ手の単位。
+export const rulesFor = (L, unit = null) => {
   const r = L.lens_rules
   if (!L.stage_hand) return r ? { rules: { layers: r.layers, text: r.text } } : {}
-  const layers = usableLayers(L)
-  const note = `この手で付けてよい層は ${layers.join('・')} だけ（この手に対象のファイルがある層）。${r ? 'この規則のほかの文が挙げる層でも、ここに無い層は付けない。' : ''}`
+  const layers = unit ? unitLayers(L, unit) : usableLayers(L)
+  const only = unit ? `この単位に付けてよい層は ${layers.join('・')} だけ（この単位のファイルを対象に持つ層）。` : `この手で付けてよい層は ${layers.join('・')} だけ（この手に対象のファイルがある層）。`
+  const note = layers.length
+    ? `${only}${r ? 'この規則のほかの文が挙げる層でも、ここに無い層は付けない。' : ''}`
+    : 'この単位に付けてよい層は無い（この単位のファイルを対象に持つ使える層が無い）。findings を書かず、気づきは references に書き、観点の answer に found を使わない（found は指摘を必須とするため）。'
   return { rules: { layers, text: r ? `${r.text}${note}` : note } }
 }
 const goalOf = (goalContract) => ({
@@ -401,10 +411,11 @@ export const phaseEvents = (L) => L.events.slice(L.phase_start ? L.phase_start.e
 export const targetLenses = (L) => L.lenses
 export const isTarget = (a) => !!a && !a.context
 export const lensesFor = (L) => targetLenses(L)
-// 規則は読み手に渡す形（段の手では対象で変わる使える層を含む）で入れる。段の手でなければ lens_rules と同じ値。
-export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: rulesFor(L).rules || null })).slice(0, 16)
+// 規則は unit の担当に渡す形で入れる（段の手でなければ lens_rules と同じ値）。段の手では手の使える層も入れる
+// （開いた問いの束の手引きは手の使える層で組むので、変われば読み直して束を捨てる）。
+export const lensSetVersion = (L, unit) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: rulesFor(L, unit).rules || null, ...(L.stage_hand ? { hand_layers: usableLayers(L) } : {}) })).slice(0, 16)
 // 単位の読みの版。ファイルの段の担当は context を参照として読むので、観点・規則に加えて context の中身が変われば読み直す。
-export const readVersion = (L) => sha(canon([lensSetVersion(L), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
+export const readVersion = (L, unit) => sha(canon([lensSetVersion(L, unit), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
 export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
 
 // ---------------- 持ち越し同期 ----------------
@@ -431,10 +442,9 @@ export function refresh(L, nextUnits) {
     cur.kind = u.kind || 'file'; cur.start = u.start; cur.end = u.end; cur.hash = u.hash; cur.bytes = u.bytes; cur.context = !!u.context
   }
   // 読みの版は context を写し終えた後に組む（前の context の hash で照らすと、context の変更を見逃す）。
-  const rver = readVersion(L)
   for (const cur of Object.values(L.assets)) {
     if (cur.context) continue
-    if (contentChanged.has(cur.id) || (cur.read && cur.read.lens_version !== rver)) {
+    if (contentChanged.has(cur.id) || (cur.read && cur.read.lens_version !== readVersion(L, cur))) {
       resetUnit(cur, L.cycle)
       changed = true
     }
@@ -526,7 +536,8 @@ export function findingFieldProblems(f, where, { obligationIds = null, requireOb
   if (requireObligation && obligationIds && !obligationIds.includes(f.obligation)) p.push(`${where}: obligation が義務の id でない: ${f.obligation}`)
   if (!CONFIDENCES.includes(f.confidence)) p.push(`${where}: confidence が不正`)
   if (!C.SEVERITIES.includes(f.severity)) p.push(`${where}: severity が不正`)
-  if (layers && !layers.includes(f.layer)) p.push(`${where}: layer が使える層（${layers.join('・')}）の外: ${f.layer}`)
+  if (layers && !layers.length) p.push(`${where}: この単位に付けてよい層が無いので findings を書けない（気づきは references に書く）`)
+  else if (layers && !layers.includes(f.layer)) p.push(`${where}: layer が使える層（${layers.join('・')}）の外: ${f.layer}`)
   p.push(...evidenceProblems(f, where))
   return p
 }
@@ -939,7 +950,7 @@ export function probeGuides(L) {
   const rulesText = rules ? ` 束の共通の規則: ${rules.text}` : ''
   const sh = L.stage_hand
   const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}${sh ? ` ${BASIS_ADD}${basisList(sh)}` : ''}`
-  const judge = (kind) => (sh ? ` ${BASIS_JUDGE[kind]}` : '')
+  const judge = (kind) => (sh ? ` 指摘が層を持たなければ、判定に付ける layer（${layerList}）はこの中から選ぶ。${BASIS_JUDGE[kind]}` : '')
   return {
     alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
     subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
@@ -1078,6 +1089,8 @@ function deriveFindings(L, facts, intents) {
   }
   const out = []
   const refs = []
+  // 層が使える層の外であることだけを理由に確定しなかった指摘の id。probe はこれを確定と数えて群に入れうる（applyProbeAnswer）。
+  const outsideIds = []
   const layers = usableLayers(L)
   // probe は答えを出し直せないので、使える層の外の層は拒まずに使わない。指摘が自分の層を持てばその層だけで決め、
   // 判定・confirm の層に下りるのは指摘の層が無い（静的な指摘）ときだけ。外の層を別の層に置き換えて確定させない。
@@ -1120,7 +1133,11 @@ function deriveFindings(L, facts, intents) {
     return '義務または層が未指定'
   }
   const strip = ({ outside_layers, ...x }) => x
-  const pushConfirmed = (x, f) => (x.obligation && x.layer && !onlyContext(f) ? out.push(strip(x)) : refs.push(ref(x, refReason(x, f))))
+  const pushConfirmed = (x, f) => {
+    if (x.obligation && x.layer && !onlyContext(f)) { out.push(strip(x)); return }
+    if (x.obligation && !onlyContext(f) && x.outside_layers.out.length) outsideIds.push(x.id)
+    refs.push(ref(x, refReason(x, f)))
+  }
   const pushUnverif = (x, f) => (onlyContext(f) || (!x.layer && x.outside_layers.out.length) ? refs.push(ref(x, refReason(x, f))) : out.push(strip(x)))
 
   for (const it of intents) {
@@ -1158,7 +1175,7 @@ function deriveFindings(L, facts, intents) {
   for (const f of facts.values()) {
     if (f.type === 'reference') refs.push(ref(f))
   }
-  return { list: out, references: refs }
+  return { list: out, references: refs, outside_ids: outsideIds }
 }
 
 export function needsGrouping(L, b = board(L)) {
@@ -1391,15 +1408,28 @@ export function applyProbeAnswer(L, answer, textOf, layerProblem = null, basisPr
   const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
   const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
   if (answer.groups) {
-    const gp = C.checkGroups(answer.groups, confirmedIds)
+    // probe は束の中の意図からしか群の鍵を作らない。前から確定していて持ち越した指摘は鍵に無いので、今回新しく確定した鍵だけを求める。
+    // その群は全体を束ねていないので採用せず、群の記録を変えない。新しい確定が 1 件以上あれば
+    // needsGrouping が真になり、次の next が全ての確定の鍵で群の束を開く（無ければ、前の群がそのまま全体を束ねているので開かない）。
+    const before = new Set(b.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id))
+    const carried = pending.stage_label !== K_GROUP && confirmedIds.some((id) => before.has(id))
+    const asked = carried ? confirmedIds.filter((id) => !before.has(id)) : confirmedIds
+    // 確定を数える probe のコードは使える層で絞らないので、層が使える層の外のためだけに確定しなかった指摘の鍵も群に入れる。拒むと next が同じ答えで落ち続けるので、
+    // 答えに在るそれらの鍵は実在する鍵として元の答えの形を照らし、取り込む群からは除く（除いて空になった群は落とす）。
+    const listed = new Set([...C.arr(answer.groups.groups).flatMap((g) => C.arr(g && g.keys)), ...C.arr(answer.groups.unassigned)])
+    const outside = new Set(after.findings.outside_ids.filter((id) => listed.has(id)))
+    const gp = C.checkGroups(answer.groups, [...asked, ...outside])
     if (gp.length) return { problems: gp }
-    // 使える層の外の群は取り込まず、その鍵は unassigned と同じに扱う（probe は出し直せないので答えを拒まない。群の問いも出し直さない）。
-    const usable = (answer.groups.groups || []).filter((g) => layers.includes(g.layer))
-    droppedGroups = (answer.groups.groups || []).filter((g) => !layers.includes(g.layer))
-    nextGroups = usable.map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
-    nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
-    nextGroupedSig = canon([...confirmedIds].sort())
-    nextGroupFailedSig = null
+    if (!carried) {
+      const groups = answer.groups.groups.map((g) => ({ ...g, keys: g.keys.filter((k) => !outside.has(k)) })).filter((g) => g.keys.length)
+      // 使える層の外の群は取り込まず、その鍵は unassigned と同じに扱う（probe は出し直せないので答えを拒まない。群の問いも出し直さない）。
+      const usable = groups.filter((g) => layers.includes(g.layer))
+      droppedGroups = groups.filter((g) => !layers.includes(g.layer))
+      nextGroups = usable.map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
+      nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
+      nextGroupedSig = canon([...confirmedIds].sort())
+      nextGroupFailedSig = null
+    }
   } else if (pending.stage_label === K_GROUP) {
     nextGroupFailedSig = canon([...confirmedIds].sort())
   }

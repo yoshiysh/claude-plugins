@@ -414,8 +414,9 @@ for (const [what, edit] of [
 
 // #594: 既存の生成物を渡さない run（仕様書がまだ無い）。手の対象に無い層は、束の規則にあっても読む役の層の候補に出さず、その層の指摘の提出を拒む。
 // 要求の段の手 2（束の規則が無い）・手 4（doc-lenses の goal・prd・spec）は goal・prd だけ、仕様の段の手 4 は spec の正しい引用を受ける。
-for (const [at, usable, layer, ok] of [['prd:2', ['goal', 'prd'], 'spec', false], ['prd:4', ['goal', 'prd'], 'spec', false], ['spec:4', ['goal', 'spec'], 'spec', true]]) {
-  test(`#594: 本物の audit で ${at} の読む役の層の候補は ${usable.join('・')}で、layer ${layer} の指摘の提出を${ok ? '受ける' : '拒む'}`, async (t) => {
+// goal の本文は context の単位にしかならないので、ファイルの段の担当には goal も出さない（全文レビューは goal の本文を位置に指せる）。
+for (const [at, unit, usable, layer, ok] of [['prd:2', ['prd'], ['goal', 'prd'], 'spec', false], ['prd:4', ['prd'], ['goal', 'prd'], 'spec', false], ['prd:4', ['prd'], ['goal', 'prd'], 'goal', false], ['spec:4', ['spec'], ['goal', 'spec'], 'spec', true]]) {
+  test(`#594: 本物の audit で ${at} のファイルの段の層の候補は ${unit.join('・')}、全文レビューは ${usable.join('・')}で、ファイルの段のlayer ${layer} の指摘の提出を${ok ? '受ける' : '拒む'}`, async (t) => {
     const s = docRun(t, { layers: false })
     const [stage, hand] = at.split(':')
     const { h } = walkDocs(s, stage, Number(hand))
@@ -430,11 +431,17 @@ for (const [at, usable, layer, ok] of [['prd:2', ['goal', 'prd'], 'spec', false]
       base.findings.push({ lens: seen.lens, claim: '記述が目標と食い違う', quote: seen.quote, obligation: task.obligations[0].id, confidence: 'high', severity: 'HIGH', layer, claim_kind: 'doc_mismatch', evidence_level: 2 })
       return base
     }
-    await driveAudit(s.state, { file: ({ task }) => { tasks.push(task); return withFinding(task) }, full_review: () => defaultFullReview() }, { out: s.dir, log, maxSteps: 4 })
+    const reviews = []
+    await driveAudit(s.state, { file: ({ task }) => { tasks.push(task); return withFinding(task) }, full_review: ({ inputs }) => { reviews.push(inputs.rules); return defaultFullReview() } }, { out: s.dir, log, maxSteps: 4 })
     assert.ok(tasks.length > 0, '読む役に届いていない')
     for (const task of tasks) {
-      assert.deepEqual(task.rules.layers, usable)
-      assert.match(task.rules.text, new RegExp(`この手で付けてよい層は ${usable.join('・')} だけ`))
+      assert.deepEqual(task.rules.layers, unit)
+      assert.match(task.rules.text, new RegExp(`この単位に付けてよい層は ${unit.join('・')} だけ`))
+    }
+    assert.ok(reviews.length > 0, '全文レビューに届いていない')
+    for (const x of reviews) {
+      assert.deepEqual(x.layers, usable)
+      assert.match(x.text, new RegExp(`この手で付けてよい層は ${usable.join('・')} だけ`))
     }
     const subs = log.filter((e) => e.opts && e.opts.phase === 'file').flatMap((e) => e.submits)
     assert.ok(subs.length > 0, 'ファイルの段の提出が無い')
