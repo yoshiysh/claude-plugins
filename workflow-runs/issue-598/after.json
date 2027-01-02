@@ -1,0 +1,1174 @@
+{
+  "off": {
+    "graphMode": "off",
+    "steps": [
+      {
+        "change": "initial",
+        "elapsedMs": 382.26,
+        "probeIntents": 2,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-billing.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.test.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/billing.rs",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/notify.py",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 5424,
+            "outputBytes": 521,
+            "retries": 0,
+            "agentMs": 60.3,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 3245,
+            "outputBytes": 530,
+            "retries": 0,
+            "agentMs": 34.21,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18386,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 27.6,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 11,
+            "inputBytes": 36145,
+            "outputBytes": 2746,
+            "retries": 0,
+            "agentMs": 207.75,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 1,
+            "tasks": 2,
+            "inputBytes": 27790,
+            "outputBytes": 502,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 5,
+          "tasks": 16,
+          "inputBytes": 90990,
+          "outputBytes": 4330,
+          "retries": 0,
+          "agentMs": 329.86,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "context_unrelated",
+        "elapsedMs": 253.62,
+        "probeIntents": 0,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-billing.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.test.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/billing.rs",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/notify.py",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18429,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 49.62,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 11,
+            "inputBytes": 36188,
+            "outputBytes": 2746,
+            "retries": 0,
+            "agentMs": 172.78,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 2,
+          "tasks": 12,
+          "inputBytes": 54617,
+          "outputBytes": 2777,
+          "retries": 0,
+          "agentMs": 222.4,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "context_related",
+        "elapsedMs": 246.36,
+        "probeIntents": 0,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-billing.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.test.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/auth.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/billing.rs",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/notify.py",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18484,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 17.27,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 11,
+            "inputBytes": 36243,
+            "outputBytes": 2746,
+            "retries": 0,
+            "agentMs": 192.64,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 2,
+          "tasks": 12,
+          "inputBytes": 54727,
+          "outputBytes": 2777,
+          "retries": 0,
+          "agentMs": 209.91,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "target_one",
+        "elapsedMs": 111.61,
+        "probeIntents": 0,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18527,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 14.98,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 15523,
+            "outputBytes": 284,
+            "retries": 0,
+            "agentMs": 73.21,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 2,
+          "tasks": 2,
+          "inputBytes": 34050,
+          "outputBytes": 315,
+          "retries": 0,
+          "agentMs": 88.19,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "no_change",
+        "elapsedMs": 8.22,
+        "probeIntents": 0,
+        "fileUnits": [],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 0,
+          "tasks": 0,
+          "inputBytes": 0,
+          "outputBytes": 0,
+          "retries": 0,
+          "agentMs": 0,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 0,
+          "cache": null,
+          "cost": null
+        }
+      }
+    ]
+  },
+  "on": {
+    "graphMode": "on",
+    "steps": [
+      {
+        "change": "initial",
+        "elapsedMs": 368.74,
+        "probeIntents": 6,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md"
+            ]
+          },
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-auth.md",
+            "context": [
+              "docs/context-auth.md"
+            ]
+          },
+          {
+            "id": "docs/spec-billing.md",
+            "context": [
+              "docs/context-billing.md"
+            ]
+          },
+          {
+            "id": "src/auth.test.ts",
+            "context": [
+              "docs/context-auth.md"
+            ]
+          },
+          {
+            "id": "src/auth.ts",
+            "context": [
+              "docs/context-auth.md"
+            ]
+          },
+          {
+            "id": "src/billing.rs",
+            "context": [
+              "docs/context-billing.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/notify.py",
+            "context": [
+              "docs/context-notify.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 5402,
+            "outputBytes": 521,
+            "retries": 0,
+            "agentMs": 30.99,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 3223,
+            "outputBytes": 530,
+            "retries": 0,
+            "agentMs": 28.31,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18356,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 20.02,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 11,
+            "inputBytes": 34086,
+            "outputBytes": 2746,
+            "retries": 0,
+            "agentMs": 220.91,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 1,
+            "tasks": 6,
+            "inputBytes": 36727,
+            "outputBytes": 1296,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 5,
+          "tasks": 20,
+          "inputBytes": 97794,
+          "outputBytes": 5124,
+          "retries": 0,
+          "agentMs": 300.23,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "context_unrelated",
+        "elapsedMs": 141.85,
+        "probeIntents": 0,
+        "fileUnits": [
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18399,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 16.94,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 4,
+            "inputBytes": 22405,
+            "outputBytes": 1092,
+            "retries": 0,
+            "agentMs": 56.56,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 2,
+          "tasks": 5,
+          "inputBytes": 40804,
+          "outputBytes": 1123,
+          "retries": 0,
+          "agentMs": 73.5,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "context_related",
+        "elapsedMs": 160.43,
+        "probeIntents": 0,
+        "fileUnits": [
+          {
+            "id": "docs/prd-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/README-auth.md",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "docs/spec-billing.md",
+            "context": [
+              "docs/context-billing.md"
+            ]
+          },
+          {
+            "id": "src/billing.rs",
+            "context": [
+              "docs/context-billing.md"
+            ]
+          },
+          {
+            "id": "src/log_a.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          },
+          {
+            "id": "src/log_b.ts",
+            "context": [
+              "docs/context-auth.md",
+              "docs/context-billing.md",
+              "docs/context-notify.md",
+              "docs/context-ops.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18454,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 15.16,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 6,
+            "inputBytes": 26299,
+            "outputBytes": 1518,
+            "retries": 0,
+            "agentMs": 63.28,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 2,
+          "tasks": 7,
+          "inputBytes": 44753,
+          "outputBytes": 1549,
+          "retries": 0,
+          "agentMs": 78.44,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "target_one",
+        "elapsedMs": 111.84,
+        "probeIntents": 1,
+        "fileUnits": [
+          {
+            "id": "docs/design-auth.md",
+            "context": [
+              "docs/context-auth.md"
+            ]
+          }
+        ],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 18497,
+            "outputBytes": 31,
+            "retries": 0,
+            "agentMs": 12.41,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 4834,
+            "outputBytes": 284,
+            "retries": 0,
+            "agentMs": 18.22,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 1,
+            "tasks": 1,
+            "inputBytes": 20929,
+            "outputBytes": 330,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 3,
+          "tasks": 3,
+          "inputBytes": 44260,
+          "outputBytes": 645,
+          "retries": 0,
+          "agentMs": 30.63,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 1,
+          "cache": null,
+          "cost": null
+        }
+      },
+      {
+        "change": "no_change",
+        "elapsedMs": 60.71,
+        "probeIntents": 0,
+        "fileUnits": [],
+        "stages": {
+          "plan": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "unit_verify": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "full_review": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "file": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          },
+          "probe": {
+            "launches": 0,
+            "tasks": 0,
+            "inputBytes": 0,
+            "outputBytes": 0,
+            "retries": 0,
+            "agentMs": 0,
+            "duplicateTasks": 0
+          }
+        },
+        "total": {
+          "launches": 0,
+          "tasks": 0,
+          "inputBytes": 0,
+          "outputBytes": 0,
+          "retries": 0,
+          "agentMs": 0,
+          "duplicateTasks": 0
+        },
+        "usage": {
+          "tokensKnown": 0,
+          "callsWithoutTokens": 0,
+          "cache": null,
+          "cost": null
+        }
+      }
+    ]
+  }
+}

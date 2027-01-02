@@ -11,8 +11,8 @@ import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   dropOpenGoalJudgments,
-  basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
-  locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
+  basisList, basisOf, contextUnits, contextUnitsFor, decide, frameUnitVersion, graphHintsFor, lensSetVersion, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
+  locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readDeps, refresh, rereadStale, setStatic, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, restoreRun, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, unitLayers, layersFor,
   closeTrace, openTrace, traceClaim, traceOf, traceRedrive, traceSubmit,
 } from './audit-core.mjs'
@@ -336,7 +336,7 @@ function syncGraphAndStatic(H, L) {
     }
   }
   setStatic(L, leads)
-  rereadWidened(L)
+  rereadStale(L)
 }
 
 // ---------------- init ----------------
@@ -654,7 +654,7 @@ function promoteWave(L, P) {
   P.workers = P.next.workers
   P.bundles = P.next.bundles
   P.taken = {}
-  P.contexts = {} // 単位ごとに渡した context の id（読みの記録に写し、後で増えたかを比べる）
+  P.contexts = {} // 単位ごとに渡した context の [id, hash] とグラフのヒントの指紋（読みの記録に写し、後で依る入力が変わったかを比べる）
   P.done_tasks = {}
   P.principle_reads = {} // 原則を読んだ記録は波ごと。前の波の読みで次の波の計画が原則を挙げられない
   P.claims = 0
@@ -762,8 +762,8 @@ function cmdClaim(o) {
         const tasks = todo.map((id) => {
           const a = L.assets[id]
           const unitContext = contextUnitsFor(L, id).map((c) => ({ id: c.id, path: c.path, file: c.file, start: c.start, end: c.end }))
-          P.contexts[id] = unitContext.map((c) => c.id)
-          const graphHints = C.arr(L.graph && L.graph.leads_by_path && L.graph.leads_by_path[a.path])
+          P.contexts[id] = readDeps(L, a)
+          const graphHints = graphHintsFor(L, a)
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
@@ -963,10 +963,11 @@ function acceptSubmit(H, L, P, w, result, taskId) {
         return false
       })
     }
-    const rver = readVersion(L, a)
-    const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
+    const lensVersion = lensSetVersion(L, a)
+    const deps = P.contexts[taskId]
+    const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, lensVersion, deps, L.rev])).slice(0, 8)}`
     a.state = 'seen'
-    a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen, context: P.contexts[taskId] }
+    a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: lensVersion, frame_version: frameUnitVersion(L, a), seen: result.seen, context: deps.context, hints: deps.hints }
     for (const f of factsOf(a, readId, result, lensesFor(L), !!L.stage_hand)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
     done.push(taskId)
     P.accepted += 1

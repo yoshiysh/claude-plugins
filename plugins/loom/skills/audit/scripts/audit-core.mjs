@@ -392,9 +392,9 @@ const FULL_REVIEW_RUN_FIELDS = ['state', 'attempts', 'read_id', 'reason', 'cause
 const frameFieldsOf = (L) => Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))
 const targetUnitsOf = (L) => Object.values(L.assets).filter((a) => isTarget(a))
 const byFirst = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)
-const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort(byFirst))).slice(0, 16)
+const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, frameUnitVersion(L, a)]).sort(byFirst))).slice(0, 16)
 export const saveFrame = (L, sig) => {
-  const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: readVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
+  const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: frameUnitVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
   const run = {
     agents_used: L.agents.length - L.phase_start.agents,
     cycles_used: L.cycle - L.round_start,
@@ -415,20 +415,21 @@ export function restoreRun(L, sig) {
   const saved = L.frames[L.phase]
   if (!saved || saved.sig !== sig) return false
   const r = saved.run
-  // 読みの版は観点に依るので、保存した欄を当ててから比べる。対象が同じなら、閉じていない計画もこのまま引き継ぐ。
+  // 単位の版は観点に依るので、保存した欄を当ててから比べる。対象が同じなら、閉じていない計画もこのまま引き継ぐ。
   const before = frameFieldsOf(L)
   Object.assign(L, structuredClone(saved.fields))
   const pure = r.units_sig === unitSetSig(L)
   if (!pure) Object.assign(L, before)
+  // 本文が同じ単位の状態を戻し、依る入力が変わった読みは rereadStale が未読に戻す。読みの無い単位（試行上限の開示など）は、単位の版が同じときだけ戻す。
   for (const a of targetUnitsOf(L)) {
     const u = r.units[a.id]
-    if (!u || u.hash !== a.hash || u.version !== readVersion(L, a)) continue
+    if (!u || u.hash !== a.hash || (!u.read && u.version !== frameUnitVersion(L, a))) continue
     for (const k of UNIT_RUN_FIELDS) a[k] = structuredClone(u[k])
   }
   if (L.full_review && r.full_review && L.full_review.sig === r.full_review.sig) {
     for (const k of FULL_REVIEW_RUN_FIELDS) L.full_review[k] = r.full_review[k]
   }
-  rereadWidened(L)
+  rereadStale(L)
   if (pure) {
     L.phase_start.agents = Math.max(0, L.agents.length - r.agents_used)
     L.round_start = L.cycle - r.cycles_used
@@ -468,8 +469,29 @@ export const lensesFor = (L) => targetLenses(L)
 // 規則は unit の担当に渡す形で入れる（段の手でなければ lens_rules と同じ値）。段の手では手の使える層も入れる
 // （開いた問いの束の手引きは手の使える層で組むので、変われば読み直して束を捨てる）。
 export const lensSetVersion = (L, unit) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: rulesFor(L, unit).rules || null, ...(L.stage_hand ? { hand_layers: usableLayers(L) } : {}) })).slice(0, 16)
-// 単位の読みの版。ファイルの段の担当は context を参照として読むので、観点・規則に加えて context の中身が変われば読み直す。
-export const readVersion = (L, unit) => sha(canon([lensSetVersion(L, unit), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
+// 段の枠の単位の版（対象の単位の集合の指紋に使う）。観点・規則と全ての context の中身で決まる。
+export const frameUnitVersion = (L, unit) => sha(canon([lensSetVersion(L, unit), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
+export const graphHintsFor = (L, unit) => C.arr(L.graph && L.graph.leads_by_path && L.graph.leads_by_path[unit.path])
+// 読みが依る入力: 担当に渡す context の中身とグラフのヒント。グラフ（L.graph）を同期した後の値で組む。
+export const readDeps = (L, unit) => ({
+  context: contextUnitsFor(L, unit.id).map((a) => [a.id, a.hash]),
+  hints: graphHintsFor(L, unit).map((h) => sha(h).slice(0, 16)),
+})
+// 観点・規則が変わったか、読んだ時に渡した context の中身が変わるか消えたか（読みの指摘はその本文を引きうる）、
+// 今渡す context に読んだ時に無かったものがあれば、読みは古い。渡さなくなっただけの context は読みを古くしない（読んだ入力の部分集合で足りる）。
+// ヒントが増えたことは、どれかの context の中身が読んだ時から変わったときだけ見る。ヒントだけの変化では読み直さない
+// （対象を直すたびに同じ値を共有する単位の DRY のヒントが変わり、多くの単位を読み直すことになるため）。
+export function readStale(L, a) {
+  if (!a.read) return false
+  if (a.read.lens_version !== lensSetVersion(L, a)) return true
+  const given = new Map(C.arr(a.read.context).map(([id, hash]) => [id, hash]))
+  if ([...given].some(([id, hash]) => !L.assets[id] || L.assets[id].hash !== hash)) return true
+  const now = readDeps(L, a)
+  if (now.context.some(([id]) => !given.has(id))) return true
+  if (a.read.frame_version === frameUnitVersion(L, a)) return false
+  const hints = new Set(C.arr(a.read.hints))
+  return now.hints.some((h) => !hints.has(h))
+}
 export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
 
 // ---------------- 持ち越し同期 ----------------
@@ -495,25 +517,21 @@ export function refresh(L, nextUnits) {
     cur.path = u.path; cur.file = u.file; cur.heading = u.heading || ''; cur.trail = u.trail || []
     cur.kind = u.kind || 'file'; cur.start = u.start; cur.end = u.end; cur.hash = u.hash; cur.bytes = u.bytes; cur.context = !!u.context
   }
-  // 読みの版は context を写し終えた後に組む（前の context の hash で照らすと、context の変更を見逃す）。
-  for (const cur of Object.values(L.assets)) {
+  for (const id of contentChanged) {
+    const cur = L.assets[id]
     if (cur.context) continue
-    if (contentChanged.has(cur.id) || (cur.read && cur.read.lens_version !== readVersion(L, cur))) {
-      resetUnit(cur, L.cycle)
-      changed = true
-    }
+    resetUnit(cur, L.cycle)
+    changed = true
   }
   if (changed) reopenRound(L)
   return changed
 }
-// 渡した context（a.read.context）に無い単位が今の context に加わった読みを未読に戻す。グラフを更新した後に呼ぶ。
-// 読みの版は全 context の中身だけを見るので、絞り込みが緩んだこと（--graph off・近傍の増加・フォールバック）はここで拾う。
-export function rereadWidened(L) {
+// 依る入力が変わった読み（readStale）を未読に戻す。context の絞り込みとヒントはグラフで決まるので、グラフを更新した後に呼ぶ
+// （refresh の時点の L.graph は前の版）。絞り込みの緩み（--graph off・近傍の増加・フォールバック）と、渡す context の中身の変更を拾う。
+export function rereadStale(L) {
   let changed = false
   for (const a of Object.values(L.assets)) {
-    if (!isTarget(a) || !a.read) continue
-    const given = new Set(a.read.context)
-    if (contextUnitsFor(L, a.id).every((c) => given.has(c.id))) continue
+    if (!isTarget(a) || !readStale(L, a)) continue
     resetUnit(a, L.cycle)
     changed = true
   }
@@ -960,7 +978,10 @@ export function syncFullReview(L) {
   const sig = sha(canon({ goal: L.goal.version, rules: rulesFor(L).rules || null, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
   if (!scope.read.length) { L.full_review = null; return }
   if (!L.full_review || L.full_review.sig !== sig) {
+    const reopened = !!L.full_review
     L.full_review = { state: 'open', sig, read: scope.read, unread: scope.unread, attempts: 0, read_id: null, reason: null, cause: null }
+    // 参照だけが変わると単位の読みは残るので、開き直した全文レビューの指摘を問わない束を、ここで捨てる。
+    if (reopened) reopenRound(L)
   } else {
     L.full_review.unread = scope.unread
   }
@@ -1835,6 +1856,14 @@ export function traceOf(L) {
 
 // 台帳の固有の欄の照合。
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
+const isStrs = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+// 単位の読みが依る入力の形（readStale が読む欄）。id だけの context の読みは依る入力を照らせないので拒む。
+const readProblems = (where, r) => (r === null || r === undefined ? [] : [
+  ...(!isObj(r) ? [`${where}: read が object でない`] : []),
+  ...(isObj(r) && !['lens_version', 'frame_version'].every((k) => typeof r[k] === 'string') ? [`${where}: read に lens_version・frame_version が無い`] : []),
+  ...(isObj(r) && !(Array.isArray(r.context) && r.context.every((c) => isStrs(c) && c.length === 2)) ? [`${where}: read.context が [id, hash] の配列でない`] : []),
+  ...(isObj(r) && !isStrs(r.hints) ? [`${where}: read.hints が文字列の配列でない`] : []),
+])
 export function ledgerProblems(L) {
   const p = []
   if (typeof L.repo !== 'string') p.push('repo が文字列でない')
@@ -1843,8 +1872,14 @@ export function ledgerProblems(L) {
   }
   if (!isObj(L.goal) || typeof L.goal.version !== 'string' || !Array.isArray(L.goal.items)) p.push('goal が { version, items, ... } でない')
   if (!isObj(L.assets)) p.push('assets が object でない')
+  else for (const [id, a] of Object.entries(L.assets)) p.push(...readProblems(`assets.${id}`, isObj(a) ? a.read : undefined))
   if (!isObj(L.frames)) p.push('frames が object でない')
-  else for (const [k, f] of Object.entries(L.frames)) if (!isObj(f) || !isObj(f.run)) p.push(`frames.${k} に run が無い`)
+  else {
+    for (const [k, f] of Object.entries(L.frames)) {
+      if (!isObj(f) || !isObj(f.run)) { p.push(`frames.${k} に run が無い`); continue }
+      for (const [id, u] of Object.entries(isObj(f.run.units) ? f.run.units : {})) p.push(...readProblems(`frames.${k}.units.${id}`, isObj(u) ? u.read : undefined))
+    }
+  }
   if (!isObj(L.probe) || !Array.isArray(L.probe.imported)) p.push('probe が { imported, ... } でない')
   if (!isObj(L.phase_start) || !Number.isInteger(L.phase_start.cycle)) p.push('phase_start が不正')
   if (L.pending && !isObj(L.pending.trace)) p.push('開いた呼び出しに trace が無い')

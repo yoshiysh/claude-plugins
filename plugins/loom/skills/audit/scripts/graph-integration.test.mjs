@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { graphLeadsFromScan } from './audit-core.mjs'
 import { cli, defaultFile, setup } from './test-harness.mjs'
@@ -195,6 +195,98 @@ test('G6: 同じ段で渡す context が増えた単位だけを読み直し、�
   assert.deepEqual((await readFiles(s)).context, { 'src/other.ts': all })
   assert.equal(reframe('--graph', 'on').code, 0)
   assert.deepEqual((await readFiles(s)).tasks, [])
+})
+
+// #598: 読みは渡した context とヒントに依る。依る入力が同じ読みは参照が変わっても持ち越し、全文レビューは全ての参照で読み直す。
+const OPS = '## 運用\n監視の手順。\n'
+const BILL = '// SP-BILL-01\nexport function bill(n: number) { return n; }\n'
+const rereadCase = (t, args = []) => start(t, { files: { 'src/auth.ts': AUTH, 'src/bill.ts': BILL }, contexts: { 'docs/auth.md': AUTH_SPEC, 'docs/billing.md': BILLING, 'docs/ops.md': OPS }, phase: 'impl', args })
+const append = (s, rel, text) => writeFileSync(s.contextPaths.find((p) => p.endsWith(rel)), `${{ 'docs/auth.md': AUTH_SPEC, 'docs/billing.md': BILLING, 'docs/ops.md': OPS }[rel]}${text}`)
+const firstStep = (r) => r.steps[0] && r.steps[0].next.step
+
+test('#598: 参照の中身が変わっても、その参照を渡していない単位の読みは持ち越し、全文レビューは読み直す', async (t) => {
+  const s = rereadCase(t)
+  assert.deepEqual((await readFiles(s)).context, { 'src/auth.ts': ['docs/auth.md'], 'src/bill.ts': ['docs/billing.md'] })
+
+  // どの単位の近傍にも無い参照: 単位は読み直さず、全文レビューだけを流し直す。
+  append(s, 'docs/ops.md', '補足。\n')
+  const r1 = await readFiles(s)
+  assert.deepEqual(r1.tasks, [])
+  assert.equal(firstStep(r1), 'full_review')
+
+  // 課金の単位に渡した参照: その単位だけを読み直す。
+  append(s, 'docs/billing.md', '補足。\n')
+  const r2 = await readFiles(s)
+  assert.deepEqual(r2.context, { 'src/bill.ts': ['docs/billing.md'] })
+  assert.equal(firstStep(r2), 'full_review')
+  assert.deepEqual((await readFiles(s)).tasks, [])
+})
+
+test('#598: 持ち越した読みの指摘と、参照の変更で読み直した全文レビューの指摘は、どちらも次の問いの束に入る', async (t) => {
+  const s = rereadCase(t)
+  const quote = 'export function verify_token(d: number) { return d <= 30; }'
+  const found = (task) => {
+    const base = defaultFile(task)
+    if (task.unit.path !== 'src/auth.ts') return base
+    base.seen[0].answer = 'found'
+    base.findings.push({ lens: base.seen[0].lens, claim: '期限の上限が仕様にない 30 に固定されている', quote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'behavior', evidence_level: 2 })
+    return base
+  }
+  // 同じ位置の指摘は 1 つの問いに束ねるので、束の事実で確かめる。
+  const claims = (q) => q.facts.filter((f) => f.type === 'finding' && f.origin !== 'static').map((f) => f.claim).sort()
+  const r1 = await s.drive({ file: ({ task }) => found(task) })
+  const q1 = readContract(s.state, KIND.PROBE_QUERY, { file: r1.probe.query_file })
+  assert.ok(claims(q1).includes('期限の上限が仕様にない 30 に固定されている'), JSON.stringify(claims(q1)))
+
+  append(s, 'docs/ops.md', '補足。\n')
+  const full = { claim: '監視の手順が認証の期限に触れていない', locations: [{ unit: 'src/auth.ts', quote }], obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'behavior', evidence_level: 2 }
+  const tasks = []
+  const r2 = await s.drive({ full_review: () => ({ findings: [full], references: [] }), file: ({ task }) => { tasks.push(task); return found(task) } })
+  assert.deepEqual(tasks, [])
+  const q2 = readContract(s.state, KIND.PROBE_QUERY, { file: r2.probe.query_file })
+  assert.deepEqual(claims(q2), ['期限の上限が仕様にない 30 に固定されている', '監視の手順が認証の期限に触れていない'])
+})
+
+test('#598: 渡した context を id だけで持つ前の形の読みは、依る入力を照らせないので next が終了状態 2 で拒む', async (t) => {
+  const s = rereadCase(t)
+  await readFiles(s)
+  const file = path.join(s.state, 'audit', 'ledger.json')
+  const L = JSON.parse(readFileSync(file, 'utf8'))
+  const a = L.assets['src/auth.ts']
+  a.read.context = a.read.context.map(([id]) => id)
+  writeFileSync(file, JSON.stringify(L))
+  const r = cli('next', '--state', s.state)
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.match(r.error, /assets\.src\/auth\.ts: read\.context が \[id, hash\] の配列でない/)
+})
+
+test('#598: --graph off では全ての単位に全ての参照を渡すので、どの参照が変わっても全ての単位を読み直す', async (t) => {
+  const s = rereadCase(t, ['--graph', 'off'])
+  await readFiles(s)
+  append(s, 'docs/ops.md', '補足。\n')
+  assert.deepEqual(Object.keys((await readFiles(s)).context).sort(), ['src/auth.ts', 'src/bill.ts'])
+})
+
+test('#598: 読んだ時に渡した参照が外れた単位は読み直し、渡していない単位の読みは持ち越す', async (t) => {
+  const s = rereadCase(t)
+  await readFiles(s)
+  const r = cli('reframe', '--state', s.state, '--phase', 'impl', ...s.targetPaths.flatMap((p) => ['--target', p]), ...s.contextPaths.filter((p) => !p.endsWith('docs/billing.md')).flatMap((p) => ['--context', p]))
+  assert.deepEqual([r.code, r.kept], [0, true], JSON.stringify(r))
+  assert.deepEqual(Object.keys((await readFiles(s)).context), ['src/bill.ts'])
+})
+
+test('#598: 参照の中身が変わり、渡す参照が同じでもグラフのヒントが増えた単位は読み直す', async (t) => {
+  // 参照のコードに同じ数値の関数が足されると、近傍でない単位にも DRY のヒントが付く。
+  const AUTH_3600 = '// SP-AUTH-01\nexport function verify_token(d: number) { return d <= 3600; }\n'
+  const LIB = 'export function lib() { return 1; }\n'
+  const s = start(t, { files: { 'src/auth.ts': AUTH_3600, 'src/bill.ts': BILL }, contexts: { 'docs/auth.md': AUTH_SPEC, 'docs/billing.md': BILLING, 'src/lib.ts': LIB } })
+  const first = await readFiles(s)
+  assert.deepEqual(first.context['src/auth.ts'], ['docs/auth.md'])
+  writeFileSync(s.contextPaths.find((p) => p.endsWith('src/lib.ts')), `${LIB}export function limit() { return 3600; }\nexport function window() { return 3600; }\n`)
+  const r = await readFiles(s)
+  assert.deepEqual(r.context['src/auth.ts'], ['docs/auth.md'])
+  assert.ok(r.hints['src/auth.ts'].length > first.hints['src/auth.ts'].length, JSON.stringify(r.hints))
+  assert.equal('src/bill.ts' in r.context, false, JSON.stringify(r.context))
 })
 
 test('G6: context の重ならない単位を束ねても、担当が読みうる量は線を超えない', async (t) => {
