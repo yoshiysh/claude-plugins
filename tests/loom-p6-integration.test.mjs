@@ -4,7 +4,6 @@
 // writer の応答（更新した本文と meta）と audit・verify の記録は固定の値を置く。loom の手は loom-cli の next と record-hand で縦に回す。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -14,6 +13,7 @@ import { DOC_KEYS, designFilesOf } from './helpers/doc-design.mjs'
 import { runDesign, runDraft as writeDraft } from './helpers/doc-stage-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 const run = (argv) => loomMain(argv)
 const ok = (r) => {
@@ -25,7 +25,6 @@ const putJson = (dir, name, data) => {
   writeFileSync(path.join(dir, name), JSON.stringify(data, null, 1))
   return path.join(dir, name)
 }
-const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const cite = [{ source: 'request', quote: 'twice を直す' }]
 const REPRO = { id: 'AC1', text: 'twice(2) が 4 を返す', cites: cite, kind: 'repro', symptom: { text: 'twice(2) が 5 を返す', cites: cite } }
 const OLD = {

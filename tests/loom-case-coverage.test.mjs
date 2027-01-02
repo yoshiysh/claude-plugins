@@ -10,8 +10,7 @@
 // 6. 場合の行は id・条件・結果・完全な ID の根拠を同じ行に持つ（RS-0040 で RS-004 を満たさない。別の場合の条件や結果との組み合わせを拒む。同じ結果は許す）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
@@ -22,6 +21,7 @@ import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.m
 import { goalRows } from './helpers/goal-rows.mjs'
 import { isComputed } from './helpers/test-design.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -426,7 +426,6 @@ for (const [name, i, line, expected] of [
 // 実施済み 0 件・改訂後の旧版を区別する。対象なしを合格にしない。照合は #459 の caseCoverageFor のままで、記録は数えた結果だけを持つ。
 // 期待値は tests/fixtures/loom-case-coverage-records.json（この節のテストが同じ流れで書いた記録を正規化したもの）。連携側はこの fixture で照合を試す。
 const FIXTURE = new URL('./fixtures/loom-case-coverage-records.json', import.meta.url)
-const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const ALL_EXCLUDED = {
   cases: [],
   excluded: [
@@ -480,7 +479,7 @@ test('#596-1: 未指定（--cases 無し）の記録は no_manifest で合格に
   checkFixture('no_manifest', s, rec)
 })
 
-test('#596-2: 空の manifest は init が拒み、全件除外の manifest は受けて all_excluded（対象なし）で合格にせず、除外の理由を記録から戻せる', (t) => {
+test('#596-2: 空の manifest は init が拒み、全件除外の manifest は受けて all_excluded で合格にせず、除外の理由を記録から戻せる', (t) => {
   const empty = initWith(t, { cases: [], excluded: [] })
   assert.equal(empty.code, 2, JSON.stringify(empty))
   assert.match(empty.output.error, /依頼文の節が場合にも対象外にも無い/)
@@ -492,9 +491,16 @@ test('#596-2: 空の manifest は init が拒み、全件除外の manifest は�
   assert.deepEqual(rec.case_coverage.excluded, ALL_EXCLUDED.excluded)
   assert.match(rec.case_coverage.manifest.digest, /^[0-9a-f]{16}$/)
   const end = driveUntil(s, (n) => n.action !== 'hand')
-  assert.ok(end.report.disclosures.some((d) => d.startsWith('場合の照合（case_coverage）は対象なし')), JSON.stringify(end.report.disclosures))
+  assert.ok(end.report.disclosures.some((d) => d.startsWith('場合の照合（case_coverage）は全件除外')), JSON.stringify(end.report.disclosures))
   checkFixture('all_excluded', s, rec)
 })
+
+// 報告の開示の元になる notes に、どの確定で何が欠けていたかを残す。
+const assertMissingNote = (s, h, file) => {
+  const { notes } = readContract(s.state, KIND.LOOM_STATUS)
+  const want = `段 ${h.stage}（入り ${h.entry}・周 ${h.round}）の手 ${h.hand} の場合の照合（case_coverage）は、確定した時点で対象か照らす先の一部が無かった: ${file}`
+  assert.ok(notes.includes(want), JSON.stringify(notes))
+}
 
 test('#596-3: 段の層の対象が 1 つも無ければ no_targets、一部が無ければ missing_targets で、どちらも合格にしない', (t) => {
   const a = setup(t)
@@ -517,6 +523,7 @@ test('#596-3: 段の層の対象が 1 つも無ければ no_targets、一部が�
   // 残ったファイルが全ての場合を持つので指摘は 0 件だが、対象の一部が無いので合格にしない。
   assert.deepEqual([part.findings.length, part.case_coverage.state, part.case_coverage.passed], [0, 'missing_targets', false])
   assert.deepEqual(part.case_coverage.targets.filter((x) => x.role === 'target').map((x) => [x.path, x.sha256 === null]), [[b.prd, false], [extra, true]])
+  assertMissingNote(b, hb, extra)
   checkFixture('missing_targets', b, part)
 
   // 照らす先（PRD）のファイルの一部が無い: 残った PRD と仕様が全ての場合を持っても合格にしない。
@@ -527,6 +534,7 @@ test('#596-3: 段の層の対象が 1 つも無ければ no_targets、一部が�
   const basis = caseRecordOf(c, 'spec', 2)
   assert.deepEqual([basis.findings.length, basis.case_coverage.state, basis.case_coverage.passed], [0, 'missing_targets', false], JSON.stringify(basis))
   assert.deepEqual(basis.case_coverage.targets.filter((x) => x.role === 'basis').map((x) => [x.path, x.sha256 === null]), [[c.prd, false], [c.prdExtra, true]])
+  assertMissingNote(c, hc, c.prdExtra)
   checkFixture('missing_basis', c, basis)
 })
 

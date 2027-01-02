@@ -371,7 +371,7 @@ function stageCaseFindings(L, stateDir, stage, hand) {
 
 // 場合の照合の実施の記録（#596）。指摘の記録（LOOM_FINDINGS）に載せ、標準出力を失っても記録だけで、未指定・全件除外・対象なし・
 // 対象の一部欠落・照合済み（指摘の有無）と、照らした入力と対象の版を読めるようにする。照合そのものは caseCoverageFindings（#459）で、ここでは数えるだけ。
-// 合格（passed）と読めるのは、場合を 1 件以上照らし、段の層の対象が全て在り、指摘が 0 件のときだけ。旧版かは、記録の sha256 と今のファイルを照らして読む。
+// 合格（passed）と読めるのは、場合を 1 件以上照らし、段の層の対象と照らす先のファイルが全て在り、指摘が 0 件のときだけ。旧版かは、記録の sha256 と今のファイルを照らして読む。
 // 状態の一覧と記録の形の正本は ledger の contracts.mjs の CASE_COVERAGE_RECORD_STATES・FINDINGS_SCHEMA。
 function caseCoverageRecord(L, result, versions) {
   const manifest = L.cases || null
@@ -1844,8 +1844,8 @@ function recordHandIn(H, o, stateDir, single = null) {
         // 場合を照らしていない・対象が欠けた run の指摘 0 件を、場合の検査済みとして扱わず、報告に開示する。
         const note = {
           no_manifest: '場合の照合（case_coverage）は未検査: init に --cases（依頼文を覆う場合の manifest）が無い。指摘 0 件は分岐の網羅を意味しない',
-          all_excluded: '場合の照合（case_coverage）は対象なし: --cases の manifest が依頼文の全ての節を対象外にした。指摘 0 件は分岐の網羅を意味しない',
-          missing_targets: `段 ${stage} の手 ${hand} の場合の照合（case_coverage）は対象か照らす先の一部が無い: ${caseRecord.targets.filter((t) => !t.sha256).map((t) => t.path).join('、')}`,
+          all_excluded: '場合の照合（case_coverage）は全件除外: --cases の manifest が依頼文の全ての節を対象外にした。指摘 0 件は分岐の網羅を意味しない',
+          missing_targets: `段 ${stage}（入り ${entry}・周 ${round}）の手 ${hand} の場合の照合（case_coverage）は、確定した時点で対象か照らす先の一部が無かった: ${caseRecord.targets.filter((t) => !t.sha256).map((t) => t.path).join('、')}`,
         }[caseRecord.state]
         if (note && !L.notes.includes(note)) L.notes.push(note)
       } else {
