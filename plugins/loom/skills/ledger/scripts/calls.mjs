@@ -174,7 +174,7 @@ const needArgv = (argv, keys) => {
 const frameStage = (S, v) => (typeof v === 'string' && v ? v : S.owner)
 const frameRecord = (record, P, rows, o) => { if (record) record(P.call_id, rows, o) }
 
-// 返り値から読むのは起動の記録（agents）と tokens だけ（役の出力は submit で台帳に入っている）。
+// 枠が返り値から読むのは起動の記録（agents）と tokens だけ（役の出力は submit で台帳に入っている）。callId などほかの欄の照合は validateResult が持つ。
 export function ingest(S, { call, resultFile }, hooks, record = null) {
   const { validate, progressOf, promote, closeWave, derive } = hooks || {}
   needFn(promote, 'ingest の promote')

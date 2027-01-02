@@ -490,18 +490,14 @@ function cmdNext(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    // 目標の版や対象の照合より前に返す。後に置くと、呼び出し中にそれらが変わったとき、閉じる args を得られない。
+    if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が監査の初期化時から変わった（先に reframe を実行する）')
     const { units, missing } = currentAssets(H, L)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
     refresh(L, units)
     syncGraphAndStatic(H, L)
     syncFullReview(L)
-
-    // 開いた呼び出しがあれば冪等に同じ args を返す。
-    if (L.pending) {
-      H.save(L, { derive: deriveBoard })
-      return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
-    }
 
     // blocked(failure) からの再開なら環境の失敗の試行を戻す。
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
@@ -726,7 +722,11 @@ function cmdClaim(o) {
   return H.claim(o, {
     validate,
     take: (L, P, { at, w }) => {
-      if (at === 'old') return { ok: true, done: true }
+      // 返り値を失って流し直した Workflow が、記録済みの波を順に辿れるようにする。
+      if (at === 'old') {
+        const { id, workers } = P.launched[P.launched.findIndex((x) => String(x.id) === o.wave) + 1]
+        return { ok: true, done: true, next_wave: { id, rows: workers } }
+      }
       if (at === 'next') promoteWave(L, P)
       const d = advance(L)
       if (d.step !== P.step) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }

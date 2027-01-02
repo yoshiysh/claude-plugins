@@ -3,7 +3,7 @@
 // 期待値は「1 回目の手 4 の終わりに台帳から写した値」と比べる（数値を書き込まない）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LAYER_IDS, readContract } from '../../ledger/scripts/api.mjs'
@@ -447,3 +447,180 @@ test('往復で引き継いだ起動数の上限は、config --max-agents-total 
   const again = cli('next', '--state', h.s.state)
   assert.equal(again.stop, 'limit', `上げた上限まで使った後に limit で止まらない: ${JSON.stringify(again)}`)
 })
+
+// ---------------- 開いた呼び出しを閉じる ----------------
+const LOST = () => { throw new Error('返らない') }
+// next の args を流して ingest まで済ませる。
+async function runCall(s, n, name, handlers = {}) {
+  const res = await runWorkflow(n.args, fakeAgent(handlers))
+  return { res, g: cli('ingest', '--state', s.state, '--call', n.call_id, '--result', writeResult(s, name, res)) }
+}
+for (const [label, lost, waves] of [['第 2 波', 'unit_verify', 2], ['第 3 波', 'full_review', 3]]) {
+  test(`${label}まで取られた後に Workflow の返り値を失っても、next の args を流し直せば記録済みの波を辿って閉じられる`, async (t) => {
+    const s = setup(t)
+    const n = cli('next', '--state', s.state)
+    await runWorkflow(n.args, fakeAgent({ [lost]: LOST }))
+    const P = ledger(s).pending
+    assert.deepEqual([P.launched.length, P.step, P.claims], [waves, lost, 1], `前提: ${label}が取られていない`)
+
+    const again = cli('next', '--state', s.state)
+    assert.deepEqual([again.call_id, again.args], [n.call_id, n.args])
+    const { res, g } = await runCall(s, again, 'rerun.json')
+    assert.equal(g.code, 0, JSON.stringify(g))
+    assert.deepEqual([...new Set(res.agents.map((a) => a.wave))].slice(0, waves), P.launched.map((w) => w.id), '記録済みの波を順に辿っていない')
+    assert.equal(ledger(s).pending, null, '呼び出しが閉じない')
+  })
+}
+
+for (const [label, change] of [
+  ['目標の版が変わって', (h) => { h.s.putGoal(validGoalContract({ version: 'goal-v2' })); return h.s.targetPaths }],
+  ['対象のファイルが消えて', (h) => { rmSync(h.s.targetPaths[1]); return [h.s.targetPaths[0]] }],
+]) {
+  test(`呼び出しが開いたまま${label}も、next は台帳を変えずに同じ args を返し、閉じた後に reframe できる`, async (t) => {
+    const h = handRun(t, { files: TWO_FILES })
+    const n1 = cli('next', '--state', h.s.state)
+    assert.ok(n1.call_id, `前提: 呼び出しが開かない: ${JSON.stringify(n1)}`)
+    const left = change(h)
+    const before = raw(h.s)
+
+    const n2 = cli('next', '--state', h.s.state)
+    assert.equal(n2.code, 0, JSON.stringify(n2))
+    assert.deepEqual([n2.call_id, n2.args], [n1.call_id, n1.args])
+    assert.deepEqual(raw(h.s), before, '開いた呼び出しを返す next が台帳か phase.json を変えた')
+    const { res, g } = await runCall(h.s, n2, 'changed.json')
+    assert.equal(g.code, 0, JSON.stringify(g))
+    assert.deepEqual([...new Set(res.agents.map((a) => a.stage))], ['plan', 'unit_verify', 'full_review', 'file'], '変更の後に段を最後まで流せない')
+    assert.equal(ledger(h.s).pending, null)
+
+    const hand = { ...h.h4(), targets: handLayers({ goal: [GOAL_REL], prd: left }) }
+    const rf = h.reframe('prd-h4', hand, left)
+    assert.equal(rf.code, 0, JSON.stringify(rf))
+  })
+}
+
+// ---------------- 閉じていない計画・環境の失敗の往復 ----------------
+const BAD_VERIFY = { unit_verify: () => '{"bad":1}' }
+for (const changed of [false, true]) {
+  test(`観点の検証の試行上限で止まった後の往復は、${changed ? '対象の本文が変われば計画し直す' : '対象が同じなら計画と試行を保ち、役を起動せずに同じ問いへ戻る'}`, async (t) => {
+    const h = handRun(t)
+    const first = await h.s.drive(BAD_VERIFY, { maxSteps: 12, onProbe: () => null })
+    assert.equal(first.stop && first.stop.stop, 'needs_input', `前提: 検証の試行上限で止まらない: ${JSON.stringify(first.stop)}`)
+    assert.deepEqual(first.stop.questions.map((q) => q.id), ['attempts:unit_verify'])
+    const L1 = ledger(h.s)
+
+    await h.roundTrip({ beforeBack: () => { if (changed) writeFileSync(h.s.targetPaths[0], `${PRD_TEXT}終了状態は標準出力に書かない。\n`) } })
+    const back = ledger(h.s)
+    const n = cli('next', '--state', h.s.state)
+    if (changed) {
+      assert.equal(n.step, 'plan', JSON.stringify(n))
+      return
+    }
+    assert.deepEqual([back.plan, back.plan_attempts, back.plan_verdicts], [L1.plan, L1.plan_attempts, L1.plan_verdicts], '計画か試行を引き継がない')
+    assert.deepEqual([n.stop, n.reasons, n.questions], [first.stop.stop, first.stop.reasons, first.stop.questions], `同じ問いに戻らない: ${JSON.stringify(n)}`)
+    assert.equal(ledger(h.s).agents.length, back.agents.length, '役を起動し直した')
+  })
+}
+
+// 1 単位 1 束にし、prd.md（と prd3.md）だけを受理して prd2.md を環境の失敗の上限で失う。全文レビューも返らない。
+// 1 波目の prd2.md の役は担当を取る前に落とす（取ってから落とすと、他の役が提出した波なので環境の失敗に数えられない）。
+async function lostRun(t, files) {
+  // 上限 200 バイト（context_tokens / 2）は、対象を分けずに収め、context の goal の本文で使い切るので、1 単位ずつの束になる。
+  const roles = putFile(setup(t, { init: false }).d, 'roles.json', JSON.stringify({ file_reader: { context_tokens: 400 } }))
+  const h = handRun(t, { files, init: ['--roles', roles] })
+  const lostRow = `file_reader-W${Object.keys(files).indexOf('prd2.md') + 1}`
+  let fileWave = true
+  const first = await h.s.drive({
+    launch: ({ phase, label }) => {
+      if (phase === 'full_review') LOST()
+      if (phase === 'file' && fileWave && label === lostRow) { fileWave = false; LOST() }
+      return null
+    },
+    file: ({ task }) => (task.unit.path === 'prd2.md' ? LOST() : defaultFile(task)),
+  }, { maxSteps: 12, onProbe: () => null })
+  assert.deepEqual([first.stop && first.stop.stop, first.stop && first.stop.cause], ['blocked', 'failure'], `前提: 環境の失敗で止まらない: ${JSON.stringify(first.stop || first.probe)}`)
+  const L = ledger(h.s)
+  assert.deepEqual(Object.fromEntries(targetUnits(L).map((a) => [a.path, a.state])), Object.fromEntries(Object.keys(files).map((f) => [f, f === 'prd2.md' ? 'disclosed' : 'seen'])), '前提: prd2.md だけが失われた形でない')
+  assert.deepEqual([L.full_review.state, L.full_review.cause], ['failed', 'lost'], '前提: 全文レビューが失われていない')
+  return h
+}
+const readAgain = async (h) => {
+  const tasks = []
+  const stages = []
+  await h.s.drive({
+    full_review: () => { stages.push('full_review'); return { findings: [], references: [] } },
+    file: ({ task }) => { tasks.push(task.unit.path); return defaultFile(task) },
+  }, { maxSteps: 12, onProbe: () => null })
+  return { tasks: [...new Set(tasks)].sort(), stages }
+}
+test('環境の失敗で止まった後の往復では、対象が同じなら、失われた単位と全文レビューだけを流し直す', async (t) => {
+  const h = await lostRun(t, TWO_FILES)
+  await h.roundTrip()
+  const { tasks, stages } = await readAgain(h)
+  assert.deepEqual(tasks, ['prd2.md'], '失われた単位だけを読み直していない')
+  assert.deepEqual(stages, ['full_review'], '失われた全文レビューを開き直さない')
+  const L = ledger(h.s)
+  assert.ok(targetUnits(L).every((a) => a.state === 'seen'), '読めていない単位が残る')
+  assert.equal(L.full_review.state, 'read')
+})
+
+test('環境の失敗で止まった後の往復の間に別の単位が変わっても、失われた単位を読み直す', async (t) => {
+  const h = await lostRun(t, { ...TWO_FILES, 'prd3.md': '# 要求3\n\n出力は標準出力に 1 行で書く。\n' })
+  await h.roundTrip({ beforeBack: () => writeFileSync(h.s.targetPaths[2], '# 要求3\n\n出力は標準出力に 2 行で書く。\n') })
+  assert.equal(runState(h.s).units['prd.md'].state, 'seen', '前提: 変わらない単位の読みが残っていない')
+  const { tasks } = await readAgain(h)
+  assert.deepEqual(tasks, ['prd2.md', 'prd3.md'], '失われた単位と変わった単位だけを読んでいない')
+  assert.ok(targetUnits(ledger(h.s)).every((a) => a.state === 'seen'), '読めていない単位が残る')
+})
+
+test('進みの無い呼び出しの連続数は往復で引き継ぎ、戻った後にもう 1 回続けば環境の失敗で止まる', async (t) => {
+  const h = handRun(t)
+  const lostCall = async (name) => {
+    const n = cli('next', '--state', h.s.state)
+    assert.equal(n.step, 'plan', `前提: 計画の呼び出しが開かない: ${JSON.stringify(n)}`)
+    const { g } = await runCall(h.s, n, name, { launch: LOST })
+    assert.equal(g.code, 0, JSON.stringify(g))
+  }
+  await lostCall('lost1.json')
+  const L1 = ledger(h.s)
+  assert.deepEqual([L1.fail_streak, L1.stopped], [1, null], '前提: 進みの無い呼び出しが 1 回で、停止はまだ無い形でない')
+
+  await h.roundTrip({ beforeBack: () => assert.equal(ledger(h.s).fail_streak, 0, '前提: 手 2 の連続数が 0 でない（引き継ぎと区別できない）') })
+  await lostCall('lost2.json')
+  const n = cli('next', '--state', h.s.state)
+  assert.deepEqual([n.stop, n.cause], ['blocked', 'failure'], `連続 2 回で止まらない: ${JSON.stringify(n)}`)
+})
+
+test('complete の後に往復した手は、next が complete を返し直すまで write-findings を拒む', async (t) => {
+  const h = handRun(t)
+  const write = () => cli('write-findings', '--state', h.s.state, '--stage', 'prd', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
+  const first = await h.s.drive({}, { maxSteps: 12, onProbe: answerAll(h.s) })
+  assert.equal(first.stop && first.stop.stop, 'complete', `前提: 手 4 が complete にならない: ${JSON.stringify(first.stop)}`)
+
+  await h.roundTrip()
+  const early = write()
+  assert.equal(early.code, 2, `next の前の write-findings が通った: ${JSON.stringify(early)}`)
+  assert.match(early.error, /complete/)
+  const again = await h.s.drive({}, { maxSteps: 12, onProbe: answerAll(h.s) })
+  assert.equal(again.stop && again.stop.stop, 'complete', JSON.stringify(again.stop))
+  const late = write()
+  assert.equal(late.code, 0, JSON.stringify(late))
+})
+
+// ---------------- 形の合わない台帳 ----------------
+for (const [label, breakFrames] of [
+  ['枠に run が無い', (L) => { delete L.frames['prd-h4'].run }],
+  ['frames が object でない', (L) => { L.frames = [] }],
+]) {
+  test(`${label}台帳は、reframe も next も終了状態 2 で拒み、init からのやり直しを案内する`, (t) => {
+    const h = handRun(t)
+    h.toH2()
+    const L = ledger(h.s)
+    assert.ok(L.frames['prd-h4'].run, '前提: 手 4 の枠が保存されていない')
+    breakFrames(L)
+    writeFileSync(ledgerFile(h.s), JSON.stringify(L))
+    for (const r of [h.reframe('prd-h4', h.h4(), h.s.targetPaths), cli('next', '--state', h.s.state)]) {
+      assert.equal(r.code, 2, JSON.stringify(r))
+      assert.match(r.error, /frames.*新しい stateDir で init からやり直す/)
+    }
+  })
+}
