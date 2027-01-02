@@ -1,0 +1,1959 @@
+{
+  "about": "#597: audit の呼び出しの記録（plugins/loom/skills/audit/scripts/audit-cli.mjs trace --state DIR の出力）の場合ごとの例。tests/loom-audit-trace.test.mjs が本物の audit の CLI と audit-run.js を偽の役・偽の budget.spent() で流した記録を正規化したもの。時刻は <TIME>、run ID は <RUN_ID> に置き換える。ほかの値は決定的。形と意味の正本は plugins/loom/skills/audit/references/design.md の「呼び出しの記録」。",
+  "reproduce": "LOOM_UPDATE_FIXTURE=1 node --test tests/loom-audit-trace.test.mjs で traces を書き直し、環境変数なしで同じコマンドを流して照合する",
+  "cases": {
+    "concurrent": "同じ波に 2 体の読み手が同時に起動し、1 体が担当を取って提出せずに返る。C1 は実測 0、以降は budget.spent() の無い実行面（tokens null）",
+    "measured": "C1・C2 の実測の消費（250・75）。C2 は C1 で提出されなかった担当の取り直し",
+    "restart_unsubmitted": "最初の読み手が担当を取って提出せずに返り、次の呼び出しで同じ役・モデルの読み手が取り直す",
+    "restart_not_claimed": "最初の読み手が担当を取らずに返り、次の呼び出しで取り直す",
+    "restart_lost": "最初の読み手が返らず（起動の記録 ok: false）、次の呼び出しで取り直す",
+    "rejected_in_launch": "読み手の提出が拒まれ、同じ起動が担当を取り直して受理される（別の起動の再試行にしない）",
+    "interrupted_open": "呼び出しを開いて流した実行が結果を返さずに止まり、取り込まれていない",
+    "interrupted_closed": "interrupted_open の呼び出しを流し直し、その実行の結果だけを取り込んだ",
+    "redrive": "返り値を失って流し直した Workflow が前の波を取り直した（前の実行の消費は不明）",
+    "linked": "loom の手（親の run と試行）の子として流した呼び出し",
+    "linked_unknown_hand": "親の run はあるが、親の参照に試行が無い（手を不明のまま残す）"
+  },
+  "traces": {
+    "concurrent": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "42ac3d9b06905740"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 5,
+            "launched": 5,
+            "returned": 5,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {
+            "missing_file": 1
+          },
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "unsubmitted",
+                  "claims": 1,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W2",
+              "wave": 4,
+              "step": "file",
+              "worker": "W2",
+              "label": "file_reader-W2",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "3b5f80847ee254ee",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 0,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        },
+        {
+          "call_id": "C2",
+          "attempt": "C2",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "42ac3d9b06905740"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 1,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C2:5:file_reader-W1",
+              "wave": 5,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": {
+                    "of": "C1:4:file_reader-W1",
+                    "reason": "unsubmitted"
+                  }
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 2,
+        "launches": 6,
+        "tokens_known": 0,
+        "calls_with_tokens": [
+          "C1"
+        ],
+        "calls_without_tokens": [
+          "C2"
+        ],
+        "calls_partial": []
+      }
+    },
+    "measured": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {
+            "missing_file": 1
+          },
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "unsubmitted",
+                  "claims": 1,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 250,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        },
+        {
+          "call_id": "C2",
+          "attempt": "C2",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 1,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C2:5:file_reader-W1",
+              "wave": 5,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": {
+                    "of": "C1:4:file_reader-W1",
+                    "reason": "unsubmitted"
+                  }
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 75,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        }
+      ],
+      "totals": {
+        "calls": 2,
+        "launches": 5,
+        "tokens_known": 325,
+        "calls_with_tokens": [
+          "C1",
+          "C2"
+        ],
+        "calls_without_tokens": [],
+        "calls_partial": []
+      }
+    },
+    "restart_unsubmitted": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {
+            "missing_file": 1
+          },
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "unsubmitted",
+                  "claims": 1,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        },
+        {
+          "call_id": "C2",
+          "attempt": "C2",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 1,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C2:5:file_reader-W1",
+              "wave": 5,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": {
+                    "of": "C1:4:file_reader-W1",
+                    "reason": "unsubmitted"
+                  }
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 2,
+        "launches": 5,
+        "tokens_known": 0,
+        "calls_with_tokens": [],
+        "calls_without_tokens": [
+          "C1",
+          "C2"
+        ],
+        "calls_partial": []
+      }
+    },
+    "restart_not_claimed": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "not_claimed",
+                  "claims": 0,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        },
+        {
+          "call_id": "C2",
+          "attempt": "C2",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 1,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C2:5:file_reader-W1",
+              "wave": 5,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": {
+                    "of": "C1:4:file_reader-W1",
+                    "reason": "not_claimed"
+                  }
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 2,
+        "launches": 5,
+        "tokens_known": 0,
+        "calls_with_tokens": [],
+        "calls_without_tokens": [
+          "C1",
+          "C2"
+        ],
+        "calls_partial": []
+      }
+    },
+    "restart_lost": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 3,
+            "lost": 1
+          },
+          "redrives": 0,
+          "events": {
+            "agent_missing": 1
+          },
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "lost",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "lost",
+                  "claims": 0,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        },
+        {
+          "call_id": "C2",
+          "attempt": "C2",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 1,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C2:5:file_reader-W1",
+              "wave": 5,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": {
+                    "of": "C1:4:file_reader-W1",
+                    "reason": "lost"
+                  }
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 2,
+        "launches": 5,
+        "tokens_known": 0,
+        "calls_with_tokens": [],
+        "calls_without_tokens": [
+          "C1",
+          "C2"
+        ],
+        "calls_partial": []
+      }
+    },
+    "rejected_in_launch": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {
+            "rejected_output": 1
+          },
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 2,
+                  "accepted": 1,
+                  "rejected": 1,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "not_reported"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 4,
+        "tokens_known": 0,
+        "calls_with_tokens": [],
+        "calls_without_tokens": [
+          "C1"
+        ],
+        "calls_partial": []
+      }
+    },
+    "interrupted_open": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "open",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": null,
+          "steps": [
+            "plan"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 1,
+            "launched": 1,
+            "returned": 0,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "open",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "open",
+                  "claims": 1,
+                  "accepted": 0,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": null,
+            "source": null,
+            "unknown": [
+              "open"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 1,
+        "tokens_known": 0,
+        "calls_with_tokens": [],
+        "calls_without_tokens": [
+          "C1"
+        ],
+        "calls_partial": []
+      }
+    },
+    "interrupted_closed": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 2,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 30,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 4,
+        "tokens_known": 30,
+        "calls_with_tokens": [
+          "C1"
+        ],
+        "calls_without_tokens": [],
+        "calls_partial": []
+      }
+    },
+    "redrive": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "C1",
+          "link": "standalone",
+          "hand": null,
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 1,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 2,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 80,
+            "source": "budget_spent",
+            "unknown": [
+              "earlier_execution"
+            ]
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 4,
+        "tokens_known": 80,
+        "calls_with_tokens": [
+          "C1"
+        ],
+        "calls_without_tokens": [],
+        "calls_partial": [
+          "C1"
+        ]
+      }
+    },
+    "linked": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "prd:1:prd-1-h4/C1",
+          "link": "child",
+          "hand": {
+            "owner": "loom",
+            "run_id": "<RUN_ID>",
+            "attempt": "prd:1:prd-1-h4"
+          },
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 10,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 4,
+        "tokens_known": 10,
+        "calls_with_tokens": [
+          "C1"
+        ],
+        "calls_without_tokens": [],
+        "calls_partial": []
+      }
+    },
+    "linked_unknown_hand": {
+      "schema": 1,
+      "usage_scope": "call",
+      "calls": [
+        {
+          "call_id": "C1",
+          "attempt": "-/C1",
+          "link": "child",
+          "hand": {
+            "owner": "loom",
+            "run_id": "<RUN_ID>",
+            "attempt": null
+          },
+          "state": "closed",
+          "phase": null,
+          "stage": null,
+          "versions": {
+            "goal": "goal-v1",
+            "frame": null,
+            "target": "1cdf508f980c030b"
+          },
+          "opened_at": "<TIME>",
+          "closed_at": "<TIME>",
+          "steps": [
+            "plan",
+            "unit_verify",
+            "full_review",
+            "file"
+          ],
+          "agents": {
+            "estimated": 1,
+            "planned": 4,
+            "launched": 4,
+            "returned": 4,
+            "lost": 0
+          },
+          "redrives": 0,
+          "events": {},
+          "launches": [
+            {
+              "id": "C1:1:planner-W1",
+              "wave": 1,
+              "step": "plan",
+              "worker": "W1",
+              "label": "planner-W1",
+              "role": "planner",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "plan",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d8a05eb3b213a7fa",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:2:unit_verifier-W1",
+              "wave": 2,
+              "step": "unit_verify",
+              "worker": "W1",
+              "label": "unit_verifier-W1",
+              "role": "unit_verifier",
+              "model": "sonnet",
+              "effort": "medium",
+              "stage": "unit_verify",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "d83b240322cecce4",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:3:full_reviewer-W1",
+              "wave": 3,
+              "step": "full_review",
+              "worker": "W1",
+              "label": "full_reviewer-W1",
+              "role": "full_reviewer",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "full_review",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b497d437682d1309",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "C1:4:file_reader-W1",
+              "wave": 4,
+              "step": "file",
+              "worker": "W1",
+              "label": "file_reader-W1",
+              "role": "file_reader",
+              "model": "opus",
+              "effort": "medium",
+              "stage": "file",
+              "outcome": "returned",
+              "tasks": [
+                {
+                  "task": "b209f201bdb211b5",
+                  "state": "accepted",
+                  "claims": 1,
+                  "accepted": 1,
+                  "rejected": 0,
+                  "retry": null
+                }
+              ],
+              "usage": null
+            }
+          ],
+          "usage": {
+            "scope": "call",
+            "covers": "ingested_execution",
+            "tokens": 10,
+            "source": "budget_spent",
+            "unknown": []
+          }
+        }
+      ],
+      "totals": {
+        "calls": 1,
+        "launches": 4,
+        "tokens_known": 10,
+        "calls_with_tokens": [
+          "C1"
+        ],
+        "calls_without_tokens": [],
+        "calls_partial": []
+      }
+    }
+  }
+}
