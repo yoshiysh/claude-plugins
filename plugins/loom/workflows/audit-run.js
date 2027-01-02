@@ -365,7 +365,7 @@ else {
     if (!rowsOk(A.wave.rows)) argProblems.push('wave の rows が {id, role, model, effort, stage} の配列でない（stage は段の名前、id は重ならない）')
   }
 }
-// args が壊れていれば起動しない（起動の記録が空の呼び出しとして ingest が閉じる）。
+// args が壊れていれば起動しない（起動の記録が空なので ingest は拒む）。
 if (argProblems.length) log(`args の検査に落ちた: ${argProblems.join(' / ')}`)
 else {
   // 波を順に流す。次の波は、返り値の中で最大の next_wave_id の行（id は今の波より大きく、行の形が正しいときだけ）。halt が 1 つでもあれば起動しない。
@@ -384,4 +384,4 @@ else {
 }
 // </wave-loop>
 
-return { agents, tokens: tokens() }
+return { callId: A && typeof A === 'object' && typeof A.callId === 'string' && A.callId ? A.callId : null, agents, tokens: tokens() }

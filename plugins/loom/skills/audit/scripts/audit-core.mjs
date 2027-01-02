@@ -386,8 +386,48 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, r
 // 段・手ごとの検証の枠（docs/design/loom-playbook.md「共通の段」の検証の枠）。手 2 と手 4 を交互に流しても、phase ごとに計画を保つ。
 // goal を含めるのは、answer が足した decisions・constraints も一緒に戻すため（sig が goal の版を含むので、同じ版の間だけ戻る）。
 const FRAME_FIELDS = ['plan', 'plan_history', 'plan_round', 'plan_verdicts', 'plan_defects', 'plan_skipped', 'plan_replan', 'lenses', 'user_lenses', 'lens_rules', 'target_gaps', 'answers', 'goal']
+const UNIT_RUN_FIELDS = ['state', 'read', 'attempts', 'env_attempts', 'reason']
+const FULL_REVIEW_RUN_FIELDS = ['state', 'attempts', 'read_id', 'reason', 'cause']
+const targetUnitsOf = (L) => Object.values(L.assets).filter((a) => isTarget(a))
+const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)))).slice(0, 16)
 export const saveFrame = (L, sig) => {
-  L.frames[L.phase] = { sig, fields: structuredClone(Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))) }
+  const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: readVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
+  const run = {
+    agents_used: L.agents.length - L.phase_start.agents,
+    cycles_used: L.cycle - L.round_start,
+    plan_attempts: L.plan_attempts,
+    full_review: L.full_review,
+    units,
+    units_sig: unitSetSig(L),
+    probe: L.probe,
+    phase_cycle: L.phase_start.cycle,
+  }
+  L.frames[L.phase] = structuredClone({ sig, fields: Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]])), run })
+}
+// refresh と syncFullReview の後に呼ぶ（前に呼ぶと上書きされる）。
+export function restoreRun(L, sig) {
+  const saved = L.frames[L.phase]
+  if (!saved || saved.sig !== sig) return false
+  const r = saved.run
+  const pure = r.units_sig === unitSetSig(L)
+  for (const a of targetUnitsOf(L)) {
+    const u = r.units[a.id]
+    if (!u || u.hash !== a.hash || u.version !== readVersion(L, a)) continue
+    for (const k of UNIT_RUN_FIELDS) a[k] = structuredClone(u[k])
+  }
+  if (L.full_review && r.full_review && L.full_review.sig === r.full_review.sig) {
+    for (const k of FULL_REVIEW_RUN_FIELDS) L.full_review[k] = r.full_review[k]
+  }
+  rereadWidened(L)
+  if (!pure) return false
+  L.phase_start.agents = Math.max(0, L.agents.length - r.agents_used)
+  L.round_start = L.cycle - r.cycles_used
+  L.plan_attempts = structuredClone(r.plan_attempts)
+  // 保存時に開いていた束は捨てる（bundle id は L.cycle を含むので重ならない）。
+  L.probe = { ...structuredClone(r.probe), pending_bundle: null }
+  L.phase_start.cycle = r.phase_cycle
+  if (L.stage_hand && L.stage_hand.goal_rows) dropOpenGoalJudgments(L)
+  return true
 }
 // 回答の無い計画の欠陥（decide が計画の段へ戻す条件。戻した枠が閉じているかも同じ条件で見る）。
 export function openPlanDefects(L) {
