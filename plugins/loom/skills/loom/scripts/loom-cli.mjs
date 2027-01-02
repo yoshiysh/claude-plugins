@@ -225,7 +225,7 @@ export function parseCaseManifest(raw, requestText) {
   if (extraTop.length) p.push(`未知の鍵 ${extraTop.join('・')}`)
   const items = raw.cases
   const excluded = raw.excluded === undefined ? [] : raw.excluded
-  // 空の cases は、依頼文の全ての節が理由付きの対象外のときだけ受ける（覆いの照合が下で拒む）。記録は対象なし（all_excluded）で合格にしない。
+  // 空の cases は、依頼文の全ての節が理由付きの対象外のときだけ受ける（覆いの照合が下で拒む）。記録は全件除外（all_excluded）で合格にしない。
   if (!Array.isArray(items)) p.push('cases は場合の配列')
   if (!Array.isArray(excluded)) p.push('excluded は配列')
   const request = squashText(requestText)
