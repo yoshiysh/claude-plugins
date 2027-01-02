@@ -108,17 +108,28 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | 識別 | 値 | 元 |
 |---|---|---|
 | 手 `hand` | `{ owner, run_id, attempt }` か null | 呼び出しを開いた時の親の参照（`readParentRef`）。持ち主が audit 以外の生きた run のときだけ値を持つ。親の参照に試行が無ければ `attempt: null`（手を不明のまま残し、近い時刻の開始の行で補わない） |
-| 呼び出し `attempt` | 子なら `<手の attempt か ->/<call_id>`、単独なら `call_id` | run の記録の呼び出しの枠の行（claim・submit・ingest）の `attempt` と同じ式。`call_id` は台帳の中で重ならない（同じ stateDir の `init` は拒まれる） |
+| 呼び出し `attempt` | `link` が `child` なら `childAttempt(<手の attempt>, <call_id>)`、ほかは `call_id` | 式の正本は ledger の `childAttempt`（`ledger/scripts/api.mjs`。`audit-core.mjs` の `openTrace` が呼ぶ）。run の記録の呼び出しの枠の行（claim・submit・ingest）の `attempt` も同じ関数で作る。`call_id` は台帳の中で重ならない（同じ stateDir の `init` は拒まれる） |
 | 起動 `id` | `<call_id>:<波>:<role>-<worker>` | 起動の記録（`L.agents`）の `call_id`・`wave`・`label`。同じ役・同じモデルの再起動も、同じ波に同時に起動した役も別の id になる |
 
+- **親との結び付き `link`。** 呼び出しを開いた時の親の参照で決まる。
+  - `child`: 持ち主が audit 以外の、終わっていない run を指す。`hand` を持つ。
+  - `standalone`: 参照が無い、指す run が終わっている、または audit 自身の run を指す。`hand` は null。
+  - `unreadable`: 参照か、その先の run の記録を読めない。親の有無が分からないので `hand` は null。
 - **開く・閉じる。** `next` が呼び出しを開いた時に、手・呼び出しの試行・時刻・`phase`・`stage`・版（`goal`: 目標の版、`frame`: `stage_hand.frame`、`target`: 対象の単位の id と hash の指紋）を `pending.trace` に置き、`ingest` が締めた後に `traces` へ移す。閉じていない呼び出し（実行中か中断）は `state: open` で現れる。
-- **担当の出入り。** 起動ごと（波・worker）に担当ごとの claim・受理・拒みの回数を数える。担当の終わりは `accepted`・`rejected`・`unsubmitted`（取ったが提出が無い）・`not_claimed`・`lost`（起動が返らなかった）・`open`。同じ手・`phase`・段の同じ担当を後の起動が取れば、前の起動の終わりが受理でないとき `retry: { of: 前の起動の id, reason: 前の終わり }` を付ける。拒まれた提出は同じ起動が取り直すので、その回数は同じ起動に残る。出来事は種類ごとの数だけを持つ。
-- **消費。** 実測は呼び出しごとの `tokens`（Workflow の `budget.spent()` の差）だけで、取り込んだ実行（`covers: ingested_execution`）の分。起動には割らず `usage: null` にする。`unknown` は欠けの理由: `not_reported`（実行面が消費を返さない）、`open`（閉じていない）、`earlier_execution`（返り値を失って流し直した Workflow が前の波を claim した）、`unmatched_claims`（閉じた呼び出しに、提出でも未提出の 1 回でも閉じない claim が残る担当がある。同じ波で流し直した前の実行か、取り直しを繰り返した役）。後の 2 つでは前の実行の消費が結果に無い。`totals.tokens_known` は実測のある呼び出しだけを 1 度ずつ足し、実測の無い呼び出しは 0 にせず `calls_without_tokens`、欠けのある呼び出しは `calls_partial` に分ける。
+- **担当の出入り。** 起動ごと（波・worker）に担当ごとの claim・受理・拒みの回数を数える。担当の終わりは `accepted`・`rejected`・`unsubmitted`（取ったが提出が無い）・`not_claimed`（取らずに返った）・`lost`（取らないまま起動が返らなかった）・`open`。出来事は種類ごとの数だけを持つ。
+- **再試行 `retry`。** 同じ手・`phase`・段の同じ担当が後の起動に割り当てられ（claim したかは問わない）、直前の起動での終わりが `rejected`・`unsubmitted`・`not_claimed`・`lost` のどれかなら、`{ of: 直前の起動の id, reason: その終わり }` を付ける。拒まれた提出は、同じ起動が claim し直さずに直した結果を submit し直すので、`retry` にならず、その起動の拒みの回数に残る。
+- **消費。** 実測は呼び出しごとの `tokens`（Workflow の `budget.spent()` の差）だけで、取り込んだ実行（`covers: ingested_execution`）の分。起動には割らず `usage: null` にする。`totals.tokens_known` は実測のある呼び出しだけを 1 度ずつ足し、実測の無い呼び出しは 0 にせず `calls_without_tokens`、欠けのある呼び出しは `calls_partial` に分ける。
+- **消費の欠け `unknown`。**
+  - `not_reported`: 実行面が消費を返さない。
+  - `open`: 呼び出しが閉じていない。
+  - `earlier_execution`: 流し直した Workflow が前の波を claim した。前の実行の消費は結果に無い。
+  - `unmatched_claims`: 閉じた呼び出しに、提出で閉じる前に同じ担当が取り直された claim がある。前の実行の消費が欠けている可能性がある。同じ実行の中の取り直しとは区別できないので、欠けのある側に分ける。
 - **持たないもの。** 本文・引用・出来事の文・path・結果のファイルの場所。担当は段と id の指紋で表す。
 - **限界。**
-  - 前の実行の役が何も claim しないまま止まった流し直しは見分けられない。中断と実行中も見分けない（どちらも `open`）。
+  - 流し直しを検出できるのは、前の波が claim されたとき（`earlier_execution`）と、提出で閉じていない claim が取り直されたとき（`unmatched_claims`）だけ。今の波が呼び出しの最初の波のままで、前の実行が何も claim しなかった、claim した分を全て提出し終えていた、または提出が拒まれて止まった場合は見分けられず、`unknown` は空のまま前の実行の消費が欠ける。空の `unknown` は欠けが無い保証ではない。
+  - 中断と実行中は見分けない（どちらも `open`）。
   - `tokens` は実行面の `budget.spent()` の差をそのまま持ち、単位（出力・cache の内訳を含むか）を audit は確かめていない。内訳と金額は呼ぶ側が実行面の記録から決める。
-  - 全体の段（probe）の呼び出しは probe の台帳の記録で、この記録に入らない。同じ手の子として run の記録の行（`<手の attempt>/<probe の call_id>`）で結べる。
+  - 全体の段（probe）の呼び出しは probe の台帳の記録で、この記録に入らない。run の記録では、同じ手の子の行として同じ式の `attempt` を持つ。audit と probe はそれぞれの台帳で `C1` から採番するので、同じ手の下では `attempt` が重なり得て、この鍵だけでは呼び出しを特定できない。呼び出しの枠の行は `stage` で区別する: audit は `plan`・`unit_verify`・`full_review`・`file`、audit の問いの束で動く probe は `exam`・`judge`。
   - 担当の再試行は担当の id で結び、本文の版では分けない。対象の本文が変わった後の読みも前の起動の再試行として結ぶ（呼び出しの `versions.target` が違う）。
 
 ## 観点の束（`--lenses`）

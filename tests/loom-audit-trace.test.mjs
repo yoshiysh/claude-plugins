@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { openLedger, readRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { frame as ledgerFrame, skillFile } from '../plugins/loom/skills/ledger/scripts/test-harness.mjs'
-import { claimArgv, cli, defaultFile, fakeAgent, fakeBudget, putFile, runWorkflow, setup, words } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
+import { claimArgv, cli, defaultFile, defaultPlan, fakeAgent, fakeBudget, putFile, runWorkflow, setup, words } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 
 const FIXTURE = new URL('./fixtures/loom-audit-trace.json', import.meta.url)
 // 本文・出来事の文に入りうる印。記録に現れてはならない。
@@ -225,6 +225,29 @@ test('#597-4 閉じていない呼び出しは open として現れ、消費を�
   checkFixture('interrupted_closed', closed)
 })
 
+test('#597-4b 中断した実行の後、流し直しの役が拒まれた提出を取り直さずに出し直して受理されても、前の実行の消費の欠けを分ける', async (t) => {
+  const s = board(t, { files: ONE })
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.step, 'plan', JSON.stringify(n))
+  await runWorkflow(n.args, async (prompt) => misbehave('unsubmitted', prompt), fakeBudget([0, 900]))
+  // 2 回目の実行: 取る → 拒まれる提出 → 取り直さずに同じ submit_cmd で出し直す（役の手順どおり）。
+  const rejected = []
+  const plan = ({ task, inputs, claim }) => {
+    writeFileSync(task.result_path, '{}')
+    const sw = words(claim.submit_cmd)
+    rejected.push(cli(...sw.slice(sw.indexOf('submit')), '--task', task.id))
+    return defaultPlan(inputs)
+  }
+  const res = await runWorkflow(cli('next', '--state', s.state).args, fakeAgent({ plan }), fakeBudget([2000, 2030]))
+  assert.deepEqual(rejected.map((x) => [x.ok, x.dropped]), [[false, false]], `前提: 1 回だけ拒まれない: ${JSON.stringify(rejected)}`)
+  assert.equal(ingest(s, n, res, 'redo').g.code, 0)
+  const tr = trace(s)
+  const c1 = tr.calls[0]
+  assert.deepEqual(c1.launches[0].tasks.map((x) => [x.state, x.claims, x.rejected, x.accepted]), [['accepted', 2, 1, 1]])
+  assert.deepEqual([c1.redrives, c1.usage.tokens, c1.usage.unknown], [0, 30, ['unmatched_claims']], '中断した前の実行の消費を欠けにしない')
+  assert.deepEqual(tr.totals.calls_partial, ['C1'])
+})
+
 test('#597-5 返り値を失って流し直した Workflow が前の波を取り直すと、前の実行の消費は不明として分ける', async (t) => {
   const s = board(t, { files: ONE })
   const n = cli('next', '--state', s.state)
@@ -286,6 +309,15 @@ for (const c of [{ name: 'linked', attempt: true }, { name: 'linked_unknown_hand
     checkFixture(c.name, tr)
   })
 }
+
+test('#597-6b 親の参照を読めなければ、呼び出しは開き、手を null、試行を call_id、link を unreadable にする', async (t) => {
+  const s = board(t, { files: ONE, parent: loomParent(t, { attempt: true }) })
+  writeFileSync(path.join(s.state, 'out', 'run', 'parent.json'), '{')
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.deepEqual([n.attempt, n.hand], [n.call_id, null])
+  assert.deepEqual(trace(s).calls.map((x) => [x.link, x.state, x.attempt, x.hand]), [['unreadable', 'open', n.call_id, null]])
+})
 
 // 記録を持たない前の版の台帳（traces が無い・開いた呼び出しに trace が無い）は読まずに拒み、init からのやり直しを案内する（移行は書かない）。
 const OLD_LEDGERS = [

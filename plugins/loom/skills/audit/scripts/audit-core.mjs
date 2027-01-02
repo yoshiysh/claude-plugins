@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
+  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, childAttempt, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
@@ -391,7 +391,8 @@ const UNIT_RUN_FIELDS = ['state', 'read', 'attempts', 'env_attempts', 'reason']
 const FULL_REVIEW_RUN_FIELDS = ['state', 'attempts', 'read_id', 'reason', 'cause']
 const frameFieldsOf = (L) => Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))
 const targetUnitsOf = (L) => Object.values(L.assets).filter((a) => isTarget(a))
-const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)))).slice(0, 16)
+const byFirst = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)
+const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort(byFirst))).slice(0, 16)
 export const saveFrame = (L, sig) => {
   const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: readVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
   const run = {
@@ -1722,8 +1723,7 @@ export function phaseOf(L) {
 // 手 → 呼び出し → 起動を既存の識別（親の試行・call_id・波・行の label）で結ぶ。本文・引用・path・出来事の文は持たない。
 // 消費の実測は呼び出しごとの tokens だけなので、起動には割らない（人数や時刻で按分すると、同時の起動や再起動を二重に数えるか取り違える）。
 
-const byFirst = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)
-export const targetDigest = (L) => sha(canon(Object.values(L.assets).filter(isTarget).map((a) => [a.id, a.hash]).sort(byFirst))).slice(0, 16)
+const targetDigest = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash]).sort(byFirst))).slice(0, 16)
 
 // 呼び出しを開いた時の手と版。ref は readParentRef の返り値（読めなければ null）。親が audit 自身の run なら単独。
 // 親の試行が null なら手は不明のまま残し、時刻の近い開始の行で補わない。
@@ -1732,7 +1732,7 @@ export function openTrace(L, { ref, callId, at }) {
   return {
     link: ref === null ? 'unreadable' : child ? 'child' : 'standalone',
     hand: child ? { owner: ref.owner, run_id: ref.run_id, attempt: ref.attempt_id } : null,
-    attempt: child ? `${ref.attempt_id === null ? '-' : ref.attempt_id}/${callId}` : callId,
+    attempt: child ? childAttempt(ref.attempt_id, callId) : callId,
     opened_at: new Date(at).toISOString(),
     phase: L.phase,
     stage: L.stage ?? null,
@@ -1741,12 +1741,24 @@ export function openTrace(L, { ref, callId, at }) {
     redrives: 0,
   }
 }
+// 担当ごとの回数。open は提出で閉じていない claim があるか、unmatched はその間に取り直された回数（trace の出力には出さない）。
 const tallyOf = (P, wave, worker, task) => {
   const byWorker = (P.trace.tally[`${wave}:${worker}`] ||= {})
-  return (byWorker[task] ||= { claims: 0, accepted: 0, rejected: 0 })
+  return (byWorker[task] ||= { claims: 0, accepted: 0, rejected: 0, unmatched: 0, open: false })
 }
-export const traceClaim = (P, wave, worker, tasks) => { for (const id of tasks) tallyOf(P, wave, worker, id).claims += 1 }
-export const traceSubmit = (P, worker, task, ok) => { tallyOf(P, P.wave_id, worker, task)[ok ? 'accepted' : 'rejected'] += 1 }
+export const traceClaim = (P, wave, worker, tasks) => {
+  for (const id of tasks) {
+    const t = tallyOf(P, wave, worker, id)
+    if (t.open) t.unmatched += 1
+    t.claims += 1
+    t.open = true
+  }
+}
+export const traceSubmit = (P, worker, task, ok) => {
+  const t = tallyOf(P, P.wave_id, worker, task)
+  t[ok ? 'accepted' : 'rejected'] += 1
+  t.open = false
+}
 // 返り値を失って流し直した Workflow が前の波を claim した。前の実行の消費は結果に無い。
 export const traceRedrive = (P) => { P.trace.redrives += 1 }
 
@@ -1764,7 +1776,7 @@ export function closeTrace(L, P, at) {
 
 const taskRef = (step, id) => sha(canon([step, id])).slice(0, 16)
 const taskState = (t, outcome) => (t.accepted ? 'accepted' : t.rejected ? 'rejected' : outcome === 'open' ? 'open' : t.claims ? 'unsubmitted' : outcome === 'lost' ? 'lost' : 'not_claimed')
-export const RETRY_REASONS = Object.freeze(['rejected', 'unsubmitted', 'not_claimed', 'lost'])
+const RETRY_REASONS = Object.freeze(['rejected', 'unsubmitted', 'not_claimed', 'lost'])
 
 // 呼び出しの記録の書き出し（audit-cli.mjs trace）。閉じた呼び出しと、開いたまま（中断か実行中）の呼び出しを同じ形で返す。
 export function traceOf(L) {
@@ -1793,8 +1805,8 @@ export function traceOf(L) {
     }))
     const c = calls.get(r.call_id)
     const tokens = !open && c && typeof c.tokens === 'number' ? c.tokens : null
-    // 提出か落ちで閉じない取りが残る担当は、同じ波で流し直した前の実行（か取り直しを繰り返した役）がある。その消費は結果に無い。
-    const unmatched = !open && launches.some((l) => l.tasks.some((x) => x.claims - x.accepted - x.rejected - (x.state === 'unsubmitted' ? 1 : 0) > 0))
+    // 提出で閉じる前の取り直しは、流し直した前の実行（消費は結果に無い）か同じ実行の中の取り直しで、区別できないので欠けのある側に分ける。
+    const unmatched = !open && Object.values(r.tally).some((byTask) => Object.values(byTask).some((t) => t.unmatched > 0))
     const unknown = [...(open ? ['open'] : tokens === null ? ['not_reported'] : []), ...(r.redrives ? ['earlier_execution'] : []), ...(unmatched ? ['unmatched_claims'] : [])]
     const count = (o) => launches.filter((x) => x.outcome === o).length
     return {
