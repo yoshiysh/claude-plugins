@@ -6,7 +6,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { drive as driveImpl } from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
 import { DOC_KEYS } from './helpers/doc-design.mjs'
@@ -18,6 +17,7 @@ import { CHECKER, QUESTION, classMismatches, differences, external, launches, si
 import { cli } from './helpers/loom-single-hand.mjs'
 import { ADD, BODY, CASE, IMPLS, implCli, implWork, inRepo, initImplement, ok, runImplement, start, targets, testBody, testUnit, testWork } from './helpers/loom-test-stage.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 // 同じ黒板を 2 つ作り、通常の口と外部の口で流して跡を比べる。跡・起動数・問いの記録と、口ごとの CLI の呼び出しの数を返す。
 async function compare(t, { board, work, standaloneOpts = {}, externalOpts = {}, opts = {} }) {
@@ -225,7 +225,6 @@ test('新規依頼の文書の段の反例: prd の手 4 の重い指摘で両�
 // ---------------- fix: analyze の段 ----------------
 
 const VCMD = 'node -e "import(\'./app.mjs\').then(m=>console.log(m.twice(2)))"'
-const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 // 既存の対象（twice が誤った値を返す）を持つ fix の黒板。再現の基準があるので test・impl は外さない（analyze の後の prd の手 1 で止める）。
 function fixBoard(t) {
   const s = fixtureRepo(t, { 'app.mjs': 'export const twice = (x) => x * 2 + 1\n', 'docs/prd.md': '# PRD\n\n## PRD-1 twice\n\ntwice は x の 2 倍に 1 を足す。\n', 'docs/spec.md': '# Spec\n\n## SPEC-1 twice\n\ntwice(2) は 5 を返す。\n' })

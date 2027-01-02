@@ -3,7 +3,6 @@
 // loom の手は loom-cli の next と record-hand で縦に回す。verify の症状の行は verify の status（契約）として置き、分析は out/analyze/ の契約として置く。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -14,6 +13,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { beforeDocDesign } from './helpers/doc-design.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 const run = (argv) => loomMain(argv)
 const putJson = (dir, name, data) => {
@@ -21,7 +21,6 @@ const putJson = (dir, name, data) => {
   writeFileSync(path.join(dir, name), JSON.stringify(data, null, 1))
   return path.join(dir, name)
 }
-const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const cite = [{ source: 'request', quote: 'twice を直す' }]
 const REPRO = { id: 'AC1', text: 'twice(2) が 4 を返す', cites: cite, kind: 'repro', symptom: { text: 'twice(2) が 5 を返す', cites: cite } }
 const REPRO3 = { ...REPRO, id: 'AC3', text: 'twice(3) が 6 を返す' }

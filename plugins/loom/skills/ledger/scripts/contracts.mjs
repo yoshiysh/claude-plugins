@@ -653,6 +653,38 @@ const GOAL_ROWS = obj({
     findings: list(text),
   })),
 })
+// 場合の照合（case_coverage）の実施の記録（#596。loom の references/design.md の record-hand の case_coverage）。指摘 0 件の記録だけでは
+// 未検査と合格を分けられないので、実施の状態・場合の数・対象外の理由・照らした入力と対象の指紋・確定の行と同じ版を持つ。
+// 合格（passed）は state が checked で指摘が 0 件のときだけ。旧版かは targets の sha256 と今のファイルを照らして読む。
+export const CASE_COVERAGE_RECORD_STATES = Object.freeze(['no_manifest', 'all_excluded', 'no_targets', 'missing_targets', 'checked'])
+const CASE_COVERAGE_RECORD = {
+  ...obj({
+    state: { type: 'string', enum: [...CASE_COVERAGE_RECORD_STATES] },
+    passed: { type: 'bool' },
+    cases: int0,
+    case_ids: list(text),
+    failed_cases: list(text),
+    excluded: list(obj({ source: text, reason: text })),
+    manifest: orNull(obj({ path: text, digest: HASH16 })),
+    request: obj({ path: text, sha256: orNull(SHA256_HEX) }),
+    targets: list(obj({ role: { type: 'string', enum: ['target', 'basis'] }, layer: { type: 'string', enum: [...LAYER_IDS] }, path: text, sha256: orNull(SHA256_HEX) })),
+    versions: obj({ goal: orNull(text), basis: orNull(HASH16), target: orNull(HASH16), check: orNull(HASH16) }),
+  }),
+  refine: (c) => {
+    const p = []
+    if (c.cases !== c.case_ids.length) p.push('case_coverage.cases が case_ids の数でない')
+    if (c.failed_cases.some((id) => !c.case_ids.includes(id))) p.push('case_coverage.failed_cases に case_ids に無い場合がある')
+    if ((c.state === 'no_manifest') !== (c.manifest === null)) p.push('case_coverage.manifest は state が no_manifest のときだけ null')
+    if (c.state === 'no_manifest' && c.excluded.length) p.push('case_coverage は state が no_manifest なのに excluded を持つ')
+    if ((c.state === 'no_manifest' || c.state === 'all_excluded') !== (c.cases === 0)) p.push('case_coverage.cases が 0 になるのは state が no_manifest か all_excluded のときだけ')
+    const own = c.targets.filter((t) => t.role === 'target')
+    if (c.state === 'no_targets' && own.some((t) => t.sha256)) p.push('case_coverage は state が no_targets なのに在る対象を持つ')
+    if (c.state === 'missing_targets' && !(own.some((t) => t.sha256) && c.targets.some((t) => !t.sha256))) p.push('case_coverage は state が missing_targets なのに、在る対象と無いファイルの両方を持たない')
+    if (c.state === 'checked' && !(own.length && c.targets.every((t) => t.sha256))) p.push('case_coverage は state が checked なのに無いファイルを持つ')
+    if (c.passed && (c.state !== 'checked' || c.failed_cases.length)) p.push('case_coverage.passed は state が checked で落ちた場合が無いときだけ')
+    return p
+  },
+}
 export const FINDINGS_SCHEMA = {
   ...obj({
     schema: { type: 'int', enum: [1] },
@@ -664,10 +696,14 @@ export const FINDINGS_SCHEMA = {
     method: { type: 'string', enum: ['machine', 'llm'] },
     findings: list(FINDING),
     goal: GOAL_ROWS,
-  }, ['goal']),
+    case_coverage: CASE_COVERAGE_RECORD,
+  }, ['goal', 'case_coverage']),
   refine: (d) => {
     const p = []
     if (d.goal && d.method !== 'llm') p.push('goal は method が llm の記録だけが持つ')
+    // 実施の記録は case_coverage の機械の記録だけが持つ。#596 より前の記録は持たないので欠けは受け、読む側が旧い記録として扱う。
+    if (d.case_coverage && !(d.check === 'case_coverage' && d.method === 'machine')) p.push('case_coverage は check が case_coverage の machine の記録だけが持つ')
+    if (d.case_coverage && d.case_coverage.passed !== (d.case_coverage.state === 'checked' && d.findings.length === 0)) p.push('case_coverage.passed は state が checked で指摘が 0 件のときだけ真')
     for (const [i, r] of (d.goal ? d.goal.items : []).entries()) {
       if (r.verdict === 'undecided' && r.confirm !== null) p.push(`goal.items[${i}] は undecided なのに confirm を持つ`)
       if (r.verdict !== 'gap' && r.findings.length) p.push(`goal.items[${i}] は gap でないのに findings を持つ`)

@@ -1,0 +1,624 @@
+{
+  "about": "#596: loom の case_coverage の指摘の記録（out/loom/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-case_coverage.json）の状態ごとの例。tests/loom-case-coverage.test.mjs の #596 の節が書いた記録を正規化したもの。一時ディレクトリは <ROOT>、path を含む版の指紋は <HASH16>、黒板（<ROOT>/state/）の中のファイルの指紋は <SHA256> に置き換える。記録の形の正本は plugins/loom/skills/ledger/scripts/contracts.mjs の FINDINGS_SCHEMA。",
+  "reproduce": "LOOM_UPDATE_FIXTURE=1 node --test tests/loom-case-coverage.test.mjs で records を書き直し、環境変数なしで同じコマンドを流して照合する",
+  "inputs": {
+    "request": "処理の再起動判定を定める。RS-004 は同一処理が稼働中なら再起動せず状態を維持する。RS-009 は同一処理の稼働を確認できなければ失敗状態にする。停止を確認できた場合は再起動する。各分岐に根拠を示す。\n",
+    "cases": {
+      "cases": [
+        {
+          "id": "F-020/running",
+          "item": "F-020",
+          "when": "同一処理が稼働中なら",
+          "then": "状態を維持する",
+          "grounds": [
+            "RS-004"
+          ],
+          "source": "RS-004 は同一処理が稼働中なら再起動せず状態を維持する。"
+        },
+        {
+          "id": "F-020/unknown",
+          "item": "F-020",
+          "when": "稼働を確認できなければ",
+          "then": "失敗状態にする",
+          "grounds": [
+            "RS-009"
+          ],
+          "source": "RS-009 は同一処理の稼働を確認できなければ失敗状態にする。"
+        },
+        {
+          "id": "F-020/stopped",
+          "item": "F-020",
+          "when": "停止を確認できた場合",
+          "then": "再起動する",
+          "grounds": [],
+          "source": "停止を確認できた場合は再起動する。"
+        }
+      ],
+      "excluded": [
+        {
+          "source": "処理の再起動判定を定める。",
+          "reason": "題目で、条件と結果の組を持たない"
+        },
+        {
+          "source": "各分岐に根拠を示す。",
+          "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+        }
+      ]
+    },
+    "cases_all_excluded": {
+      "cases": [],
+      "excluded": [
+        {
+          "source": "処理の再起動判定を定める。",
+          "reason": "題目"
+        },
+        {
+          "source": "RS-004 は同一処理が稼働中なら再起動せず状態を維持する。",
+          "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+        },
+        {
+          "source": "RS-009 は同一処理の稼働を確認できなければ失敗状態にする。",
+          "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+        },
+        {
+          "source": "停止を確認できた場合は再起動する。",
+          "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+        },
+        {
+          "source": "各分岐に根拠を示す。",
+          "reason": "横断の条件"
+        }
+      ]
+    },
+    "artifact_lines": [
+      "- F-020/running: 同一処理が稼働中なら再起動せず状態を維持する（根拠 RS-004）",
+      "- F-020/unknown: 稼働を確認できなければ失敗状態にする（根拠 RS-009）",
+      "- F-020/stopped: 停止を確認できた場合は再起動する"
+    ]
+  },
+  "expect": {
+    "no_manifest": {
+      "state": "no_manifest",
+      "passed": false,
+      "note": "未指定: init に --cases が無い",
+      "operation": "--cases を渡さずに init し、prd の手 4 を確定する"
+    },
+    "all_excluded": {
+      "state": "all_excluded",
+      "passed": false,
+      "note": "全件除外: 依頼文の全ての節を対象外にした manifest。空の manifest（cases も excluded も空）は init が拒むので記録は作られない",
+      "operation": "cases_all_excluded で init し、prd の手 4 を確定する"
+    },
+    "no_targets": {
+      "state": "no_targets",
+      "passed": false,
+      "note": "空: 段の層の対象のファイルが 1 つも無い",
+      "operation": "cases で init し、prd の手 4 の確定の直前に PRD（<ROOT>/docs/prd.md）を消す"
+    },
+    "missing_targets": {
+      "state": "missing_targets",
+      "passed": false,
+      "note": "一部欠落: 段の層の対象のファイルの一部が無い（指摘 0 件でも合格にしない）",
+      "operation": "cases で init し、prd の手 3 の対象を PRD と補足（prd-extra.md）の 2 つにして、手 4 の確定の直前に補足を消す"
+    },
+    "missing_basis": {
+      "state": "missing_targets",
+      "passed": false,
+      "note": "一部欠落（照らす先）: 照らす先の PRD のファイルの一部が無い（指摘 0 件でも合格にしない）",
+      "operation": "cases で init し、PRD の段を外し、PRD の層を PRD と補足の 2 つにして、spec の手 2 の確定の直前に補足を消す"
+    },
+    "checked_findings": {
+      "state": "checked",
+      "passed": false,
+      "note": "照合済みで場合の一部が欠けた（failed_cases）",
+      "operation": "cases で init し、prd の設計（手 1 の決定の value）から F-020/stopped の行を抜いて手 2 を確定する"
+    },
+    "checked_passed": {
+      "state": "checked",
+      "passed": true,
+      "note": "実施済み 0 件: 照合して指摘が 0 件",
+      "operation": "checked_findings の次の周で、設計を artifact_lines の 3 行に戻して手 2 を確定する"
+    },
+    "stale": {
+      "state": "checked",
+      "passed": true,
+      "note": "改訂後の旧版: 記録の targets の sha256 が current_sha256（今のファイル）と違うので、この記録で今の版を合格にしない",
+      "operation": "cases で init し、prd の手 4 を合格で確定した後、PRD を artifact_lines の 2 行目以降だけに改訂する（records.stale は改訂前の記録、current_sha256 は改訂後の指紋）"
+    }
+  },
+  "records": {
+    "no_manifest": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 4,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "no_manifest",
+          "passed": false,
+          "cases": 0,
+          "case_ids": [],
+          "failed_cases": [],
+          "excluded": [],
+          "manifest": null,
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": "4aa3ce1825ced04f94b33c9359a838038b84c58e8a2585ab4f77f428f55839a4",
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "all_excluded": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 4,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "all_excluded",
+          "passed": false,
+          "cases": 0,
+          "case_ids": [],
+          "failed_cases": [],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目"
+            },
+            {
+              "source": "RS-004 は同一処理が稼働中なら再起動せず状態を維持する。",
+              "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+            },
+            {
+              "source": "RS-009 は同一処理の稼働を確認できなければ失敗状態にする。",
+              "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+            },
+            {
+              "source": "停止を確認できた場合は再起動する。",
+              "reason": "既存の仕様で確定済みで、この依頼では分岐を変えない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "横断の条件"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "8f1a59c8572b974a"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": "4aa3ce1825ced04f94b33c9359a838038b84c58e8a2585ab4f77f428f55839a4",
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "no_targets": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 4,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [
+          {
+            "id": "F1",
+            "layer": "prd",
+            "severity": "block",
+            "claim": "場合 F-020/running（同一処理が稼働中なら → 状態を維持する）の行が無い",
+            "path": "<ROOT>/docs/prd.md",
+            "quote": ""
+          },
+          {
+            "id": "F2",
+            "layer": "prd",
+            "severity": "block",
+            "claim": "場合 F-020/unknown（稼働を確認できなければ → 失敗状態にする）の行が無い",
+            "path": "<ROOT>/docs/prd.md",
+            "quote": ""
+          },
+          {
+            "id": "F3",
+            "layer": "prd",
+            "severity": "block",
+            "claim": "場合 F-020/stopped（停止を確認できた場合 → 再起動する）の行が無い",
+            "path": "<ROOT>/docs/prd.md",
+            "quote": ""
+          }
+        ],
+        "case_coverage": {
+          "state": "no_targets",
+          "passed": false,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": null,
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "missing_targets": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 4,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "missing_targets",
+          "passed": false,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": "4aa3ce1825ced04f94b33c9359a838038b84c58e8a2585ab4f77f428f55839a4",
+              "role": "target"
+            },
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd-extra.md",
+              "sha256": null,
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "missing_basis": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 2,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "missing_targets",
+          "passed": false,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "spec",
+              "path": "<ROOT>/state/out/triage/decisions.json",
+              "sha256": "<SHA256>",
+              "role": "target"
+            },
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": "4aa3ce1825ced04f94b33c9359a838038b84c58e8a2585ab4f77f428f55839a4",
+              "role": "basis"
+            },
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd-extra.md",
+              "sha256": null,
+              "role": "basis"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "checked_findings": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 2,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [
+          {
+            "id": "F1",
+            "layer": "prd",
+            "severity": "block",
+            "claim": "場合 F-020/stopped（停止を確認できた場合 → 再起動する）の行が無い",
+            "path": "<ROOT>/state/out/triage/decisions.json",
+            "quote": ""
+          }
+        ],
+        "case_coverage": {
+          "state": "checked",
+          "passed": false,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [
+            "F-020/stopped"
+          ],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/state/out/triage/decisions.json",
+              "sha256": "<SHA256>",
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "checked_passed": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 2,
+        "hand": 2,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "checked",
+          "passed": true,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/state/out/triage/decisions.json",
+              "sha256": "<SHA256>",
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      }
+    },
+    "stale": {
+      "record": {
+        "schema": 1,
+        "run": 1,
+        "entry": 1,
+        "round": 1,
+        "hand": 4,
+        "check": "case_coverage",
+        "method": "machine",
+        "findings": [],
+        "case_coverage": {
+          "state": "checked",
+          "passed": true,
+          "cases": 3,
+          "case_ids": [
+            "F-020/running",
+            "F-020/unknown",
+            "F-020/stopped"
+          ],
+          "failed_cases": [],
+          "excluded": [
+            {
+              "source": "処理の再起動判定を定める。",
+              "reason": "題目で、条件と結果の組を持たない"
+            },
+            {
+              "source": "各分岐に根拠を示す。",
+              "reason": "全ての分岐に掛かる横断の条件で、各場合の grounds の照合が受け持つ"
+            }
+          ],
+          "manifest": {
+            "path": "<ROOT>/docs/cases.json",
+            "digest": "2c25c5d758d4a6f5"
+          },
+          "request": {
+            "path": "<ROOT>/docs/request.md",
+            "sha256": "bc71df023208abbfc96e015c1e67ceeeea3722f582147934db48ae8e52762298"
+          },
+          "targets": [
+            {
+              "layer": "prd",
+              "path": "<ROOT>/docs/prd.md",
+              "sha256": "4aa3ce1825ced04f94b33c9359a838038b84c58e8a2585ab4f77f428f55839a4",
+              "role": "target"
+            }
+          ],
+          "versions": {
+            "goal": "gv1",
+            "basis": "<HASH16>",
+            "target": "<HASH16>",
+            "check": "<HASH16>"
+          }
+        }
+      },
+      "current_sha256": {
+        "<ROOT>/docs/prd.md": "155fd2941af4dcdca607818f36161404e58f4ba2ccd0d7ea599b00e8f2e60d38"
+      }
+    }
+  }
+}

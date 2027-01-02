@@ -2,7 +2,6 @@
 // loom・design・test・implement・verify は本物の CLI で流し、代置するのは役の提出と audit の記録だけ（helpers/loom-test-stage.mjs）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +10,7 @@ import {
   recordHand, refused, reviewHand, runFull, runVerify, showSymptom, start, targets, testBody, testHand, testUnit, verifyCli,
 } from './helpers/loom-test-stage.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 // ---------------- 題材 ----------------
 
@@ -183,7 +183,6 @@ test('生き残った変異と、変異を当てていない単位は、run を�
 
 // ---------------- 5: fix の基準値 ----------------
 
-const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 // `fix` の analyze の 1 つの手。手 3 は verify の symptom で変更前の基準値を測り、分析の担当の 2 つの文書を置く。
 // forget なら周 1 の手 3 で --measure を渡し忘れ、周 2 の手 3 で symptom に渡す。goal に再現の基準（CRITERIA.repro）がある run は reproAnalyzeHand を使う。
 async function analyzeHand(s, h, { forget = false } = {}) {

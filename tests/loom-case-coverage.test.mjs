@@ -10,17 +10,18 @@
 // 6. 場合の行は id・条件・結果・完全な ID の根拠を同じ行に持つ（RS-0040 で RS-004 を満たさない。別の場合の条件や結果との組み合わせを拒む。同じ結果は許す）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
-import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
+import { FINDINGS_SCHEMA, LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { caseCoverageFor, main as loomMain, parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { beforeDocDesign, designFilesOf } from './helpers/doc-design.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { isComputed } from './helpers/test-design.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
+import { sha256 } from './helpers/file-sha256.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -47,7 +48,7 @@ const GOOD = [
 ]
 const doc = (title, lines) => `# ${title}\n${lines.join('\n')}\n`
 
-function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false } = {}) {
+function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false, extraPrd = null } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-440-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = path.join(dir, 'state')
@@ -57,7 +58,7 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
   const s = {
     dir, state, repo,
     request: path.join(docs, 'request.md'), goal: path.join(docs, 'goal.md'), cases: path.join(docs, 'cases.json'),
-    prd: path.join(docs, 'prd.md'), spec: path.join(docs, 'spec.md'),
+    prd: path.join(docs, 'prd.md'), spec: path.join(docs, 'spec.md'), prdExtra: path.join(docs, 'prd-extra.md'),
     // 段の設計の決定の value（手 1 の契約に置く行）。
     design: { prd: GOOD, spec: GOOD },
     testFile: path.join(repo, 'app.test.mjs'), implFile: path.join(repo, 'app.mjs'), designFile: path.join(docs, 'design.md'),
@@ -66,13 +67,14 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
   writeFileSync(s.goal, 'G1: 処理の再起動判定が全ての分岐で根拠を持つ。\n')
   writeFileSync(s.cases, JSON.stringify(cases, null, 1))
   writeFileSync(s.prd, doc('PRD', prd))
+  if (extraPrd) writeFileSync(s.prdExtra, doc('PRD の補足', extraPrd))
   writeFileSync(s.spec, doc('仕様', GOOD))
   writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(1, 1)\n')
   writeFileSync(s.implFile, 'export const restart = () => true\n')
   writeFileSync(s.designFile, '# Design\nU1 implements F-020\n')
   const init = run([
     'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), ...(noCases ? [] : ['--cases', s.cases]),
-    '--layer-files', JSON.stringify({ prd: [s.prd], spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
+    '--layer-files', JSON.stringify({ prd: [s.prd, ...(extraPrd ? [s.prdExtra] : [])], spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
   const goal = {
@@ -124,7 +126,7 @@ function completeHand(s, h, { followups = null } = {}) {
   const designed = beforeDocDesign(s.state, h, { values: s.design[h.stage] })
   if (!designed && (h.hand === 1 || h.hand === 3)) {
     const file = h.hand === 1 ? s.designFile : { prd: s.prd, spec: s.spec, test: s.testFile, impl: s.implFile }[h.stage]
-    args.push('--target-files', JSON.stringify([file]))
+    args.push('--target-files', JSON.stringify((h.hand === 3 && s.generated && s.generated[h.stage]) || [file]))
   }
   // 手 3 の前に draft が書き終えた状態を置く（段の合格の前の mark-audited は本物の draft が流す）。docs/ は s.dir の下。
   beforeDraftGenerate(s.state, h, s.dir)
@@ -168,11 +170,15 @@ test('#440-1: F-020 の全ての case の欠けと矛盾を 1 回の照合でま
   assert.deepEqual(prdChecks, [2, 4], 'PRD の段の設計と生成物を case で照らす')
   assert.equal(h4.round, 1)
   const r1 = completeHand(s, h4)
-  assert.deepEqual(r1.case_coverage, { findings: 4, checked: true }, JSON.stringify(r1))
+  assert.deepEqual(r1.case_coverage, { findings: 4, checked: true, state: 'checked', passed: false }, JSON.stringify(r1))
 
   // 1 回の照合で全ての case の欠けを返す（最初の 1 つで止めない）。層は全て spec（PRD は全ての case を持つ）。
   const rec1 = stageRecords(s, 'spec').find((r) => r.round === 1 && r.hand === 4)
   assert.ok(rec1, '手 4 の case の照合の記録が段の記録にある')
+  // 実施の記録（#596）は照らす先の PRD も指紋つきで持つ。
+  assert.deepEqual(check(FINDINGS_SCHEMA, rec1), [])
+  assert.deepEqual(rec1.case_coverage.targets.map((x) => [x.role, x.layer, x.path]), [['target', 'spec', s.spec], ['basis', 'prd', s.prd]])
+  assert.deepEqual(rec1.case_coverage.failed_cases, ['F-020/running', 'F-020/unknown', 'F-020/stopped'])
   const claims = rec1.findings.map((f) => f.claim)
   assert.equal(rec1.findings.length, 4, JSON.stringify(claims))
   assert.ok(rec1.findings.every((f) => f.layer === 'spec' && f.severity === 'block' && f.path === s.spec), JSON.stringify(rec1.findings))
@@ -388,7 +394,7 @@ test('#440-5: 場合の行は id・条件・結果・完全な ID の根拠を�
 test('#440-6: --cases の無い run は場合の照合を検査済みとせず、未検査と報告に開示する（旧呼出しは init・照合とも通る）', (t) => {
   const s = setup(t, { noCases: true })
   const h = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 2)
-  assert.deepEqual(completeHand(s, h).case_coverage, { findings: 0, checked: false })
+  assert.deepEqual(completeHand(s, h).case_coverage, { findings: 0, checked: false, state: 'no_manifest', passed: false })
   const end = driveUntil(s, (n) => n.action !== 'hand')
   assert.equal(end.stop, 'complete', JSON.stringify(end))
   assert.ok(end.report.disclosures.some((d) => d.startsWith('場合の照合（case_coverage）は未検査')), JSON.stringify(end.report.disclosures))
@@ -414,3 +420,177 @@ for (const [name, i, line, expected] of [
     assert.deepEqual(caseCoverageFor(CASE_ITEMS, [file], 'spec', []).map((f) => f.claim), expected)
   })
 }
+
+// ---------------- #596: 場合の照合の実施の記録 ----------------
+// 標準出力を失っても、段の指摘の記録（out/loom/stages/<stage>/findings-*-case_coverage.json）だけで、未指定・空・全件除外・一部欠落・
+// 実施済み 0 件・改訂後の旧版を区別する。対象なしを合格にしない。照合は #459 の caseCoverageFor のままで、記録は数えた結果だけを持つ。
+// 期待値は tests/fixtures/loom-case-coverage-records.json（この節のテストが同じ流れで書いた記録を正規化したもの）。連携側はこの fixture で照合を試す。
+const FIXTURE = new URL('./fixtures/loom-case-coverage-records.json', import.meta.url)
+const ALL_EXCLUDED = {
+  cases: [],
+  excluded: [
+    { source: '処理の再起動判定を定める。', reason: '題目' },
+    { source: S_RUNNING, reason: '既存の仕様で確定済みで、この依頼では分岐を変えない' },
+    { source: S_UNKNOWN, reason: '既存の仕様で確定済みで、この依頼では分岐を変えない' },
+    { source: S_STOPPED, reason: '既存の仕様で確定済みで、この依頼では分岐を変えない' },
+    { source: '各分岐に根拠を示す。', reason: '横断の条件' },
+  ],
+}
+
+// 記録の検証と、fixture 用の正規化（一時ディレクトリの path と、path を含む版の指紋・黒板の中のファイルの指紋を置き換える）。
+function caseRecordOf(s, stage, hand, round = 1) {
+  const rec = stageRecords(s, stage).find((r) => r.hand === hand && r.round === round)
+  assert.ok(rec, `段 ${stage} の周 ${round} の手 ${hand} の case_coverage の記録が無い`)
+  assert.deepEqual(check(FINDINGS_SCHEMA, rec), [], JSON.stringify(rec))
+  assert.ok(rec.case_coverage, '記録が実施の状態を持つ')
+  return rec
+}
+const normalized = (s, rec) => JSON.parse(JSON.stringify(rec, (k, v) => {
+  if (k === 'versions') return Object.fromEntries(Object.entries(v).map(([x, h]) => [x, h === null ? null : x === 'goal' ? h : '<HASH16>']))
+  return typeof v === 'string' ? v.split(s.dir).join('<ROOT>') : v
+}))
+const normalizeTargets = (rec) => ({
+  ...rec,
+  case_coverage: { ...rec.case_coverage, targets: rec.case_coverage.targets.map((t) => (t.path.startsWith('<ROOT>/state/') && t.sha256 ? { ...t, sha256: '<SHA256>' } : t)) },
+})
+function checkFixture(name, s, rec, extra = {}) {
+  const want = JSON.parse(readFileSync(FIXTURE, 'utf8'))
+  const actual = { record: normalizeTargets(normalized(s, rec)), ...extra }
+  const { state, passed } = want.expect[name]
+  assert.deepEqual([rec.case_coverage.state, rec.case_coverage.passed], [state, passed], name)
+  if (process.env.LOOM_UPDATE_FIXTURE === '1') {
+    want.records[name] = actual
+    writeFileSync(FIXTURE, JSON.stringify(want, null, 2) + '\n')
+  } else {
+    assert.deepEqual(actual, want.records[name], name)
+  }
+}
+
+test('#596-1: 未指定（--cases 無し）の記録は no_manifest で合格にせず、manifest と場合の数が無い', (t) => {
+  const s = setup(t, { noCases: true })
+  const h = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 4)
+  const out = completeHand(s, h)
+  const rec = caseRecordOf(s, 'prd', 4)
+  assert.deepEqual(rec.findings, [])
+  assert.deepEqual([rec.case_coverage.state, rec.case_coverage.passed, rec.case_coverage.cases, rec.case_coverage.manifest], ['no_manifest', false, 0, null])
+  // 記録は確定の行と同じ版を持つ（標準出力の versions と同じ）。
+  assert.deepEqual(rec.case_coverage.versions, out.versions)
+  assert.equal(rec.case_coverage.request.sha256, sha256(s.request))
+  checkFixture('no_manifest', s, rec)
+})
+
+test('#596-2: 空の manifest は init が拒み、全件除外の manifest は受けて all_excluded で合格にせず、除外の理由を記録から戻せる', (t) => {
+  const empty = initWith(t, { cases: [], excluded: [] })
+  assert.equal(empty.code, 2, JSON.stringify(empty))
+  assert.match(empty.output.error, /依頼文の節が場合にも対象外にも無い/)
+  const s = setup(t, { cases: ALL_EXCLUDED })
+  const h = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 4)
+  assert.deepEqual(completeHand(s, h).case_coverage, { findings: 0, checked: false, state: 'all_excluded', passed: false })
+  const rec = caseRecordOf(s, 'prd', 4)
+  assert.equal(rec.case_coverage.cases, 0)
+  assert.deepEqual(rec.case_coverage.excluded, ALL_EXCLUDED.excluded)
+  assert.match(rec.case_coverage.manifest.digest, /^[0-9a-f]{16}$/)
+  const end = driveUntil(s, (n) => n.action !== 'hand')
+  assert.ok(end.report.disclosures.some((d) => d.startsWith('場合の照合（case_coverage）は全件除外')), JSON.stringify(end.report.disclosures))
+  checkFixture('all_excluded', s, rec)
+})
+
+// 報告の開示の元になる notes に、どの確定で何が欠けていたかを残す。
+const assertMissingNote = (s, h, file) => {
+  const { notes } = readContract(s.state, KIND.LOOM_STATUS)
+  const want = `段 ${h.stage}（入り ${h.entry}・周 ${h.round}）の手 ${h.hand} の場合の照合（case_coverage）は、確定した時点で対象か照らす先の一部が無かった: ${file}`
+  assert.ok(notes.includes(want), JSON.stringify(notes))
+}
+
+test('#596-3: 段の層の対象が 1 つも無ければ no_targets、一部が無ければ missing_targets で、どちらも合格にしない', (t) => {
+  const a = setup(t)
+  const ha = driveUntil(a, (n) => n.stage === 'prd' && isCase(n) && n.hand === 4)
+  unlinkSync(a.prd)
+  completeHand(a, ha)
+  const none = caseRecordOf(a, 'prd', 4)
+  assert.deepEqual([none.case_coverage.state, none.case_coverage.passed], ['no_targets', false])
+  assert.equal(none.findings.length, CASE_ITEMS.length, '場合ごとに行が無いと返す')
+  checkFixture('no_targets', a, none)
+
+  const b = setup(t)
+  const extra = path.join(b.dir, 'docs', 'prd-extra.md')
+  writeFileSync(extra, doc('PRD の補足', ['- 補足: 判定の周期は運用の設定に従う']))
+  b.generated = { prd: [b.prd, extra] }
+  const hb = driveUntil(b, (n) => n.stage === 'prd' && isCase(n) && n.hand === 4)
+  unlinkSync(extra)
+  completeHand(b, hb)
+  const part = caseRecordOf(b, 'prd', 4)
+  // 残ったファイルが全ての場合を持つので指摘は 0 件だが、対象の一部が無いので合格にしない。
+  assert.deepEqual([part.findings.length, part.case_coverage.state, part.case_coverage.passed], [0, 'missing_targets', false])
+  assert.deepEqual(part.case_coverage.targets.filter((x) => x.role === 'target').map((x) => [x.path, x.sha256 === null]), [[b.prd, false], [extra, true]])
+  assertMissingNote(b, hb, extra)
+  checkFixture('missing_targets', b, part)
+
+  // 照らす先（PRD）のファイルの一部が無い: 残った PRD と仕様が全ての場合を持っても合格にしない。
+  const c = setup(t, { skipPrd: true, extraPrd: [NOTE] })
+  const hc = driveUntil(c, (n) => n.stage === 'spec' && isCase(n) && n.hand === 2)
+  unlinkSync(c.prdExtra)
+  completeHand(c, hc)
+  const basis = caseRecordOf(c, 'spec', 2)
+  assert.deepEqual([basis.findings.length, basis.case_coverage.state, basis.case_coverage.passed], [0, 'missing_targets', false], JSON.stringify(basis))
+  assert.deepEqual(basis.case_coverage.targets.filter((x) => x.role === 'basis').map((x) => [x.path, x.sha256 === null]), [[c.prd, false], [c.prdExtra, true]])
+  assertMissingNote(c, hc, c.prdExtra)
+  checkFixture('missing_basis', c, basis)
+})
+
+test('#596-4: 一部の場合が欠けた設計は checked で落ちた場合を記録し、照合した 0 件だけが passed になる', (t) => {
+  const s = setup(t)
+  s.design.prd = GOOD.slice(0, 2)
+  const h = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 2)
+  completeHand(s, h)
+  const failed = caseRecordOf(s, 'prd', 2)
+  assert.deepEqual([failed.case_coverage.state, failed.case_coverage.passed, failed.case_coverage.failed_cases], ['checked', false, ['F-020/stopped']])
+  assert.deepEqual(failed.case_coverage.case_ids, CASE_ITEMS.map((c) => c.id))
+  checkFixture('checked_findings', s, failed)
+
+  s.design.prd = GOOD
+  const h2 = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 2)
+  completeHand(s, h2)
+  const ok = caseRecordOf(s, 'prd', 2, 2)
+  assert.deepEqual([ok.findings, ok.case_coverage.state, ok.case_coverage.passed, ok.case_coverage.cases], [[], 'checked', true, 3])
+  checkFixture('checked_passed', s, ok)
+})
+
+test('#596-5: 改訂後の旧版は、記録の対象の指紋が今のファイルと違うことで読め、照合をやり直した記録は新しい指紋を持つ', (t) => {
+  const s = setup(t)
+  const h = driveUntil(s, (n) => n.stage === 'prd' && isCase(n) && n.hand === 4)
+  completeHand(s, h)
+  const old = caseRecordOf(s, 'prd', 4)
+  assert.equal(old.case_coverage.passed, true)
+  const target = old.case_coverage.targets.find((x) => x.role === 'target')
+  assert.equal(target.sha256, sha256(s.prd))
+  // 合格の後に PRD を改訂する。記録は旧版の指紋のままで、今のファイルと照らせば旧版と分かる。
+  writeFileSync(s.prd, doc('PRD', GOOD.slice(1)))
+  const stale = caseRecordOf(s, 'prd', 4)
+  assert.notEqual(stale.case_coverage.targets.find((x) => x.role === 'target').sha256, sha256(s.prd))
+  checkFixture('stale', s, old, { current_sha256: { [s.prd.split(s.dir).join('<ROOT>')]: sha256(s.prd) } })
+  // driver も版の違いで照合をやり直し、新しい記録は今の版の指紋と指摘を持つ。
+  const again = next(s)
+  assert.ok(isCase(again) && again.hand === 4, JSON.stringify(again))
+  completeHand(s, again)
+  const renewed = caseRecordOf(s, 'prd', 4, again.round)
+  assert.equal(renewed.case_coverage.targets.find((x) => x.role === 'target').sha256, sha256(s.prd))
+  assert.deepEqual([renewed.case_coverage.state, renewed.case_coverage.passed, renewed.case_coverage.failed_cases], ['checked', false, ['F-020/running']])
+})
+
+test('#596-6: 実施の記録は case_coverage の機械の記録だけが持ち、#596 より前の記録（欄の無い記録）も schema を通る', () => {
+  const base = { schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'case_coverage', method: 'machine', findings: [] }
+  assert.deepEqual(check(FINDINGS_SCHEMA, base), [])
+  const cc = {
+    state: 'checked', passed: true, cases: 1, case_ids: ['A/one'], failed_cases: [], excluded: [], manifest: { path: '/m.json', digest: '0123456789abcdef' },
+    request: { path: '/r.md', sha256: null }, targets: [{ role: 'target', layer: 'prd', path: '/p.md', sha256: 'a'.repeat(64) }],
+    versions: { goal: 'gv1', basis: null, target: null, check: null },
+  }
+  assert.deepEqual(check(FINDINGS_SCHEMA, { ...base, case_coverage: cc }), [])
+  const whys = (d) => check(FINDINGS_SCHEMA, d).map((p) => p.why).join(' / ')
+  assert.match(whys({ ...base, check: 'design_spec', case_coverage: cc }), /case_coverage は check が case_coverage の machine の記録だけが持つ/)
+  assert.match(whys({ ...base, case_coverage: { ...cc, state: 'no_manifest', cases: 0, case_ids: [], manifest: null } }), /passed は state が checked/)
+  assert.match(whys({ ...base, case_coverage: { ...cc, state: 'all_excluded', passed: false } }), /cases が 0 になるのは/)
+  assert.match(whys({ ...base, findings: [{ id: 'F1', layer: 'prd', severity: 'block', claim: 'x', path: null, quote: '' }], case_coverage: cc }), /passed は state が checked で指摘が 0 件/)
+  assert.match(whys({ ...base, case_coverage: { ...cc, targets: [{ ...cc.targets[0], sha256: null }] } }), /checked なのに無いファイル/)
+})
