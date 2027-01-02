@@ -306,8 +306,8 @@ const { lenses: DOC_LENSES, rules: DOC_RULES } = readJson(path.join(PLUGIN, DOC_
 const DOC_IDS = DOC_LENSES.map((l) => l.id)
 const DOC_FILES = { prd: 'docs/requirements/a.md', spec: 'docs/specifications/a.md' }
 // prd から始まる run。draft が書く文書は、段ごとの置き場（repo の外）に置く。
-function docRun(t) {
-  const { s } = withDesign(t, { expand: false })
+function docRun(t, opts = {}) {
+  const { s } = withDesign(t, { expand: false, ...opts })
   const r = run(['expand-todo', '--state', s.state])
   assert.equal(r.code, 0, JSON.stringify(r))
   s.docs = {}
@@ -409,5 +409,46 @@ for (const [what, edit] of [
     assert.deepEqual([now.stage, now.hand, now.method], ['spec', 4, 'llm'])
     assert.notEqual(now.versions.check, h4.versions.check)
     assert.deepEqual({ ...now.versions, check: null }, { ...h4.versions, check: null })
+  })
+}
+
+// #594: 既存の生成物を渡さない run（仕様書がまだ無い）。手の対象に無い層は、束の規則にあっても読む役の層の候補に出さず、その層の指摘の提出を拒む。
+// 要求の段の手 2（束の規則が無い）・手 4（doc-lenses の goal・prd・spec）は goal・prd だけ、仕様の段の手 4 は spec の正しい引用を受ける。
+// goal の本文は context の単位にしかならないので、ファイルの段の担当には goal も出さない（全文レビューは goal の本文を位置に指せる）。
+for (const [at, unit, usable, layer, ok] of [['prd:2', ['prd'], ['goal', 'prd'], 'spec', false], ['prd:4', ['prd'], ['goal', 'prd'], 'spec', false], ['prd:4', ['prd'], ['goal', 'prd'], 'goal', false], ['spec:4', ['spec'], ['goal', 'spec'], 'spec', true]]) {
+  test(`#594: 本物の audit で ${at} のファイルの段の層の候補は ${unit.join('・')}、全文レビューは ${usable.join('・')}で、ファイルの段のlayer ${layer} の指摘の提出を${ok ? '受ける' : '拒む'}`, async (t) => {
+    const s = docRun(t, { layers: false })
+    const [stage, hand] = at.split(':')
+    const { h } = walkDocs(s, stage, Number(hand))
+    const i = auditCli('init', ...auditArgs(s, h))
+    assert.equal(i.code, 0, JSON.stringify(i))
+    const tasks = []
+    const log = []
+    const withFinding = (task) => {
+      const base = defaultFile(task)
+      const seen = base.seen[0]
+      seen.answer = 'found'
+      base.findings.push({ lens: seen.lens, claim: '記述が目標と食い違う', quote: seen.quote, obligation: task.obligations[0].id, confidence: 'high', severity: 'HIGH', layer, claim_kind: 'doc_mismatch', evidence_level: 2 })
+      return base
+    }
+    const reviews = []
+    await driveAudit(s.state, { file: ({ task }) => { tasks.push(task); return withFinding(task) }, full_review: ({ inputs }) => { reviews.push(inputs.rules); return defaultFullReview() } }, { out: s.dir, log, maxSteps: 4 })
+    assert.ok(tasks.length > 0, '読む役に届いていない')
+    for (const task of tasks) {
+      assert.deepEqual(task.rules.layers, unit)
+      assert.match(task.rules.text, new RegExp(`この単位に付けてよい層は ${unit.join('・')} だけ`))
+    }
+    assert.ok(reviews.length > 0, '全文レビューに届いていない')
+    for (const x of reviews) {
+      assert.deepEqual(x.layers, usable)
+      assert.match(x.text, new RegExp(`この手で付けてよい層は ${usable.join('・')} だけ`))
+    }
+    const subs = log.filter((e) => e.opts && e.opts.phase === 'file').flatMap((e) => e.submits)
+    assert.ok(subs.length > 0, 'ファイルの段の提出が無い')
+    if (ok) assert.ok(subs.every((x) => x.ok), JSON.stringify(subs.map((x) => x.problems)))
+    else {
+      assert.equal(subs[0].ok, false, `${at} で ${layer} の指摘が通った`)
+      assert.ok(subs[0].problems.some((p) => p.includes('layer')), JSON.stringify(subs[0].problems))
+    }
   })
 }
