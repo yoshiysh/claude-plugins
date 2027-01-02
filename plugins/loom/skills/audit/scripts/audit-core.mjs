@@ -386,21 +386,73 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, r
 // 段・手ごとの検証の枠（docs/design/loom-playbook.md「共通の段」の検証の枠）。手 2 と手 4 を交互に流しても、phase ごとに計画を保つ。
 // goal を含めるのは、answer が足した decisions・constraints も一緒に戻すため（sig が goal の版を含むので、同じ版の間だけ戻る）。
 const FRAME_FIELDS = ['plan', 'plan_history', 'plan_round', 'plan_verdicts', 'plan_defects', 'plan_skipped', 'plan_replan', 'lenses', 'user_lenses', 'lens_rules', 'target_gaps', 'answers', 'goal']
+const UNIT_RUN_FIELDS = ['state', 'read', 'attempts', 'env_attempts', 'reason']
+const FULL_REVIEW_RUN_FIELDS = ['state', 'attempts', 'read_id', 'reason', 'cause']
+const frameFieldsOf = (L) => Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))
+const targetUnitsOf = (L) => Object.values(L.assets).filter((a) => isTarget(a))
+const unitSetSig = (L) => sha(canon(targetUnitsOf(L).map((a) => [a.id, a.hash, readVersion(L, a)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)))).slice(0, 16)
 export const saveFrame = (L, sig) => {
-  L.frames[L.phase] = { sig, fields: structuredClone(Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))) }
+  const units = Object.fromEntries(targetUnitsOf(L).map((a) => [a.id, { hash: a.hash, version: readVersion(L, a), ...Object.fromEntries(UNIT_RUN_FIELDS.map((k) => [k, a[k]])) }]))
+  const run = {
+    agents_used: L.agents.length - L.phase_start.agents,
+    cycles_used: L.cycle - L.round_start,
+    plan_attempts: L.plan_attempts,
+    full_review: L.full_review,
+    units,
+    units_sig: unitSetSig(L),
+    probe: L.probe,
+    phase_cycle: L.phase_start.cycle,
+    fail_streak: L.fail_streak,
+    // ほかの停止は保存しない。complete を戻すと、goal の判定を捨て直した後に next を通らず write-findings が通る。
+    stopped: L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure' ? L.stopped : null,
+  }
+  L.frames[L.phase] = structuredClone({ sig, fields: frameFieldsOf(L), run })
+}
+// refresh と syncFullReview の後に呼ぶ（前に呼ぶと上書きされる）。
+export function restoreRun(L, sig) {
+  const saved = L.frames[L.phase]
+  if (!saved || saved.sig !== sig) return false
+  const r = saved.run
+  // 読みの版は観点に依るので、保存した欄を当ててから比べる。対象が同じなら、閉じていない計画もこのまま引き継ぐ。
+  const before = frameFieldsOf(L)
+  Object.assign(L, structuredClone(saved.fields))
+  const pure = r.units_sig === unitSetSig(L)
+  if (!pure) Object.assign(L, before)
+  for (const a of targetUnitsOf(L)) {
+    const u = r.units[a.id]
+    if (!u || u.hash !== a.hash || u.version !== readVersion(L, a)) continue
+    for (const k of UNIT_RUN_FIELDS) a[k] = structuredClone(u[k])
+  }
+  if (L.full_review && r.full_review && L.full_review.sig === r.full_review.sig) {
+    for (const k of FULL_REVIEW_RUN_FIELDS) L.full_review[k] = r.full_review[k]
+  }
+  rereadWidened(L)
+  if (pure) {
+    L.phase_start.agents = Math.max(0, L.agents.length - r.agents_used)
+    L.round_start = L.cycle - r.cycles_used
+    L.plan_attempts = structuredClone(r.plan_attempts)
+    // 保存時に開いていた束は捨てる（bundle id は L.cycle を含むので重ならない）。
+    L.probe = { ...structuredClone(r.probe), pending_bundle: null }
+    L.phase_start.cycle = r.phase_cycle
+    if (L.stage_hand && L.stage_hand.goal_rows) dropOpenGoalJudgments(L)
+  }
+  // 最後に戻す（上の後始末は停止を消す）。次の next がこの停止を見て、失われた単位と全文レビューを開き直す。
+  L.fail_streak = r.fail_streak
+  L.stopped = structuredClone(r.stopped)
+  return pure
 }
 // 回答の無い計画の欠陥（decide が計画の段へ戻す条件。戻した枠が閉じているかも同じ条件で見る）。
 export function openPlanDefects(L) {
   const answered = new Set((L.answers || []).map((a) => a.target))
   return L.plan_defects.filter((d) => !answered.has(d.id))
 }
-// 戻した枠が計画を終えた形のときだけ使う。そうでなければ startPhase の新しい形のまま計画し直す。
+// 対象が変わっても使える、計画を終えた形の枠だけを戻す。閉じていない計画は、対象が同じときに限り restoreRun が戻す。
 const frameSettled = (L) => !planWanted(L) && !openPlanDefects(L).length && !L.plan_replan && !unverifiedPlanLenses(L).length
   && C.arr(L.plan && L.plan.lenses).every((pl) => L.lenses.some((l) => l.id === pl.id))
 export function restoreFrame(L, sig) {
   const saved = L.frames[L.phase]
   if (!saved || saved.sig !== sig) return false
-  const fresh = Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))
+  const fresh = frameFieldsOf(L)
   Object.assign(L, structuredClone(saved.fields))
   if (frameSettled(L)) return true
   Object.assign(L, fresh)
@@ -1675,6 +1727,8 @@ export function ledgerProblems(L) {
   }
   if (!isObj(L.goal) || typeof L.goal.version !== 'string' || !Array.isArray(L.goal.items)) p.push('goal が { version, items, ... } でない')
   if (!isObj(L.assets)) p.push('assets が object でない')
+  if (!isObj(L.frames)) p.push('frames が object でない')
+  else for (const [k, f] of Object.entries(L.frames)) if (!isObj(f) || !isObj(f.run)) p.push(`frames.${k} に run が無い`)
   if (!isObj(L.probe) || !Array.isArray(L.probe.imported)) p.push('probe が { imported, ... } でない')
   if (!isObj(L.phase_start) || !Number.isInteger(L.phase_start.cycle)) p.push('phase_start が不正')
   if (!isObj(L.config) || !Number.isInteger(L.config.max_cycles) || !Number.isInteger(L.config.max_agents_total)) p.push('config が不正')

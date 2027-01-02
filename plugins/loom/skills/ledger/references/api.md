@@ -206,7 +206,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 枠 | ledger が行う | hook（スキルが渡す） |
 |---|---|---|
-| `ingest` | lock → `load(validate)` → `pending.call_id` の照合 → 結果のファイルの `unwrap` → 次の波の起動の判定 → `noProgress` → `recordCall` → `hints_read` → `closeCall` → `save` | `validate`・`progressOf`・`promote`（次の波を今の波にする）・`closeWave`・`derive` |
+| `ingest` | lock → `load(validate)` → `pending.call_id` の照合 → 結果のファイルの `unwrap` → 任意の `validateResult(pending, result)` で同じ読み取り結果を照合 → 次の波の起動の判定 → `noProgress` → `recordCall` → `hints_read` → `closeCall` → `save` | `validate`・`validateResult`（任意）・`progressOf`・`promote`（次の波を今の波にする）・`closeWave`・`derive` |
 | `claim` | lock → `load` → 開いた呼び出しと worker の照合（`claimRow`）→ `take` の結果を返す → `save` | `validate`・`take(L, P, row)` |
 | `query` | lock なしの `load` → 照合 → `inputs` の結果を返す | `validate`・`inputs(L, P, row, argv)` |
 | `submit` | lock → `load` → 照合 → `resultPath` のファイルを読む → `accept` → `save` | `validate`・`accept(L, P, row, result)` |

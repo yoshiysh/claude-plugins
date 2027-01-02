@@ -174,7 +174,7 @@ const needArgv = (argv, keys) => {
 const frameStage = (S, v) => (typeof v === 'string' && v ? v : S.owner)
 const frameRecord = (record, P, rows, o) => { if (record) record(P.call_id, rows, o) }
 
-// 返り値から読むのは起動の記録（agents）と tokens だけ（役の出力は submit で台帳に入っている）。
+// 枠が返り値から読むのは起動の記録（agents）と tokens だけ（役の出力は submit で台帳に入っている）。callId などほかの欄の照合は validateResult が持つ。
 export function ingest(S, { call, resultFile }, hooks, record = null) {
   const { validate, progressOf, promote, closeWave, derive } = hooks || {}
   needFn(promote, 'ingest の promote')
@@ -188,6 +188,7 @@ export function ingest(S, { call, resultFile }, hooks, record = null) {
     try { raw = JSON.parse(readFileSync(resultFile, 'utf8')) } catch (e) { throw new LedgerError(`呼び出しの結果のファイルを読めない: ${resultFile}（${e.message}）`) }
     const res = unwrap(raw)
     const r = res && typeof res === 'object' ? res : {}
+    hooks.validateResult?.(P, r)
     const ag = Array.isArray(r.agents) ? r.agents : []
     // 記録した次の波が起動された（起動の記録にその波がある）なら、スキルがその波を今の波にしてから締める。
     if (P.next && ag.some((a) => a.wave != null && String(a.wave) === String(P.next.wave_id))) promote(L, P)

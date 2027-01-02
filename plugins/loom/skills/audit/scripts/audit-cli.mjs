@@ -13,7 +13,7 @@ import {
   dropOpenGoalJudgments,
   basisList, basisOf, contextUnits, contextUnitsFor, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, graphLeadsFromScan, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rereadWidened, setStatic, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, unitLayers, layersFor,
+  planAdviceProblems, restoreFrame, restoreRun, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers, unitLayers, layersFor,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -386,6 +386,7 @@ function cmdReframe(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    if (L.pending) throw fail(`開いた呼び出し ${L.pending.call_id} がある。next が同じ args を返すので、Workflow を流して ingest で閉じてから reframe する`)
     const repo = path.resolve(o.repo ?? L.repo)
     if (!existsSync(repo)) throw fail(`--repo が存在しない: ${repo}`, { stop: 'blocked', cause: 'input', missing: [repo] })
     H.bindRun({ repo })
@@ -422,6 +423,7 @@ function cmdReframe(o) {
     refresh(L, units)
     syncGraphAndStatic(H, L)
     syncFullReview(L)
+    if (!kept && nextStageHand) restoreRun(L, nextSig)
     writePhase(H, L)
     persist(H, L)
     return { ok: true, kept, phase: L.phase, goal_version: L.goal.version }
@@ -488,18 +490,14 @@ function cmdNext(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    // 目標の版や対象の照合より前に返す。後に置くと、呼び出し中にそれらが変わったとき、閉じる args を得られない。
+    if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が監査の初期化時から変わった（先に reframe を実行する）')
     const { units, missing } = currentAssets(H, L)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
     refresh(L, units)
     syncGraphAndStatic(H, L)
     syncFullReview(L)
-
-    // 開いた呼び出しがあれば冪等に同じ args を返す。
-    if (L.pending) {
-      H.save(L, { derive: deriveBoard })
-      return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
-    }
 
     // blocked(failure) からの再開なら環境の失敗の試行を戻す。
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
@@ -654,10 +652,36 @@ function promoteWave(L, P) {
   P.next = null
 }
 
+// 実際に起動した波の各行は、役が失敗しても Workflow が記録する。
+// 次の波は claim より前に止まることがあるので、その波の報告があれば照合に含める。
+function checkLaunch(P, result) {
+  if (result.callId !== P.call_id) throw new LedgerError(`結果の callId が呼び出し ${P.call_id} と一致しない`)
+  const agents = result.agents
+  if (!Array.isArray(agents)) throw new LedgerError('起動の記録 agents が無い')
+  const waves = [...P.launched]
+  if (P.next && agents.some((a) => a?.wave === P.next.wave_id)) waves.push({ id: P.next.wave_id, workers: P.next.workers })
+  const expected = new Map()
+  for (const { id, workers } of waves) {
+    for (const w of workers) expected.set(`${id}:${w.role}-${w.id}`, w)
+  }
+  for (const a of agents) {
+    const key = `${a?.wave}:${a?.label}`
+    const w = expected.get(key)
+    if (!w || typeof a.ok !== 'boolean' || ['role', 'model', 'effort', 'stage'].some((k) => a[k] !== w[k])) {
+      throw new LedgerError(`起動の記録が台帳の行と一致しない: ${key}`)
+    }
+    expected.delete(key)
+  }
+  if (expected.size) throw new LedgerError(`起動の記録に足りない行がある: ${[...expected.keys()].join('・')}`)
+}
+
 function cmdIngest(o) {
   const H = ledgerOf(o)
+  const call = need(o, 'call')
+  const resultFile = path.resolve(need(o, 'result'))
   let rejected = []
-  const L = H.ingest({ call: need(o, 'call'), resultFile: path.resolve(need(o, 'result')) }, {
+  const L = H.ingest({ call, resultFile }, {
+    validateResult: checkLaunch,
     validate,
     progressOf,
     promote: promoteWave,
@@ -698,7 +722,11 @@ function cmdClaim(o) {
   return H.claim(o, {
     validate,
     take: (L, P, { at, w }) => {
-      if (at === 'old') return { ok: true, done: true }
+      // 返り値を失って流し直した Workflow が、記録済みの波を順に辿れるようにする。
+      if (at === 'old') {
+        const { id, workers } = P.launched[P.launched.findIndex((x) => String(x.id) === o.wave) + 1]
+        return { ok: true, done: true, next_wave: { id, rows: workers } }
+      }
       if (at === 'next') promoteWave(L, P)
       const d = advance(L)
       if (d.step !== P.step) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
