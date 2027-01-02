@@ -8,6 +8,6 @@
   "dependencies": {
     "@openai/codex-sdk": "0.180.0",
     "acorn": "8.19.2",
-    "ajv": "8.20.0"
+    "ajv": "8.21.0"
   }
 }
