@@ -1,14 +1,15 @@
 // 固定合成リポジトリ（文書＋Rust/TS/Python 多言語コード）で、candidates の検出再現率と、
 // audit の --graph off（A）と --graph on（B）が担当へ渡す参照（context）・静的リード・実行時間の差を計測する。
 // 非公開データに一切依存せず、誰でも `node scripts/benchmark-audit-graph.mjs` で再現できる。
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as auditMain } from '../plugins/loom/skills/audit/scripts/audit-cli.mjs'
-import { drive, putFile, putGoal, validGoalContract } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
+import { cli, defaultFullReview, defaultPlan, defaultUnitVerify, drive, fakeAgent, putContract, putFile, putGoal, runWorkflow, validGoalContract } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 
 // 複数ドメイン（auth / billing / notify / ops）にまたがる固定合成リポジトリ。
 // ドメイン別の参照文書（context）を配置し、単位ごとに列挙される参照の差を実測する。
@@ -134,8 +135,8 @@ export function scanFixture({ targetFiles, prevFiles }) {
   return r.output
 }
 
-function setupAuditState(root, { curDir, targetFiles, contextFiles }, graphMode) {
-  const state = path.join(root, `state-${graphMode}`)
+function setupAuditState(root, { curDir, targetFiles, contextFiles }, graphMode, label = graphMode) {
+  const state = path.join(root, `state-${label}`)
   mkdirSync(state, { recursive: true })
   putGoal(state, validGoalContract(), true)
   const argv = ['init', '--state', state, '--repo', curDir, '--graph', graphMode]
@@ -194,6 +195,171 @@ export async function runAuditVariant(root, fixture, graphMode) {
 
 const reductionPct = (off, on) => (off ? Number((((off - on) / off) * 100).toFixed(1)) : 0)
 
+// ---------------- 変更後の流し直し（#598） ----------------
+// 同じ版・規則・モデル（roles の既定）・偽の役のまま、1 回目の監査の後にファイルを 1 つずつ変えて流し直し、
+// 手（段）ごとの起動・担当・入力と出力のバイト・再試行・時間と、入力が前の受理済みの読みと同じ担当（重複）を数える。
+// 実モデルは呼ばない。tokens・cache・金額は実行面の記録が無いので測らず、trace の値をそのまま返す。
+const STAGE_OF_ROLE = { planner: 'plan', unit_verifier: 'unit_verify', full_reviewer: 'full_review', file_reader: 'file' }
+const STAGES = ['plan', 'unit_verify', 'full_review', 'file', 'probe']
+const PROBE_VERDICT = { finding: 'drop', subject: 'consistent', premise: 'satisfied', goal: 'supported', alias: 'yes' }
+export const CHANGES = [
+  // どの単位の近傍にも無い参照。近傍の参照がある単位には渡らない。
+  { id: 'context_unrelated', file: 'docs/context-ops.md', text: '監視手順の補足を 1 行足した。\n' },
+  // 課金の単位の近傍にある参照。
+  { id: 'context_related', file: 'docs/context-billing.md', text: '`calc_invoice` の税率の補足を 1 行足した。\n' },
+  // 対象の 1 単位の本文。
+  { id: 'target_one', file: 'docs/design-auth.md', text: '復元の失敗は監査ログに残す。\n' },
+  { id: 'no_change', file: null, text: null },
+]
+
+const emptyStage = () => ({ launches: 0, tasks: 0, inputBytes: 0, outputBytes: 0, retries: 0, agentMs: 0, duplicateTasks: 0 })
+const bytes = (s) => Buffer.byteLength(s, 'utf8')
+const rangeBytes = (file, start, end) => bytes(readFileSync(file, 'utf8').split('\n').slice(start - 1, end).join('\n'))
+const digest = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 16)
+
+// 単位の範囲から、見出しでない空でない 1 行の全体を引く（逐語の照合に通る引用）。
+function lineOf(u) {
+  const lines = readFileSync(u.file, 'utf8').split('\n').slice(u.start - 1, u.end)
+  return (lines.find((l) => l.trim() && !/^#{1,6}\s/.test(l)) || lines[0]).trim()
+}
+
+function fileAnswer(task) {
+  const line = lineOf(task.unit)
+  return { seen: task.lenses.map((l) => ({ lens: l.id, answer: 'checked', quote: line })), findings: [], references: [], guarantees: [], premises: [] }
+}
+
+// 1 回の流し直し（probe の問いが開くか止まるまで）を流し、手ごとの量を返す。reads は単位ごとの受理済みの読みの入力の指紋。
+async function driveMeasured(state, reads, out) {
+  const stages = Object.fromEntries(STAGES.map((s) => [s, emptyStage()]))
+  const rangeOf = (u) => rangeBytes(u.file, u.start, u.end)
+  const claimContexts = new WeakMap()
+  const units = []
+  const t0 = performance.now()
+  let probe = null
+  for (let i = 0; i < 12; i++) {
+    const n = cli('next', '--state', state)
+    if (n.code !== 0) throw new Error(`next が失敗した: ${JSON.stringify(n)}`)
+    if (n.stop) break
+    if (n.step === 'probe') {
+      const q = readContract(state, KIND.PROBE_QUERY, { file: n.query_file })
+      const p = stages.probe
+      p.launches += 1
+      p.tasks += q.intents.length
+      p.inputBytes += bytes(JSON.stringify(q)) + q.units.reduce((m, u) => m + rangeOf(u), 0)
+      probe = { bundle: n.bundle_id, intents: (probe ? probe.intents : 0) + q.intents.length }
+      // 偽の判定役: 指摘は落とし、ほかは整合とする。群は作らない。
+      const ans = { schema: 1, bundle_id: q.bundle_id, judgments: q.intents.map((it) => ({ intent_id: it.id, key: it.key, verdict: PROBE_VERDICT[it.kind], summary: '偽の判定', quote: lineOf(it.readable_files[0]), support: [], added_findings: [], confirm: null })), undecided: [], groups: q.group.enabled ? { groups: [], unassigned: [] } : null }
+      p.outputBytes += bytes(JSON.stringify(ans))
+      putContract(state, 'probe', n.answer_file, ans)
+      continue
+    }
+    const handlers = {
+      plan: ({ inputs }) => { stages.plan.inputBytes += bytes(JSON.stringify(inputs)); const r = defaultPlan(inputs); stages.plan.outputBytes += bytes(JSON.stringify(r)); stages.plan.tasks += 1; return r },
+      unit_verify: ({ inputs }) => { stages.unit_verify.inputBytes += bytes(JSON.stringify(inputs)); const r = defaultUnitVerify(inputs); stages.unit_verify.outputBytes += bytes(JSON.stringify(r)); stages.unit_verify.tasks += 1; return r },
+      full_review: ({ inputs }) => {
+        const s = stages.full_review
+        s.inputBytes += bytes(JSON.stringify(inputs)) + inputs.units.reduce((m, u) => m + rangeOf(u), 0)
+        const r = defaultFullReview()
+        s.outputBytes += bytes(JSON.stringify(r))
+        s.tasks += 1
+        return r
+      },
+      file: ({ task, claim }) => {
+        const s = stages.file
+        // 担当が読むもの: 本文の範囲・渡された参照・ヒントと観点（task の JSON）。同じ入力の受理済みの読みがあれば重複。
+        const input = { unit: [task.unit.id, digest(readFileSync(task.unit.file, 'utf8').split('\n').slice(task.unit.start - 1, task.unit.end))], context: task.context.map((c) => [c.id, digest(readFileSync(c.file, 'utf8').split('\n').slice(c.start - 1, c.end))]), hints: task.hints, lenses: task.lenses, rules: task.rules ?? null }
+        const key = digest(input)
+        if (reads.get(task.unit.id) === key) s.duplicateTasks += 1
+        reads.set(task.unit.id, key)
+        units.push({ id: task.unit.id, context: task.context.map((c) => c.path).sort() })
+        // 1 回の claim で受け取った担当は同じ参照を一度読めば足りるので、参照は claim ごとに 1 度だけ数える。
+        const read = claimContexts.get(claim) || new Set()
+        claimContexts.set(claim, read)
+        s.inputBytes += bytes(JSON.stringify(task)) + rangeOf(task.unit) + task.context.filter((c) => !read.has(c.id)).reduce((m, c) => m + rangeOf(c), 0)
+        for (const c of task.context) read.add(c.id)
+        const r = fileAnswer(task)
+        s.outputBytes += bytes(JSON.stringify(r))
+        s.tasks += 1
+        return r
+      },
+    }
+    const inner = fakeAgent(handlers)
+    const agentFn = async (prompt, opts) => {
+      const stage = STAGE_OF_ROLE[String(opts && opts.label).split('-')[0]]
+      const a0 = performance.now()
+      try { return await inner(prompt, opts) } finally {
+        if (stage) { stages[stage].launches += 1; stages[stage].agentMs += performance.now() - a0 }
+      }
+    }
+    const res = await runWorkflow(n.args, agentFn)
+    mkdirSync(out, { recursive: true })
+    const f = path.join(out, `${n.call_id}.json`)
+    writeFileSync(f, JSON.stringify(res))
+    const g = cli('ingest', '--state', state, '--call', n.call_id, '--result', f)
+    if (g.code !== 0) throw new Error(`ingest が失敗した: ${JSON.stringify(g)}`)
+  }
+  for (const s of Object.values(stages)) s.agentMs = Number(s.agentMs.toFixed(2))
+  return { stages, elapsedMs: Number((performance.now() - t0).toFixed(2)), probe, units: units.sort((x, y) => x.id.localeCompare(y.id)) }
+}
+
+// trace の呼び出しを手ごとに集め、再試行と消費の実測を足す。
+function traceByStage(state, stages, seenCalls) {
+  const t = cli('trace', '--state', state)
+  if (t.code !== 0) throw new Error(`trace が失敗した: ${JSON.stringify(t)}`)
+  let tokens = 0
+  let withoutTokens = 0
+  for (const c of t.calls.filter((x) => !seenCalls.has(x.call_id))) {
+    seenCalls.add(c.call_id)
+    if (c.usage && Number.isFinite(c.usage.tokens)) tokens += c.usage.tokens
+    else withoutTokens += 1
+    for (const l of c.launches) for (const k of l.tasks) if (k.retry) stages[l.stage].retries += 1
+  }
+  return { tokensKnown: tokens, callsWithoutTokens: withoutTokens }
+}
+
+const total = (stages) => Object.values(stages).reduce((acc, s) => Object.fromEntries(Object.keys(acc).map((k) => [k, Number((acc[k] + s[k]).toFixed(2))])), emptyStage())
+
+export async function runChangeVariant(root, fixture, graphMode, changes = CHANGES) {
+  const state = setupAuditState(root, fixture, graphMode, `${graphMode}-changes`)
+  const reads = new Map()
+  const seenCalls = new Set()
+  const steps = []
+  for (const change of [{ id: 'initial', file: null, text: null }, ...changes]) {
+    if (change.file) appendFileSync(path.join(fixture.curDir, change.file), change.text)
+    const r = await driveMeasured(state, reads, path.join(root, `out-${graphMode}-${change.id}`))
+    const usage = traceByStage(state, r.stages, seenCalls)
+    const { coverage } = readContract(state, KIND.AUDIT_STATUS, { file: 'status-default.json' })
+    if (coverage.seen !== coverage.total) throw new Error(`audit (${graphMode}, ${change.id}) に受理されていない単位がある: ${JSON.stringify(coverage)}`)
+    steps.push({
+      change: change.id,
+      elapsedMs: r.elapsedMs,
+      probeIntents: r.probe ? r.probe.intents : 0,
+      // ファイルの段で読んだ単位と、その担当に渡した参照。
+      fileUnits: r.units,
+      stages: r.stages,
+      total: total(r.stages),
+      // 実モデルを呼ばないので、消費は実行面の記録（budget.spent()）が無い呼び出しとして数えるだけ。cache・金額は測らない。
+      usage: { ...usage, cache: null, cost: null },
+    })
+  }
+  return { graphMode, steps }
+}
+
+export async function runChangeBenchmark() {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'loom-audit-change-bench-')))
+  const prevRunsRoot = process.env.LOOM_RUNS_ROOT
+  try {
+    process.env.LOOM_RUNS_ROOT = path.join(root, 'runs')
+    const out = {}
+    for (const mode of ['off', 'on']) out[mode] = await runChangeVariant(path.join(root, mode), buildFixture(path.join(root, mode)), mode)
+    return out
+  } finally {
+    if (prevRunsRoot === undefined) delete process.env.LOOM_RUNS_ROOT
+    else process.env.LOOM_RUNS_ROOT = prevRunsRoot
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
 export async function runBenchmark() {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'loom-audit-graph-bench-')))
   // init は run の記録を開く。向け先を変えないと、直接実行のたびに利用者のホームへ偽の記録が残る。
@@ -241,5 +407,6 @@ export async function runBenchmark() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = await runBenchmark()
+  result.changes = await runChangeBenchmark()
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
 }

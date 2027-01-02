@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { tmp } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
-import { buildFixture, judgeInjected, runAuditVariant, runBenchmark, scanFixture } from '../scripts/benchmark-audit-graph.mjs'
+import { CHANGES, buildFixture, judgeInjected, runAuditVariant, runBenchmark, runChangeBenchmark, scanFixture } from '../scripts/benchmark-audit-graph.mjs'
 
 test('G7: 固定合成ベンチマークで 9 種欠陥の全件検出、列挙する参照の延べの削減、全単位の受理を再現できる', async (t) => {
   // 呼び出し側の run の記録の置き場には何も書かず、向き先も元に戻す
@@ -85,4 +85,44 @@ test('G7: 担当の提出が 1 単位でも受理されなければ、監査の�
   const fixture = buildFixture(root)
   const currentTargets = { ...fixture.currentTargets, 'src/notify.py': '対象の本文に無い引用\n' }
   await assert.rejects(runAuditVariant(root, { ...fixture, currentTargets }, 'on'), /受理されていない単位がある/)
+})
+
+test('#598: 変更後の流し直しで、graph on は変わった参照を渡した単位だけを読み直し、入力の同じ読みを流し直さない', async (t) => {
+  const prevRunsRoot = process.env.LOOM_RUNS_ROOT
+  t.after(() => {
+    if (prevRunsRoot === undefined) delete process.env.LOOM_RUNS_ROOT
+    else process.env.LOOM_RUNS_ROOT = prevRunsRoot
+  })
+  process.env.LOOM_RUNS_ROOT = tmp(t)
+  const res = await runChangeBenchmark()
+  const step = (mode, id) => res[mode].steps.find((s) => s.change === id)
+  const ids = (s) => s.fileUnits.map((u) => u.id)
+  for (const mode of ['off', 'on']) {
+    assert.deepEqual(res[mode].steps.map((s) => s.change), ['initial', ...CHANGES.map((c) => c.id)])
+    const initial = step(mode, 'initial')
+    const all = ids(initial)
+    assert.ok(all.length > 0)
+    for (const s of res[mode].steps) {
+      // 入力が前の受理済みの読みと同じ担当は無く、再試行も無い。cache と金額は測らない。
+      assert.equal(s.stages.file.duplicateTasks, 0, `${mode} ${s.change}`)
+      assert.equal(s.total.retries, 0, `${mode} ${s.change}`)
+      assert.deepEqual([s.usage.cache, s.usage.cost], [null, null])
+      assert.equal(s.usage.tokensKnown, 0)
+    }
+    for (const change of CHANGES.filter((c) => c.file && c.file.startsWith('docs/context-'))) {
+      const s = step(mode, change.id)
+      // off は全ての単位に全ての参照を渡すので全て、on は 1 回目にその参照を渡した単位だけを読み直す。
+      const want = mode === 'off' ? all : initial.fileUnits.filter((u) => u.context.includes(change.file)).map((u) => u.id)
+      assert.deepEqual(ids(s), want, `${mode} ${change.id}`)
+      // 全文レビューはグラフに依らず全ての参照を読むので、どの参照が変わっても読み直す。
+      assert.equal(s.stages.full_review.tasks, 1, `${mode} ${change.id}`)
+    }
+    assert.deepEqual(ids(step(mode, 'target_one')), ['docs/design-auth.md'])
+    assert.equal(step(mode, 'no_change').total.launches, 0)
+  }
+  // on でも近傍に参照が無い単位は全参照を受け取るので、どの近傍にも無い参照の変更でも 0 件にはならない。
+  const unrelated = step('on', 'context_unrelated')
+  assert.ok(unrelated.stages.file.tasks > 0)
+  assert.ok(unrelated.stages.file.tasks < step('off', 'context_unrelated').stages.file.tasks)
+  assert.ok(unrelated.stages.file.inputBytes < step('on', 'initial').stages.file.inputBytes)
 })
