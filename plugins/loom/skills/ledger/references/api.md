@@ -486,6 +486,21 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 
 任意の欄 `goal` は goal の項目ごとの判定で、`method: 'llm'` の記録だけが持つ（`machine` の記録が持てば拒む）。形は `{ version, items: [{ id, verdict, confirm, reason, findings }] }`。`version` は判定した goal の版、`verdict` は `supported`・`gap`・`undecided`、`confirm` は `agree`・`disagree`・`unverifiable` か null（判定の無い `undecided`）、`reason` は判定の要約（文字列）、`findings` は `gap` に足した指摘の鍵の配列（束ねた指摘は代表の鍵。follow-up の `key` と同じ値）。書く条件と読み方は loom の [完了の照合](../../loom/references/design.md#完了の照合)。
 
+任意の欄 `case_coverage` は場合の照合の実施の記録で、`check: 'case_coverage'`・`method: 'machine'` の記録だけが持つ（#596。それより前の記録は持たないので、欄の無い記録を読む側は実施の状態を読めない旧い記録として扱い、合格と読まない）。指摘 0 件の記録だけでは未検査と合格を分けられないので、記録単独で次を戻せるようにする。形は `{ state, passed, cases, case_ids, failed_cases, excluded, manifest, request, targets, versions }`。
+
+| 欄 | 中身 |
+|---|---|
+| `state` | `no_manifest`（`--cases` 無し）・`all_excluded`（依頼文の全ての節が対象外）・`no_targets`（段の層の対象のファイルが 1 つも無い）・`missing_targets`（段の層の対象か照らす先のファイルの一部が無い。照合は無いファイルを飛ばすので、指摘 0 件でも照合済みにしない）・`checked`（全てのファイルがあり、照合した） |
+| `passed` | `state` が `checked` で `findings` が 0 件のときだけ真。ほかの状態は指摘 0 件でも偽 |
+| `cases`・`case_ids`・`failed_cases` | 照らした場合の数と id、指摘のあった場合の id |
+| `excluded` | 対象外の節 `{ source, reason }` |
+| `manifest` | `{ path, digest }`（`digest` は場合と対象外の中身の 16 桁の指紋）。`no_manifest` のときだけ null |
+| `request` | 依頼文の `{ path, sha256 }` |
+| `targets` | 照らしたファイル `{ role, layer, path, sha256 }`。`role` は段の層の対象 `target` か照らす先 `basis`。無いファイルは `sha256` が null |
+| `versions` | 確定の行と同じ `{ goal, basis, target, check }` |
+
+改訂後の旧版は、`targets` の `sha256` を今のファイルと照らして読む（違えばその記録で今の版を合格にしない）。同じ周と手で照合をやり直すと同じ名前の記録を書き直す。
+
 **書き手の登録。** 書き手は「検査を流した CLI」で、ledger を開くスキルでなければ契約を書けない。書き手の種類と `check` の名前は、その検査を書き始める P が検査の設計と一緒に登録する（登録の無い検査は記録を書けないので、その検査を使う段は登録するまで流せない）。今の登録:
 
 | 種類 | 書き手 | `check` |

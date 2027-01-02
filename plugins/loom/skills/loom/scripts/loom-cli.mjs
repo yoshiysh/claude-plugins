@@ -225,7 +225,8 @@ export function parseCaseManifest(raw, requestText) {
   if (extraTop.length) p.push(`未知の鍵 ${extraTop.join('・')}`)
   const items = raw.cases
   const excluded = raw.excluded === undefined ? [] : raw.excluded
-  if (!Array.isArray(items) || !items.length) p.push('cases は場合の配列（1 件以上）')
+  // 空の cases は、依頼文の全ての節が理由付きの対象外のときだけ受ける（覆いの照合が下で拒む）。記録は対象なし（all_excluded）で合格にしない。
+  if (!Array.isArray(items)) p.push('cases は場合の配列')
   if (!Array.isArray(excluded)) p.push('excluded は配列')
   const request = squashText(requestText)
   const requested = requestSections(requestText)
@@ -331,7 +332,7 @@ export function caseProblems(c, cases, files, linesOf = fileLines) {
 
 // case_coverage の指摘。問題の鍵ごとに層を決める: 照らす先（PRD 等の上流の層）にある問題はその層（path・quote も上流のもの）、
 // 対象の段だけの問題は段の層。上流と同じ鍵の段の問題は上流の指摘で表す（原因は上流）。段が正しくても上流の欠けは上流の指摘にする。
-export function caseCoverageFor(cases, ownFiles, ownLayer, upstream, ownLines = fileLines) {
+export function caseCoverageFor(cases, ownFiles, ownLayer, upstream, ownLines = fileLines, withCase = false) {
   const findings = []
   for (const c of cases) {
     const own = caseProblems(c, cases, ownFiles, ownLines)
@@ -340,28 +341,67 @@ export function caseCoverageFor(cases, ownFiles, ownLayer, upstream, ownLines = 
       if (!files.length) continue
       for (const f of caseProblems(c, cases, files)) if (!up.some((u) => u.key === f.key)) up.push({ ...f, layer })
     }
-    for (const f of up) findings.push(f)
-    for (const f of own) if (!up.some((u) => u.key === f.key)) findings.push({ ...f, layer: ownLayer })
+    for (const f of up) findings.push({ ...f, case: c.id })
+    for (const f of own) if (!up.some((u) => u.key === f.key)) findings.push({ ...f, layer: ownLayer, case: c.id })
   }
-  return findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: f.path, quote: f.quote }))
+  return findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: f.path, quote: f.quote, ...(withCase ? { case: f.case } : {}) }))
 }
 
 // 同じ指摘は由来の段が違っても 1 つにする（PRD の欠けは、prd の対象としても spec の照らす先としても見つかる）。
+// 返す run は、指摘の記録に載せる実施の状態（caseCoverageRecord）の材料: 由来ごとの段の層の対象と照らす先のファイル。
 function caseCoverageFindings(L, stateDir, origins) {
-  const all = origins.flatMap((at) => stageCaseFindings(L, stateDir, at.stage, at.hand))
-  const seen = new Map(all.map(({ id, ...f }) => [canon(f), f]))
-  return [...seen.values()].map((f, i) => ({ id: `F${i + 1}`, ...f }))
+  const runs = origins.map((at) => stageCaseFindings(L, stateDir, at.stage, at.hand))
+  const seen = new Map(runs.flatMap((r) => r.findings).map(({ id, ...f }) => [canon(f), f]))
+  const all = [...seen.values()]
+  return { findings: all.map(({ case: _, ...f }, i) => ({ id: `F${i + 1}`, ...f })), failed: uniq(all.map((f) => f.case)), runs }
 }
 function stageCaseFindings(L, stateDir, stage, hand) {
   const cases = (L.cases && L.cases.items) || []
-  if (!cases.length) return []
   const ownLayer = (STAGE_SPECS[stage].artifact || [])[0] || stage
   const upstream = (STAGE_SPECS[stage].basis || []).filter((l) => l !== 'goal').map((l) => ({ layer: l, files: basisLayerFiles(L, l) }))
-  if (hand === 4) return caseCoverageFor(cases, handTargetFiles(L, stateDir, stage, hand), ownLayer, upstream)
+  const targets = handTargetFiles(L, stateDir, stage, hand)
   // 手 2 は今の決定の value だけを行に分けて読む（JSON の文面では " が \" になり、triage.json には過去の決定の同じ id が写っている）。
+  const own = hand === 4 ? targets : targets.filter((f) => path.basename(f) === 'decisions.json')
+  const run = { stage, hand, ownLayer, own, upstream }
+  if (!cases.length) return { ...run, findings: [] }
+  if (hand === 4) return { ...run, findings: caseCoverageFor(cases, own, ownLayer, upstream, fileLines, true) }
   const decisions = listOf(readContract(stateDir, KIND.TRIAGE_DECISIONS)?.decisions)
-  const file = handTargetFiles(L, stateDir, stage, hand).filter((f) => path.basename(f) === 'decisions.json')
-  return caseCoverageFor(cases, file, ownLayer, upstream, () => decisions.flatMap((d) => d.value.split('\n')))
+  return { ...run, findings: caseCoverageFor(cases, own, ownLayer, upstream, () => decisions.flatMap((d) => d.value.split('\n')), true) }
+}
+
+// 場合の照合の実施の記録（#596）。指摘の記録（LOOM_FINDINGS）に載せ、標準出力を失っても記録だけで、未指定・全件除外・対象なし・
+// 対象の一部欠落・照合済み（指摘の有無）と、照らした入力と対象の版を読めるようにする。照合そのものは caseCoverageFindings（#459）で、ここでは数えるだけ。
+// 合格（passed）と読めるのは、場合を 1 件以上照らし、段の層の対象が全て在り、指摘が 0 件のときだけ。旧版かは、記録の sha256 と今のファイルを照らして読む。
+// 状態の一覧と記録の形の正本は ledger の contracts.mjs の CASE_COVERAGE_RECORD_STATES・FINDINGS_SCHEMA。
+function caseCoverageRecord(L, result, versions) {
+  const manifest = L.cases || null
+  const items = (manifest && manifest.items) || []
+  const stamp = (layer, f) => ({ layer, path: f, sha256: existsSync(f) && statSync(f).isFile() ? sha256Of(f) : null })
+  const targets = []
+  for (const r of result.runs) {
+    for (const f of r.own) targets.push({ ...stamp(r.ownLayer, f), role: 'target' })
+    for (const u of r.upstream) for (const f of u.files) targets.push({ ...stamp(u.layer, f), role: 'basis' })
+  }
+  const uniqTargets = [...new Map(targets.map((t) => [`${t.role}\0${t.layer}\0${t.path}`, t])).values()]
+  const own = uniqTargets.filter((t) => t.role === 'target')
+  // 照合は無いファイルを黙って飛ばすので、段の層の対象か照らす先のどれかが無ければ、指摘 0 件でも照合済みにしない。
+  const state = !manifest ? 'no_manifest'
+    : !items.length ? 'all_excluded'
+      : !own.some((t) => t.sha256) ? 'no_targets'
+        : uniqTargets.some((t) => !t.sha256) ? 'missing_targets'
+          : 'checked'
+  return {
+    state,
+    passed: state === 'checked' && result.findings.length === 0,
+    cases: items.length,
+    case_ids: items.map((c) => c.id),
+    failed_cases: result.failed,
+    excluded: manifest ? manifest.excluded.map(({ source, reason }) => ({ source, reason })) : [],
+    manifest: manifest ? { path: manifest.path, digest: sha16(canon({ items: manifest.items, excluded: manifest.excluded })) } : null,
+    request: { path: L.sources.request, sha256: existsSync(L.sources.request) ? sha256Of(L.sources.request) : null },
+    targets: uniqTargets,
+    versions,
+  }
 }
 
 // ---------------- 分析の設計と既存の分析の照合（analysis_design・analysis_evidence。#417） ----------------
@@ -1760,6 +1800,7 @@ function recordHandIn(H, o, stateDir, single = null) {
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
     let caseCount = null
+    let caseRecord = null
     let traceInfo = null
     let testDesignInfo = null
     if (loomWrites) {
@@ -1795,13 +1836,18 @@ function recordHandIn(H, o, stateDir, single = null) {
       } else if (coverage) {
         rawFindings = goalCoverageFindings(now, coverage)
       } else if (computed) {
-        rawFindings = caseCoverageFindings(V, stateDir, origins)
+        const result = caseCoverageFindings(V, stateDir, origins)
+        rawFindings = result.findings
         caseCount = rawFindings.length
-        // --cases の無い run では場合を照らしていない。指摘 0 件を場合の検査済みとして扱わず、報告に未検査と開示する。
-        if (!(L.cases && L.cases.items && L.cases.items.length)) {
-          const note = "場合の照合（case_coverage）は未検査: init に --cases（依頼文を覆う場合の manifest）が無い。指摘 0 件は分岐の網羅を意味しない"
-          if (!L.notes.includes(note)) L.notes.push(note)
-        }
+        // 実施の状態は指摘と同じ記録に置く（#596）。版は確定の行と同じ式で、記録だけで確定の行と今の版に照らせる。
+        caseRecord = caseCoverageRecord(V, result, computeVersions(V, now, { stage, hand, subkind, check: checkName }))
+        // 場合を照らしていない・対象が欠けた run の指摘 0 件を、場合の検査済みとして扱わず、報告に開示する。
+        const note = {
+          no_manifest: '場合の照合（case_coverage）は未検査: init に --cases（依頼文を覆う場合の manifest）が無い。指摘 0 件は分岐の網羅を意味しない',
+          all_excluded: '場合の照合（case_coverage）は対象なし: --cases の manifest が依頼文の全ての節を対象外にした。指摘 0 件は分岐の網羅を意味しない',
+          missing_targets: `段 ${stage} の手 ${hand} の場合の照合（case_coverage）は対象か照らす先の一部が無い: ${caseRecord.targets.filter((t) => !t.sha256).map((t) => t.path).join('、')}`,
+        }[caseRecord.state]
+        if (note && !L.notes.includes(note)) L.notes.push(note)
       } else {
         const fp = resolveExistingFile(o['findings-file'], '--findings-file')
         try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
@@ -1814,7 +1860,7 @@ function recordHandIn(H, o, stateDir, single = null) {
         if (r.problem) throw new LedgerError(r.problem)
         return r.finding
       })
-      const doc = { schema: 1, run: todo.run, entry, round, hand, check: checkName, method, findings: normalized }
+      const doc = { schema: 1, run: todo.run, entry, round, hand, check: checkName, method, findings: normalized, ...(caseRecord ? { case_coverage: caseRecord } : {}) }
       const file = findingsFile(doc)
       const HStage = openLedger(import.meta.url, stateDir, { stage })
       HStage.writeContract(file, doc)
@@ -1840,7 +1886,7 @@ function recordHandIn(H, o, stateDir, single = null) {
     if (single) H.save(L)
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     persist(H, L, { ...snap, todo })
-    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }), ...(testDesignInfo ? { test_design: testDesignInfo } : {}), ...(traceInfo ? { design_trace: traceInfo } : {}) }
+    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length), state: caseRecord.state, passed: caseRecord.passed } }), ...(testDesignInfo ? { test_design: testDesignInfo } : {}), ...(traceInfo ? { design_trace: traceInfo } : {}) }
   }
 }
 
